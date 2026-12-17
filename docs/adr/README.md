@@ -1,0 +1,11 @@
+# ADRs
+
+One ruling per document. Format: Context, Decision, Why not, Consequences. Written in English (the repository rule); the design discussion stays in the wiki.
+
+| # | Subject | Status |
+|---|---|---|
+| [0001](0001-engine-layers-and-the-extension-boundary.md) | Engine layers and the extension boundary | Accepted 2026-12-16 |
+| [0002](0002-reference-driven-incremental-modeling.md) | Reference-driven incremental modeling | Accepted 2026-12-16 |
+| [0003](0003-operator-forest-and-four-roots.md) | Operator forest, item trees, and four root origins | Accepted 2026-12-16 |
+| [0004](0004-evaluation-cache-retention.md) | Evaluation, cache, invalidation, and retention | Accepted 2026-12-16 |
+| [0005](0005-kernel-op-set-and-backend-seam.md) | Kernel op set and the geometry backend seam | Accepted 2026-12-16 |
