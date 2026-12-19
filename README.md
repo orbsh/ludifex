@@ -1,6 +1,6 @@
-# yggdrasil
+# ludifex
 
-A layered, extensible sandbox engine: an enhanced Minecraft-style block sandbox as the base, with pluggable gameplay modules — combat, elemental magic, heavy firepower, vehicles, barracks — stacked on it to compose different games; a PvP match selects which modules are enabled. The editor is part of the game. Chinese name: 《世界树》; `world tree` in these documents names only the model's data structure (the world tree beside item trees of the forest), not the product.
+A layered, extensible sandbox engine: an enhanced Minecraft-style block sandbox as the base, with pluggable gameplay modules — combat, elemental magic, heavy firepower, vehicles, barracks — stacked on it to compose different games; a PvP match selects which modules are enabled. The editor is part of the game. Chinese name: 《戏匠》; `world tree` in these documents names only the model's data structure (the world tree beside item trees of the forest), not the product.
 
 **Status: pre-alpha, docs only — no code yet.** The order of work is [docs/PLAN.md](docs/PLAN.md); the rulings are [docs/adr/](docs/adr/README.md).
 
@@ -18,13 +18,13 @@ Geometry is evaluated through an engine-owned op IR; kernels (B-rep, mesh, SDF) 
 
 ## Layout (planned)
 
-- `crates/yggdrasil-op` — op IR, operator DAG, subtree hashes, anchors
-- `crates/yggdrasil-kernel` — geometry backend trait and adapters
-- `crates/yggdrasil-eval` — evaluator, cache, invalidation
-- `crates/yggdrasil-store` — the forest in okm
-- `crates/yggdrasil-world` — trees, root origins, authority, references, chunk deltas
-- `crates/yggdrasil-bevy` — Bevy plugin (P7)
-- `crates/yggdrasil-blender` — glTF import with anchors, publish migration (P8)
+- `crates/ludifex-op` — op IR, operator DAG, subtree hashes, anchors
+- `crates/ludifex-kernel` — geometry backend trait and adapters
+- `crates/ludifex-eval` — evaluator, cache, invalidation
+- `crates/ludifex-store` — the forest in okm
+- `crates/ludifex-world` — trees, root origins, authority, references, chunk deltas
+- `crates/ludifex-bevy` — Bevy plugin (P7)
+- `crates/ludifex-blender` — glTF import with anchors, publish migration (P8)
 
 ## Docs
 

@@ -6,13 +6,13 @@ Status: pre-alpha, docs only. No code exists yet; nothing below is checked. The 
 
 | Crate | Responsibility | Depends on |
 |---|---|---|
-| `yggdrasil-op` | op IR, operator DAG, subtree hashes, anchors | — |
-| `yggdrasil-kernel` | geometry backend trait, mocks, adapters | `yggdrasil-op` |
-| `yggdrasil-eval` | evaluator, cache (subtree hash × kernel version), call accounting | `yggdrasil-op`, `yggdrasil-kernel` |
-| `yggdrasil-store` | forest rows, chunk deltas, checkpoints in okm | `yggdrasil-op` |
-| `yggdrasil-world` | trees, root origins, authority, references, commands, chunk state | `yggdrasil-op`, `yggdrasil-eval`, `yggdrasil-store` |
-| `yggdrasil-bevy` (P7) | Bevy plugin: components, async evaluation, mesh and collider swap | `yggdrasil-world`, Bevy, avian3d |
-| `yggdrasil-blender` (P8) | glTF import with anchor extras, publish semantics | `yggdrasil-world` |
+| `ludifex-op` | op IR, operator DAG, subtree hashes, anchors | — |
+| `ludifex-kernel` | geometry backend trait, mocks, adapters | `ludifex-op` |
+| `ludifex-eval` | evaluator, cache (subtree hash × kernel version), call accounting | `ludifex-op`, `ludifex-kernel` |
+| `ludifex-store` | forest rows, chunk deltas, checkpoints in okm | `ludifex-op` |
+| `ludifex-world` | trees, root origins, authority, references, commands, chunk state | `ludifex-op`, `ludifex-eval`, `ludifex-store` |
+| `ludifex-bevy` (P7) | Bevy plugin: components, async evaluation, mesh and collider swap | `ludifex-world`, Bevy, avian3d |
+| `ludifex-blender` (P8) | glTF import with anchor extras, publish semantics | `ludifex-world` |
 
 Conventions taken from the sibling workspaces: edition 2024, `unsafe_code = "forbid"`, `clippy::all = "warn"`, `thiserror` for errors, one gate script at `scripts/gate.nu`.
 
@@ -24,7 +24,7 @@ Conventions taken from the sibling workspaces: edition 2024, `unsafe_code = "for
 
 ## Phase 0 — workspace and gate
 
-Files: `Cargo.toml`, `crates/yggdrasil-{op,kernel,eval,store,world}/{Cargo.toml,src/lib.rs}`, `scripts/gate.nu`.
+Files: `Cargo.toml`, `crates/ludifex-{op,kernel,eval,store,world}/{Cargo.toml,src/lib.rs}`, `scripts/gate.nu`.
 
 - [ ] 0.1 Workspace manifest: members as above, `workspace.package.version = "0.0.0"`, `edition = "2024"`, `rust-version = "1.90"`, lints `unsafe_code = "forbid"`, `clippy::all = "warn"`, `[workspace.dependencies]` for `thiserror = "2"`, `serde = { version = "1", features = ["derive"] }`, `blake3 = "1"`.
 - [ ] 0.2 Five crate stubs. Each `lib.rs` opens with one sentence stating the crate's responsibility from Territory (no empty placeholder docs).
@@ -33,7 +33,7 @@ Files: `Cargo.toml`, `crates/yggdrasil-{op,kernel,eval,store,world}/{Cargo.toml,
 Gate: `nu scripts/gate.nu` exits 0 with `all gates passed`.
 Commit: `chore: workspace skeleton, five crates, gate script`.
 
-## Phase 1 — op IR and the operator DAG (`crates/yggdrasil-op`)
+## Phase 1 — op IR and the operator DAG (`crates/ludifex-op`)
 
 Files: `src/id.rs`, `src/op.rs`, `src/dag.rs`, `tests/dag.rs`.
 
@@ -78,10 +78,10 @@ impl Dag {
   - `an_edit_reaches_each_ancestor_once_and_no_unrelated_node`
   - `a_decoration_is_not_a_shape_input`
 
-Gate: `cargo test -p yggdrasil-op` (6 passed).
+Gate: `cargo test -p ludifex-op` (6 passed).
 Commit: `feat(op): op IR and the operator DAG with subtree hashes`.
 
-## Phase 2 — kernel seam, mock backend, first mesh backend (`crates/yggdrasil-kernel`)
+## Phase 2 — kernel seam, mock backend, first mesh backend (`crates/ludifex-kernel`)
 
 Files: `src/backend.rs`, `src/shape.rs`, `src/testing.rs`, `src/mesh.rs`, `tests/backend.rs`.
 
@@ -109,19 +109,19 @@ The associated `Shape` keeps backend handles opaque and keeps the IR free of bac
 - [ ] 2.3 `MockBackend` in `src/testing.rs`: shapes are tags; every call appends a `Call { op: &'static str }` to a shared log so evaluation counts are assertable. A `fail_next` switch produces a `KernelError` once.
 - [ ] 2.4 Tests: `the_mock_backend_records_one_call_per_primitive`; `a_failing_mock_call_returns_the_backend_error_without_panicking`.
 
-Gate: `cargo test -p yggdrasil-kernel`.
+Gate: `cargo test -p ludifex-kernel`.
 Commit: `feat(kernel): GeometryBackend seam and mock backend`.
 
-## Phase 2.5 — boolmesh adapter (`crates/yggdrasil-kernel`, feature `mesh-backend`)
+## Phase 2.5 — boolmesh adapter (`crates/ludifex-kernel`, feature `mesh-backend`)
 
 - [ ] 2.5.1 `MeshBackend` behind `#[cfg(feature = "mesh-backend")]`; dependency `boolmesh` (MPL-2.0). Primitives tessellated; `boolean` maps Union/Cut/Intersect; non-manifold input returns `KernelError::NonManifoldInput` by name; `version()` is `"mesh-backend/boolmesh-<ver>"`.
 - [ ] 2.5.2 Tests: `a_box_cut_by_a_cylinder_reduces_volume_by_the_expected_fraction` (compare `measure().volume` against `a*b*c − π r² h` with a tolerance, on a through-cut), `a_non_manifold_input_is_refused_by_name`.
 - [ ] 2.5.3 Any unsupported op (loft, shell, revolve) answers `KernelError::BackendUnavailable` with its op name; that is the gate for adding a second backend.
 
-Gate: `cargo test -p yggdrasil-kernel --features mesh-backend`.
+Gate: `cargo test -p ludifex-kernel --features mesh-backend`.
 Commit: `feat(kernel): boolmesh adapter behind the mesh-backend feature`.
 
-## Phase 3 — evaluator (`crates/yggdrasil-eval`)
+## Phase 3 — evaluator (`crates/ludifex-eval`)
 
 Files: `src/lib.rs`, `tests/eval.rs`.
 
@@ -136,10 +136,10 @@ Files: `src/lib.rs`, `tests/eval.rs`.
   - `a_decoration_node_never_calls_the_backend`
   - `eviction_drops_records_without_changing_answers`
 
-Gate: `cargo test -p yggdrasil-eval` (6 passed).
+Gate: `cargo test -p ludifex-eval` (6 passed).
 Commit: `feat(eval): evaluator keyed by subtree hash and kernel version`.
 
-## Phase 4 — forest store in okm (`crates/yggdrasil-store`)
+## Phase 4 — forest store in okm (`crates/ludifex-store`)
 
 Files: `src/lib.rs`, `src/rows.rs`, `src/store.rs`, `tests/store.rs`.
 
@@ -151,10 +151,10 @@ Files: `src/lib.rs`, `src/rows.rs`, `src/store.rs`, `tests/store.rs`.
   - `folding_a_chunk_replaces_its_deltas_with_one_checkpoint`
   - `the_journal_keeps_every_command_across_a_fold`
 
-Gate: `cargo test -p yggdrasil-store`.
+Gate: `cargo test -p ludifex-store`.
 Commit: `feat(store): forest, chunk delta and checkpoint rows in okm`.
 
-## Phase 5 — world: trees, roots, references, command bus (`crates/yggdrasil-world`)
+## Phase 5 — world: trees, roots, references, command bus (`crates/ludifex-world`)
 
 Files: `src/tree.rs`, `src/root.rs`, `src/conduit.rs`, `src/command.rs`, `src/world.rs`, `tests/world.rs`.
 
@@ -202,10 +202,10 @@ A snapshot is `&World`; no other function mutates the forest.
   - `a_cut_appends_a_negative_node_and_keeps_the_parent`
   - `every_mutation_goes_through_apply` (module-private fields; a compile-fail doc test or a unit test asserting only `apply` touches the DAG)
 
-Gate: `cargo test -p yggdrasil-world`.
+Gate: `cargo test -p ludifex-world`.
 Commit: `feat(world): trees, root origins, references and the command bus`.
 
-## Phase 6 — chunk deltas, folding, reference strength, collider hook (`crates/yggdrasil-world/src/chunk.rs`)
+## Phase 6 — chunk deltas, folding, reference strength, collider hook (`crates/ludifex-world/src/chunk.rs`)
 
 - [ ] 6.1 `ChunkId(u64)`, `ChunkState { base: Checkpoint, deltas: Vec<ChunkDelta> }`, `const FOLD_AFTER: usize = 32` (initial value; tuned by the numbers below).
 - [ ] 6.2 `ColliderSink { fn rebuild(&mut self, chunk: ChunkId, mesh: &Mesh) }`; only chunks whose delta list changed call it.
@@ -217,26 +217,26 @@ Commit: `feat(world): trees, root origins, references and the command bus`.
   - `only_dirty_chunks_call_the_collider_sink`
   - `the_journal_keeps_every_command_after_a_fold`
 
-Gate: `cargo test -p yggdrasil-world`.
+Gate: `cargo test -p ludifex-world`.
 Commit: `feat(world): chunk deltas, folding, reference strength and collider sink`.
 
-## Phase 7 — Bevy plugin (`crates/yggdrasil-bevy`)
+## Phase 7 — Bevy plugin (`crates/ludifex-bevy`)
 
 - [ ] 7.1 Pin `bevy` and `avian3d` in the workspace after reading avian3d's release notes for the supported Bevy version; record the chosen pair in the commit message.
-- [ ] 7.2 `YggdrasilPlugin`; components `YggdrasilTree { tree: TreeId }`, `YggdrasilNode { tree: TreeId, node: NodeId }`; an edit event spawns evaluation on `AsyncComputeTaskPool` and swaps `Mesh3d` + `MeshMaterial3d` when done; a `Collider::trimesh` is attached per chunk and rebuilt only for dirty chunks.
+- [ ] 7.2 `LudifexPlugin`; components `LudifexTree { tree: TreeId }`, `LudifexNode { tree: TreeId, node: NodeId }`; an edit event spawns evaluation on `AsyncComputeTaskPool` and swaps `Mesh3d` + `MeshMaterial3d` when done; a `Collider::trimesh` is attached per chunk and rebuilt only for dirty chunks.
 - [ ] 7.3 Decorations spawn as child entities on anchor transforms and carry no collider by default.
 - [ ] 7.4 Headless `App` tests: `an_edit_swaps_one_mesh_and_rebuilds_one_chunk_collider`; `a_decoration_child_has_no_collider`.
 
-Gate: `cargo test -p yggdrasil-bevy`.
+Gate: `cargo test -p ludifex-bevy`.
 Commit: `feat(bevy): plugin, async evaluation, chunk collider rebuild`.
 
-## Phase 8 — Blender bridge (`crates/yggdrasil-blender`)
+## Phase 8 — Blender bridge (`crates/ludifex-blender`)
 
-- [ ] 8.1 glTF import (`gltf` crate): a node with `extras.yggdrasil.anchors` becomes an `Import`-origin tree with anchors; `extras.yggdrasil.role = "anchor"` names sockets. Fixture under `assets/`.
+- [ ] 8.1 glTF import (`gltf` crate): a node with `extras.ludifex.anchors` becomes an `Import`-origin tree with anchors; `extras.ludifex.role = "anchor"` names sockets. Fixture under `assets/`.
 - [ ] 8.2 Publish: importing a new version reuses the tree, migrates instance nodes by anchor name, and drops instances whose anchor disappeared with a stated degradation record.
 - [ ] 8.3 Tests: `a_gltf_import_creates_an_import_tree_with_its_anchors`; `a_republish_keeps_instances_whose_anchor_survived`; `a_removed_anchor_produces_a_degradation_record`.
 
-Gate: `cargo test -p yggdrasil-blender`.
+Gate: `cargo test -p ludifex-blender`.
 Commit: `feat(blender): glTF import with anchors and publish migration`.
 
 ## P9 — deferred (do not start before P8 is green)
@@ -251,7 +251,7 @@ Commit: `feat(blender): glTF import with anchors and publish migration`.
 
 | Where | What | Check |
 |---|---|---|
-| P3 | backend calls for one leaf append | `cargo test -p yggdrasil-eval -- --nocapture` prints counts |
+| P3 | backend calls for one leaf append | `cargo test -p ludifex-eval -- --nocapture` prints counts |
 | P3 | backend calls after editing a leaf at depth d | call count == d |
 | P6 | chunks dirtied per cut, collider rebuilds per frame | test assertions above |
 | P6 | folds per 1000 cuts at `FOLD_AFTER = 32` | 31 checkpoints + 8 deltas |
