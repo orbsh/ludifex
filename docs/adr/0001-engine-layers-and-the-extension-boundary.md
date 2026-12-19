@@ -5,7 +5,7 @@
 
 ## Context
 
-The product is a layered, extensible engine, not one game: games are extension packs, and the editor is part of the game (see ADR-0002). Two criteria decide whether the layering holds: two games of different genre can land as extension packs with the kernel unchanged; and removing any upper layer leaves the lower layers compiling and running.
+The product is a layered, extensible sandbox engine: an enhanced Minecraft-style block sandbox is the base; pluggable gameplay modules (combat, elemental magic, heavy firepower, vehicles, barracks) stack on it to compose different games, and a PvP match selects its module set. The editor is part of the game (see ADR-0002). Two criteria decide whether the layering holds: two games of different genre can land as extension packs with the kernel unchanged; and removing any upper layer leaves the lower layers compiling and running.
 
 Everything else about the engine — which features it ships, how many content formats it supports — is secondary to those two sentences. The layer cut therefore follows one question: what cannot be defined without it.
 
@@ -16,10 +16,10 @@ Everything else about the engine — which features it ships, how many content f
    - Execution: the tick, the command bus, a read-only snapshot. Every observable change is a command; there is no second mutation path.
    - Services: geometry evaluation, field and tag queries, physics stepping. Pure services, no game rules.
    - Presentation: rendering, animation blending, audio. Binds state to observables; holds no gameplay state.
-2. Content packs are not kernel: action sets, element reaction tables, rules, levels, menus.
+2. Gameplay modules are not kernel: combat, elemental magic, heavy firepower, vehicles and barracks are pluggable modules, each a package of content and logic extension; a match selects its module set. Action sets, element reaction tables, rules, levels, menus are content data.
 3. Tools (a modeling editor, a Blender import bridge) are consumers of the engine, not a kernel layer. They speak the same command bus and the same op IR as anything else.
 4. Three kinds of extension are kept apart:
-   - Content extension: data packs constrained by schema (reaction tables, skills, modules, levels).
+   - Content extension: data packs constrained by schema (reaction tables, skills, levels, menus).
    - Logic extension: Wasm or script on the command bus — reads a snapshot, emits commands, hot-reloadable.
    - Kernel extension: a new geometry op, physics primitive or renderer; compile-time traits plus a capability declaration.
 5. Elements and actions are content. The kernel provides field/tag queries and a data table of `tag × tag × condition → reaction`; the six element pairs of one game, and the state-derived move matrix of one game, are data in its pack.
