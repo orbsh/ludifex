@@ -1,6 +1,6 @@
 # ADRs
 
-One ruling per document. Format: Context, Decision, Why not, Consequences. Written in English (the repository rule); the design discussion stays in the wiki.
+One ruling per document. Format: Context, Decision, Why not, Consequences. Every document has an English primary file and a `.zh-CN.md` Chinese twin; the design discussion stays in the wiki.
 
 | # | Subject | Status |
 |---|---|---|
@@ -9,3 +9,4 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Writt
 | [0003](0003-operator-forest-and-four-roots.md) | Operator forest, item trees, and four root origins | Accepted 2026-12-16 |
 | [0004](0004-evaluation-cache-retention.md) | Evaluation, cache, invalidation, and retention | Accepted 2026-12-16 |
 | [0005](0005-kernel-op-set-and-backend-seam.md) | Kernel op set and the geometry backend seam | Accepted 2026-12-16 |
+| [0006](0006-module-extension-architecture-on-bevy.md) | Module extension architecture on Bevy | Accepted 2026-12-19 |

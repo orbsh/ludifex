@@ -1,0 +1,46 @@
+# ludifex
+
+> **语言：** [English](README.md)（主文档） · [中文](README.zh-CN.md)
+
+分层、可扩展的沙盒引擎：底子是增强版 Minecraft 式方块沙盒，上面叠加可插拔的玩法模块——格斗、元素魔法、重型火力、载具、兵营——组合成不同的游戏；玩家对战选定本场启用的模块集。编辑器是游戏的一部分。这些文档里的 `world tree` 只指模型的数据结构（森林里物品树旁边的那棵世界树），不是产品。
+
+**状态：pre-alpha。只有扩展架构有代码（`crates/ludifex-ext`）；PLAN.md 的 P0 及之后尚未开始。** 实施顺序见 [docs/PLAN.md](docs/PLAN.zh-CN.md)；裁决见 [docs/adr/](docs/adr/README.zh-CN.md)。
+
+## 形态
+
+核心机制是参考驱动的增量建模：玩家视角下每个建模动词都必须点名场景里已存在的目标，参数取自该目标，并且只做追加。没有参考的世界树叶子不存在。物品树（工坊、库存）是同一种 schema 的独立树；摆放是世界树上的一个实例节点，指向一棵物品树。因此「无物生于虚空」是一张覆盖四种根起源的权限表，不是几何公理。
+
+```text
+world tree ── instance node ── item tree (workshop / author / import)
+   │
+   └─ nodes: reference(s) + op + params + decoration children  (a DAG)
+```
+
+几何通过引擎自己的 op IR 求值；内核（B-rep、网格、SDF）是 trait 后面的后端。内核 op 集合保留扫掠族、shell/offset、布尔、截面和测量；没有倒圆或倒角。求值按（子树哈希 × 内核版本）缓存；追加叶子是 O(1)，编辑旧节点使祖先失效。表现同样可插拔：渲染风格是表现模块，同一场景内的实体可以使用不同风格。
+
+## 布局（计划）
+
+- `crates/ludifex-ext` — 模块扩展契约：清单、选择解析、内核 schedule 集合、命令发件箱与快照句柄
+- `crates/ludifex-op` — op IR、算子 DAG、子树哈希、锚点
+- `crates/ludifex-kernel` — 几何后端 trait 与适配器
+- `crates/ludifex-eval` — 求值器、缓存、失效
+- `crates/ludifex-store` — okm 里的森林
+- `crates/ludifex-world` — 树、根起源、权限、参考、区块差量
+- `crates/ludifex-bevy` — Bevy 插件（P7）
+- `crates/ludifex-blender` — 带锚点的 glTF 导入、发布迁移（P8）
+
+## 文档
+
+每份文档都有英文主文档和一份同目录的 `.zh-CN.md` 中文孪生。
+
+| 文档 | 内容 |
+|---|---|
+| [docs/PLAN.zh-CN.md](docs/PLAN.zh-CN.md) | 阶段 P0–P9，每个阶段的实施顺序与 gate |
+| [docs/adr/0001](docs/adr/0001-engine-layers-and-the-extension-boundary.zh-CN.md) | 内核四层与三类扩展 |
+| [docs/adr/0002](docs/adr/0002-reference-driven-incremental-modeling.zh-CN.md) | 参考、affordance、两级参数化、锚点 |
+| [docs/adr/0003](docs/adr/0003-operator-forest-and-four-roots.zh-CN.md) | 世界树、物品树、摆放边、四种根起源、蓝图 |
+| [docs/adr/0004](docs/adr/0004-evaluation-cache-retention.zh-CN.md) | cache key、失效、检查点与展平、运行时与作者的保留策略 |
+| [docs/adr/0005](docs/adr/0005-kernel-op-set-and-backend-seam.zh-CN.md) | op 集合、为何不要倒圆、后端 trait、工具状态 |
+| [docs/adr/0006](docs/adr/0006-module-extension-architecture-on-bevy.zh-CN.md) | 模块清单、选择解析、内核 schedule 集合、一场对战一个 app |
+
+设计讨论在 wiki：`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」（中文）。

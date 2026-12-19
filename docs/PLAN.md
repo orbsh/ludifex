@@ -1,6 +1,8 @@
 # PLAN
 
-Status: pre-alpha, docs only. No code exists yet; nothing below is checked. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+[中文版](PLAN.zh-CN.md)
+
+Status: pre-alpha. Only the workspace manifest, the gate script and Phase 0a (`crates/ludifex-ext`) exist; P0 onward has not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -11,22 +13,36 @@ Status: pre-alpha, docs only. No code exists yet; nothing below is checked. The 
 | `ludifex-eval` | evaluator, cache (subtree hash × kernel version), call accounting | `ludifex-op`, `ludifex-kernel` |
 | `ludifex-store` | forest rows, chunk deltas, checkpoints in okm | `ludifex-op` |
 | `ludifex-world` | trees, root origins, authority, references, commands, chunk state | `ludifex-op`, `ludifex-eval`, `ludifex-store` |
-| `ludifex-bevy` (P7) | Bevy plugin: components, async evaluation, mesh and collider swap | `ludifex-world`, Bevy, avian3d |
+| `ludifex-ext` | module manifests, selection resolution, kernel schedule sets, command outbox and snapshot handles | Bevy |
+| `ludifex-bevy` (P7) | Bevy plugin: components, async evaluation, mesh and collider swap | `ludifex-world`, `ludifex-ext`, Bevy, avian3d |
 | `ludifex-blender` (P8) | glTF import with anchor extras, publish semantics | `ludifex-world` |
 
-Conventions taken from the sibling workspaces: edition 2024, `unsafe_code = "forbid"`, `clippy::all = "warn"`, `thiserror` for errors, one gate script at `scripts/gate.nu`.
+Conventions taken from the sibling workspaces: edition 2024, rust-version 1.97 (Bevy 0.20.1 needs 1.97.1), `unsafe_code = "forbid"`, `clippy::all = "warn"`, `thiserror` for errors, one gate script at `scripts/gate.nu`.
 
 ## Facts pinned before coding (2026-12-16)
 
 - okm is the storage engine; dependency form `okm-core = { git = "https://github.com/orbsh/okm", branch = "main", features = ["fjall", "schema-serde"] }`. Key fields are fixed width; open names resolve through registry tables (see krystallizer's `mem-core` for the pattern).
 - Kernel candidates and licences are in ADR-0005. First mesh backend: boolmesh 0.2.3 (MPL-2.0, manifold input). First authoring backend (later): brepkit or monstertruck per the licence decision.
-- Bevy version is pinned at the start of P7 after checking avian3d's supported Bevy release; do not pin earlier.
+- Bevy 0.20.1 (`default-features = false`, feature `std`) is pinned at Phase 0a; avian3d 0.8.0 declares `bevy ^0.20`, so the pair is recorded now (ADR-0006).
+
+## Phase 0a — module extension architecture on Bevy (`crates/ludifex-ext`) — landed 2026-12-19
+
+Taken ahead of P0 by the 2026-12-19 ruling (ADR-0006). Files: `Cargo.toml`, `crates/ludifex-ext/{Cargo.toml,src/{lib,manifest,registry,schedule}.rs}`, `crates/ludifex-ext/tests/{modules,schedule}.rs`, `scripts/gate.nu`.
+
+- [x] 0a.1 Workspace manifest with `ludifex-ext`, edition 2024, rust-version 1.97, lints, `bevy 0.20.1` and `thiserror 2`; gate script `scripts/gate.nu` (tests, then clippy `-D warnings`).
+- [x] 0a.2 `ModuleManifest { id, version, requires }`, `ModuleId`, and the `Module` trait (manifest + `build(&self, app)`).
+- [x] 0a.3 `ModuleRegistry` / `ModuleSet` / `resolve` / `apply`: closure over `requires`, dependency-first order with lexical tie-break, unknown module / missing requirement / cycle refused before install, duplicate id refused.
+- [x] 0a.4 Kernel schedule contract: `LudifexSet::{Emit, Apply, Publish}` chained in `FixedUpdate`, `CommandOut<C>` outbox, `Snapshot<S>` read handle.
+- [x] 0a.5 Tests: 7 registry tests (selection, dependency order, order independence, unknown module, missing requirement, cycle, duplicate) and 3 schedule tests (command applied and published in the tick, set order, reader sees published snapshot).
+
+Gate: `cargo test -p ludifex-ext` (10 passed).
+Commit: `feat(ext): module manifests, selection resolution and kernel schedule sets`.
 
 ## Phase 0 — workspace and gate
 
 Files: `Cargo.toml`, `crates/ludifex-{op,kernel,eval,store,world}/{Cargo.toml,src/lib.rs}`, `scripts/gate.nu`.
 
-- [ ] 0.1 Workspace manifest: members as above, `workspace.package.version = "0.0.0"`, `edition = "2024"`, `rust-version = "1.90"`, lints `unsafe_code = "forbid"`, `clippy::all = "warn"`, `[workspace.dependencies]` for `thiserror = "2"`, `serde = { version = "1", features = ["derive"] }`, `blake3 = "1"`.
+- [ ] 0.1 Workspace manifest: add the five P0 crate stubs as members beside `ludifex-ext`, `workspace.package.version = "0.0.0"`, `edition = "2024"`, `rust-version = "1.97"`, lints `unsafe_code = "forbid"`, `clippy::all = "warn"`; `[workspace.dependencies]` already carries `bevy = "0.20.1"` and `thiserror = "2"`; add `serde = { version = "1", features = ["derive"] }` and `blake3 = "1"` when the first crate uses them.
 - [ ] 0.2 Five crate stubs. Each `lib.rs` opens with one sentence stating the crate's responsibility from Territory (no empty placeholder docs).
 - [ ] 0.3 `scripts/gate.nu`: run `cargo test --workspace`, then `cargo clippy --workspace --all-targets -- -D warnings`; print `all gates passed` at the end and fail on the first red.
 
@@ -222,7 +238,7 @@ Commit: `feat(world): chunk deltas, folding, reference strength and collider sin
 
 ## Phase 7 — Bevy plugin (`crates/ludifex-bevy`)
 
-- [ ] 7.1 Pin `bevy` and `avian3d` in the workspace after reading avian3d's release notes for the supported Bevy version; record the chosen pair in the commit message.
+- [ ] 7.1 Use the pair pinned at Phase 0a (`bevy 0.20.1`, `avian3d 0.8.0`); re-read avian3d's release notes only if the lock moves, and record the pair in the commit message.
 - [ ] 7.2 `LudifexPlugin`; components `LudifexTree { tree: TreeId }`, `LudifexNode { tree: TreeId, node: NodeId }`; an edit event spawns evaluation on `AsyncComputeTaskPool` and swaps `Mesh3d` + `MeshMaterial3d` when done; a `Collider::trimesh` is attached per chunk and rebuilt only for dirty chunks.
 - [ ] 7.3 Decorations spawn as child entities on anchor transforms and carry no collider by default.
 - [ ] 7.4 Headless `App` tests: `an_edit_swaps_one_mesh_and_rebuilds_one_chunk_collider`; `a_decoration_child_has_no_collider`.
@@ -259,6 +275,5 @@ Commit: `feat(blender): glTF import with anchors and publish migration`.
 ## Open items
 
 - Kernel licence: brepkit is AGPL-3.0-only (commercial licence available); monstertruck is Apache-2.0 but its 0.4.3 line has no solid shell/offset operator. Decide when P2.5's adapter is in place and the second (authoring) backend is scheduled.
-- Bevy / avian3d pair to pin at P7.
 - Command envelope encoding (in-process enum now; wire format when P9 needs one).
 - Reference naming scheme (which ids are stable across republish): fixed when P8 lands anchors, revisited when terrain chunks enter P6.

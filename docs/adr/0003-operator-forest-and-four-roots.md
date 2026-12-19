@@ -1,5 +1,7 @@
 # 0003 — Operator forest, item trees, and four root origins
 
+> **Languages:** [English](0003-operator-forest-and-four-roots.md) (primary) · [中文](0003-operator-forest-and-four-roots.zh-CN.md)
+
 **Status:** Accepted (2026-12-16).
 **Date:** 2026-12-16
 

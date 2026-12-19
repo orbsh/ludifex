@@ -1,5 +1,7 @@
 # 0004 — Evaluation, cache, invalidation, and retention
 
+> **Languages:** [English](0004-evaluation-cache-retention.md) (primary) · [中文](0004-evaluation-cache-retention.zh-CN.md)
+
 **Status:** Accepted (2026-12-16).
 **Date:** 2026-12-16
 

@@ -1,8 +1,10 @@
 # ludifex
 
+[中文版](README.zh-CN.md)
+
 A layered, extensible sandbox engine: an enhanced Minecraft-style block sandbox as the base, with pluggable gameplay modules — combat, elemental magic, heavy firepower, vehicles, barracks — stacked on it to compose different games; a PvP match selects which modules are enabled. The editor is part of the game. `world tree` in these documents names only the model's data structure (the world tree beside item trees of the forest), not the product.
 
-**Status: pre-alpha, docs only — no code yet.** The order of work is [docs/PLAN.md](docs/PLAN.md); the rulings are [docs/adr/](docs/adr/README.md).
+**Status: pre-alpha. Only the extension architecture has code (`crates/ludifex-ext`); P0 onward in PLAN.md has not started.** The order of work is [docs/PLAN.md](docs/PLAN.md); the rulings are [docs/adr/](docs/adr/README.md).
 
 ## Shape
 
@@ -18,6 +20,7 @@ Geometry is evaluated through an engine-owned op IR; kernels (B-rep, mesh, SDF) 
 
 ## Layout (planned)
 
+- `crates/ludifex-ext` — module extension contract: manifests, selection resolution, kernel schedule sets, command outbox and snapshot handles
 - `crates/ludifex-op` — op IR, operator DAG, subtree hashes, anchors
 - `crates/ludifex-kernel` — geometry backend trait and adapters
 - `crates/ludifex-eval` — evaluator, cache, invalidation
@@ -28,6 +31,8 @@ Geometry is evaluated through an engine-owned op IR; kernels (B-rep, mesh, SDF) 
 
 ## Docs
 
+Every document has an English primary file and a `.zh-CN.md` Chinese twin beside it.
+
 | Document | What it holds |
 |---|---|
 | [docs/PLAN.md](docs/PLAN.md) | phases P0–P9, each with its task order and gate |
@@ -36,5 +41,6 @@ Geometry is evaluated through an engine-owned op IR; kernels (B-rep, mesh, SDF) 
 | [docs/adr/0003](docs/adr/0003-operator-forest-and-four-roots.md) | world tree, item tree, placement edge, four root origins, blueprints |
 | [docs/adr/0004](docs/adr/0004-evaluation-cache-retention.md) | cache key, invalidation, checkpoints and flattening, runtime vs author retention |
 | [docs/adr/0005](docs/adr/0005-kernel-op-set-and-backend-seam.md) | the op set, why fillet is out, backend trait, tool status |
+| [docs/adr/0006](docs/adr/0006-module-extension-architecture-on-bevy.md) | module manifest, selection resolution, kernel schedule sets, one app per match |
 
 Design discussion lives in the wiki: `game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」 (Chinese).

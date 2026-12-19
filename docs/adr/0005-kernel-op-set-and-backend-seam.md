@@ -1,5 +1,7 @@
 # 0005 — Kernel op set and the geometry backend seam
 
+> **Languages:** [English](0005-kernel-op-set-and-backend-seam.md) (primary) · [中文](0005-kernel-op-set-and-backend-seam.zh-CN.md)
+
 **Status:** Accepted (2026-12-16).
 **Date:** 2026-12-16
 

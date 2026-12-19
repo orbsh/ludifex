@@ -1,5 +1,7 @@
 # 0001 — Engine layers and the extension boundary
 
+> **Languages:** [English](0001-engine-layers-and-the-extension-boundary.md) (primary) · [中文](0001-engine-layers-and-the-extension-boundary.zh-CN.md)
+
 **Status:** Accepted (2026-12-16).
 **Date:** 2026-12-16
 

@@ -1,5 +1,7 @@
 # 0002 — Reference-driven incremental modeling
 
+> **Languages:** [English](0002-reference-driven-incremental-modeling.md) (primary) · [中文](0002-reference-driven-incremental-modeling.zh-CN.md)
+
 **Status:** Accepted (2026-12-16).
 **Date:** 2026-12-16
 

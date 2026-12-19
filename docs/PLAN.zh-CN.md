@@ -1,0 +1,279 @@
+# PLAN
+
+> **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
+
+状态：pre-alpha。只有 workspace 清单、gate 脚本和 Phase 0a（`crates/ludifex-ext`）存在；P0 及之后尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+
+## Territory
+
+| Crate | 职责 | 依赖 |
+|---|---|---|
+| `ludifex-op` | op IR、算子 DAG、子树哈希、锚点 | — |
+| `ludifex-kernel` | 几何后端 trait、mock、适配器 | `ludifex-op` |
+| `ludifex-eval` | 求值器、缓存（子树哈希 × 内核版本）、调用计数 | `ludifex-op`、`ludifex-kernel` |
+| `ludifex-store` | okm 里的森林行、区块差量、检查点 | `ludifex-op` |
+| `ludifex-world` | 树、根起源、权限、参考、命令、区块状态 | `ludifex-op`、`ludifex-eval`、`ludifex-store` |
+| `ludifex-ext` | 模块清单、选择解析、内核 schedule 集合、命令发件箱与快照句柄 | Bevy |
+| `ludifex-bevy`（P7） | Bevy 插件：component、异步求值、网格与 collider 切换 | `ludifex-world`、`ludifex-ext`、Bevy、avian3d |
+| `ludifex-blender`（P8） | 带锚点 extras 的 glTF 导入、发布语义 | `ludifex-world` |
+
+沿用兄弟 workspace 的约定：edition 2024，rust-version 1.97（Bevy 0.20.1 要求 1.97.1），`unsafe_code = "forbid"`，`clippy::all = "warn"`，错误用 `thiserror`，唯一的 gate 脚本在 `scripts/gate.nu`。
+
+## 编码前钉住的事实（2026-12-16）
+
+- okm 是存储引擎；依赖形式 `okm-core = { git = "https://github.com/orbsh/okm", branch = "main", features = ["fjall", "schema-serde"] }`。key 字段定宽；开放名通过注册表解析（模式见 krystallizer 的 `mem-core`）。
+- 内核候选项与许可在 ADR-0005。第一个网格后端：boolmesh 0.2.3（MPL-2.0，要求流形输入）。第一个作者后端（日后）：按许可裁决选 brepkit 或 monstertruck。
+- Bevy 0.20.1（`default-features = false`，启用 `std`）在 Phase 0a 钉住；avian3d 0.8.0 声明 `bevy ^0.20`，所以这一对现在就记下来（ADR-0006）。
+
+## Phase 0a — 基于 Bevy 的模块扩展架构（`crates/ludifex-ext`）— 已落地 2026-12-19
+
+由 2026-12-19 的裁决（ADR-0006）提前到 P0 之前。Files: `Cargo.toml`, `crates/ludifex-ext/{Cargo.toml,src/{lib,manifest,registry,schedule}.rs}`, `crates/ludifex-ext/tests/{modules,schedule}.rs`, `scripts/gate.nu`。
+
+- [x] 0a.1 Workspace 清单：含 `ludifex-ext`，edition 2024，rust-version 1.97，lints，`bevy 0.20.1` 与 `thiserror 2`；gate 脚本 `scripts/gate.nu`（先测试，再 clippy `-D warnings`）。
+- [x] 0a.2 `ModuleManifest { id, version, requires }`、`ModuleId` 与 `Module` trait（清单 + `build(&self, app)`）。
+- [x] 0a.3 `ModuleRegistry` / `ModuleSet` / `resolve` / `apply`：对 `requires` 求闭包，依赖在前、同层字典序；选中的未知模块 / 缺失依赖 / 依赖成环都在安装前拒绝；重复 id 拒绝。
+- [x] 0a.4 内核 schedule 契约：`LudifexSet::{Emit, Apply, Publish}` 在 `FixedUpdate` 中串链，`CommandOut<C>` 发件箱，`Snapshot<S>` 读句柄。
+- [x] 0a.5 测试：7 个注册表测试（选择、依赖顺序、顺序无关、未知模块、缺失依赖、成环、重复）和 3 个 schedule 测试（命令在同一 tick 内被应用并发布、集合顺序、读者读到已发布快照）。
+
+Gate: `cargo test -p ludifex-ext`（10 passed）。
+Commit: `feat(ext): module manifests, selection resolution and kernel schedule sets`。
+
+## Phase 0 — workspace 与 gate
+
+Files: `Cargo.toml`, `crates/ludifex-{op,kernel,eval,store,world}/{Cargo.toml,src/lib.rs}`, `scripts/gate.nu`。
+
+- [ ] 0.1 Workspace 清单：把五个 P0 crate 桩与 `ludifex-ext` 一起列为 member，`workspace.package.version = "0.0.0"`，`edition = "2024"`，`rust-version = "1.97"`，lints `unsafe_code = "forbid"`，`clippy::all = "warn"`；`[workspace.dependencies]` 已有 `bevy = "0.20.1"` 与 `thiserror = "2"`；`serde = { version = "1", features = ["derive"] }` 与 `blake3 = "1"` 在第一个 crate 用到时再加。
+- [ ] 0.2 五个 crate 桩。每个 `lib.rs` 开头用一句话写清 Territory 里该 crate 的职责（不留空占位文档）。
+- [ ] 0.3 `scripts/gate.nu`：先 `cargo test --workspace`，再 `cargo clippy --workspace --all-targets -- -D warnings`；最后打印 `all gates passed`，遇到第一个失败就退出。
+
+Gate: `nu scripts/gate.nu` 退出码 0 并打印 `all gates passed`。
+Commit: `chore: workspace skeleton, five crates, gate script`。
+
+## Phase 1 — op IR 与算子 DAG（`crates/ludifex-op`）
+
+Files: `src/id.rs`, `src/op.rs`, `src/dag.rs`, `tests/dag.rs`。
+
+- [ ] 1.1 `NodeId(pub u64)`、`SubtreeHash(pub [u8; 32])`；规范哈希：blake3 依次覆盖 op 标签、参数的小端 `f64::to_bits`、按顺序的输入哈希。
+- [ ] 1.2 内核词汇的第一片 `Op`：
+
+```rust
+pub enum Primitive { Box { size: [f64; 3] }, Cylinder { radius: f64, height: f64 }, Sphere { radius: f64 } }
+pub enum BoolOp { Union, Cut, Intersect }
+pub enum Op {
+    Primitive(Primitive),
+    Boolean { op: BoolOp, a: NodeId, b: NodeId },
+    Extrude { base: NodeId, distance: f64 },
+    Revolve { profile: NodeId, axis: Axis, angle: f64 },
+    Sweep { profile: NodeId, path: NodeId },
+    Loft { sections: Vec<NodeId> },
+    Shell { solid: NodeId, thickness: f64, open: Vec<String> },
+    Offset { solid: NodeId, distance: f64 },
+    Section { solid: NodeId, plane: Plane },
+    Decor(Decor),
+}
+```
+管与螺旋是 `Sweep` 上的路径构造器（螺旋由轴/螺距/圈数生成），不是新变体。倒圆、倒角、拔模不在这个 enum 里（ADR-0005）。
+- [ ] 1.3 `Dag`：
+
+```rust
+impl Dag {
+    pub fn append(&mut self, op: Op) -> Result<NodeId, OpError>;
+    pub fn edit(&mut self, id: NodeId, op: Op) -> Result<(), OpError>;
+    pub fn node(&self, id: NodeId) -> Option<&Node>;
+    pub fn hash(&self, id: NodeId) -> SubtreeHash;
+    pub fn ancestors(&self, id: NodeId) -> Vec<NodeId>; // excludes id, topological order
+    pub fn parents(&self, id: NodeId) -> &[NodeId];
+}
+```
+`Dag` 带反向索引（`child → parents`），在 append 与 edit 时更新。装饰节点绝不被接受为形状输入；任何点名不存在节点的 op 被拒绝。
+- [ ] 1.4 测试（`tests/dag.rs`）：
+  - `an_op_that_names_a_missing_node_is_refused`
+  - `a_hash_changes_when_any_parameter_in_the_subtree_changes`
+  - `appending_a_leaf_leaves_every_existing_hash_unchanged`
+  - `a_two_input_op_hashes_both_inputs_in_order`
+  - `an_edit_reaches_each_ancestor_once_and_no_unrelated_node`
+  - `a_decoration_is_not_a_shape_input`
+
+Gate: `cargo test -p ludifex-op`（6 passed）。
+Commit: `feat(op): op IR and the operator DAG with subtree hashes`。
+
+## Phase 2 — 内核缝、mock 后端、第一个网格后端（`crates/ludifex-kernel`）
+
+Files: `src/backend.rs`, `src/shape.rs`, `src/testing.rs`, `src/mesh.rs`, `tests/backend.rs`。
+
+- [ ] 2.1 数据类型：`KernelVersion(pub String)`、`Measure { bounds: Bounds, volume: f64, area: f64, centroid: [f64; 3] }`、`Mesh { positions: Vec<[f32; 3]>, indices: Vec<[u32; 3]> }`、`Profile2D`、`KernelError`（`thiserror`），为 `NonManifoldInput` 和 `BackendUnavailable` 给显式变体。
+- [ ] 2.2 缝（每个保留 op 一个方法，不给倒圆/倒角/拔模）：
+
+```rust
+pub trait GeometryBackend: Send + Sync {
+    type Shape: Clone + Send + Sync;
+    fn version(&self) -> KernelVersion;
+    fn primitive(&self, p: &Primitive) -> Result<Self::Shape, KernelError>;
+    fn boolean(&self, op: BoolOp, a: &Self::Shape, b: &Self::Shape) -> Result<Self::Shape, KernelError>;
+    fn extrude(&self, base: &Self::Shape, distance: f64) -> Result<Self::Shape, KernelError>;
+    fn revolve(&self, profile: &Self::Shape, axis: &Axis, angle: f64) -> Result<Self::Shape, KernelError>;
+    fn sweep(&self, profile: &Self::Shape, path: &Self::Shape) -> Result<Self::Shape, KernelError>;
+    fn loft(&self, sections: &[Self::Shape]) -> Result<Self::Shape, KernelError>;
+    fn shell(&self, solid: &Self::Shape, thickness: f64, open: &[String]) -> Result<Self::Shape, KernelError>;
+    fn offset(&self, solid: &Self::Shape, distance: f64) -> Result<Self::Shape, KernelError>;
+    fn section(&self, solid: &Self::Shape, plane: &Plane) -> Result<Profile2D, KernelError>;
+    fn measure(&self, shape: &Self::Shape) -> Measure;
+    fn tessellate(&self, shape: &Self::Shape, tolerance: f64) -> Result<Mesh, KernelError>;
+}
+```
+关联类型 `Shape` 让后端句柄保持不透明，也让 IR 不含后端类型。
+- [ ] 2.3 `src/testing.rs` 里的 `MockBackend`：形状是标签；每次调用向共享日志追加一条 `Call { op: &'static str }`，让求值次数可断言。`fail_next` 开关制造一次 `KernelError`。
+- [ ] 2.4 测试：`the_mock_backend_records_one_call_per_primitive`；`a_failing_mock_call_returns_the_backend_error_without_panicking`。
+
+Gate: `cargo test -p ludifex-kernel`。
+Commit: `feat(kernel): GeometryBackend seam and mock backend`。
+
+## Phase 2.5 — boolmesh 适配器（`crates/ludifex-kernel`，feature `mesh-backend`）
+
+- [ ] 2.5.1 `MeshBackend` 放在 `#[cfg(feature = "mesh-backend")]` 后面；依赖 `boolmesh`（MPL-2.0）。图元网格化；`boolean` 映射 Union/Cut/Intersect；非流形输入按名返回 `KernelError::NonManifoldInput`；`version()` 是 `"mesh-backend/boolmesh-<ver>"`。
+- [ ] 2.5.2 测试：`a_box_cut_by_a_cylinder_reduces_volume_by_the_expected_fraction`（对贯穿切口，用容差比较 `measure().volume` 与 `a*b*c − π r² h`）、`a_non_manifold_input_is_refused_by_name`。
+- [ ] 2.5.3 任何不支持的 op（放样、shell、旋转）带 op 名答 `KernelError::BackendUnavailable`；这是加第二个后端的门槛。
+
+Gate: `cargo test -p ludifex-kernel --features mesh-backend`。
+Commit: `feat(kernel): boolmesh adapter behind the mesh-backend feature`。
+
+## Phase 3 — 求值器（`crates/ludifex-eval`）
+
+Files: `src/lib.rs`, `tests/eval.rs`。
+
+- [ ] 3.1 `CacheKey { subtree: SubtreeHash, kernel: KernelVersion }`；`Evaluator<B: GeometryBackend>` 拥有 `HashMap<CacheKey, Arc<B::Shape>>`，外加容量和最早优先淘汰。
+- [ ] 3.2 `pub fn eval(&mut self, dag: &Dag, root: NodeId) -> Result<Arc<B::Shape>, EvalError>`：递归解析输入，对节点求哈希，按 (hash, version) 命中缓存，否则调用后端一次并插入。装饰从不进后端；它们以 `EvalOutput::Decor` 返回。
+- [ ] 3.3 失效按哈希发生：一次编辑改变被编辑节点和每个祖先的哈希，旧 key 变得不可达；不存在显式的 invalidate 调用。淘汰限制内存。
+- [ ] 3.4 测试（统计 MockBackend 调用数）：
+  - `appending_a_leaf_evaluates_only_the_leaf`（无论深度，新增 1 次调用）
+  - `editing_a_leaf_re_evaluates_the_leaf_and_every_ancestor_once`（调用数 == 深度）
+  - `two_roots_sharing_a_subtree_evaluate_it_once`
+  - `a_kernel_version_change_misses_the_whole_cache`
+  - `a_decoration_node_never_calls_the_backend`
+  - `eviction_drops_records_without_changing_answers`
+
+Gate: `cargo test -p ludifex-eval`（6 passed）。
+Commit: `feat(eval): evaluator keyed by subtree hash and kernel version`。
+
+## Phase 4 — okm 里的森林存储（`crates/ludifex-store`）
+
+Files: `src/lib.rs`, `src/rows.rs`, `src/store.rs`, `tests/store.rs`。
+
+- [ ] 4.1 通过 okm derive 定义行：`NodeRow` 键 `(tree: u64, node: u64)`，payload = op 字节 + 参数 + 锚点；`TreeRow` 键 `tree: u64`，`kind: TreeKind`；`ChunkDeltaRow` 键 `(chunk: u64, seq: u64)`；`CheckpointRow` 键 `chunk: u64`。键里没有 `String`（只定宽）；名字活在 payload 或注册表里。
+- [ ] 4.2 `pub struct OkmStore` 在某个路径上以 fjall 打开；`load_tree(tree) -> Vec<NodeRow>`、`append_node(tree, node)`、`append_chunk_delta(chunk, delta)`、`fold_checkpoint(chunk, checkpoint)`、`journal()` 取命令行。
+- [ ] 4.3 在临时目录上的测试：
+  - `a_tree_round_trips_through_the_store`
+  - `appending_a_node_writes_exactly_one_row`（通过键集扫描数行）
+  - `folding_a_chunk_replaces_its_deltas_with_one_checkpoint`
+  - `the_journal_keeps_every_command_across_a_fold`
+
+Gate: `cargo test -p ludifex-store`。
+Commit: `feat(store): forest, chunk delta and checkpoint rows in okm`。
+
+## Phase 5 — world：树、根、参考、命令总线（`crates/ludifex-world`）
+
+Files: `src/tree.rs`, `src/root.rs`, `src/conduit.rs`, `src/command.rs`, `src/world.rs`, `tests/world.rs`。
+
+- [ ] 5.1 `TreeId(u64)`、`TreeKind { World, Item }`、`Forest { trees: BTreeMap<TreeId, Tree> }`、`Tree { kind: TreeKind, dag: Dag, origin: RootOrigin }`。
+- [ ] 5.2 根起源与权限表：
+
+```rust
+pub enum RootOrigin { WorldSeed, Recipe(BlueprintId), Author, Import }
+pub enum SpawnRefusal { AuthorRootInWorld, RecipeRequired, MissingMaterial { short: f64 } }
+pub fn spawn_root(world: &mut World, tree: TreeId, origin: RootOrigin, op: Op) -> Result<NodeId, SpawnRefusal>;
+```
+世界树只接受 `WorldSeed`（种子由世界命名，例如地形区块 id 或采下的方块）；物品树接受 `Recipe`（从世界库存扣材料并要求蓝图），`Author` 与 `Import` 只在树处于作者模式时接受；运行中的世界里出现 `Author` 是 `SpawnRefusal::AuthorRootInWorld`。
+- [ ] 5.3 参考与 affordance：
+
+```rust
+pub struct TargetId(pub u64);
+pub enum Affordance { Bearing, Walkable, Diggable, Attachable, Loftable, Sweepable, Shellable, Cuttable }
+pub struct Offer { pub target: TargetId, pub kind: TargetKind, pub affords: Affordances } // bitflags
+pub enum TargetKind { TerrainChunk, WallSegment, Feature { node: NodeId, name: String }, Anchor { node: NodeId, name: String } }
+pub struct Reference { pub target: TargetId, pub affordance: Affordance }
+```
+每个 op 声明它消费的 affordance；参考的目标不提供该 affordance 时，在求值前拒绝。
+- [ ] 5.4 摆放边：`place_item(world, item: TreeId, at: TargetId, anchor: String, transform: Transform) -> Result<NodeId, WorldError>` 向世界树追加一个实例节点；`detach` 移除它并保持物品树完整。
+- [ ] 5.5 命令总线——唯一的修改 API：
+
+```rust
+pub enum Command {
+    SpawnRoot { tree: TreeId, origin: RootOrigin, op: Op },
+    EditNode { tree: TreeId, node: NodeId, op: Op },
+    CutRegion { tree: TreeId, target: TargetId, region: Region }, // appends a negative node
+    Attach { tree: TreeId, target: TargetId, anchor: String, transform: Transform },
+    Detach { tree: TreeId, node: NodeId },
+    Decorate { tree: TreeId, target: TargetId, anchor: String, kind: DecorationKind },
+}
+pub fn apply(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldError>;
+```
+快照是 `&World`；没有别的函数修改森林。
+- [ ] 5.6 测试：
+  - `a_world_tree_refuses_an_author_root`
+  - `a_workshop_root_spends_a_recipe_and_materials`
+  - `a_workshop_root_without_a_recipe_is_refused`
+  - `placing_an_item_adds_one_instance_node_with_transform_and_anchor`
+  - `detaching_removes_the_instance_and_keeps_the_item_tree`
+  - `a_reference_without_the_affordance_is_refused_before_evaluation`
+  - `a_cut_appends_a_negative_node_and_keeps_the_parent`
+  - `every_mutation_goes_through_apply`（模块私有字段；一个 compile-fail doctest 或断言只有 `apply` 碰 DAG 的单元测试）
+
+Gate: `cargo test -p ludifex-world`。
+Commit: `feat(world): trees, root origins, references and the command bus`。
+
+## Phase 6 — 区块差量、折叠、参考强度、collider 钩子（`crates/ludifex-world/src/chunk.rs`）
+
+- [ ] 6.1 `ChunkId(u64)`、`ChunkState { base: Checkpoint, deltas: Vec<ChunkDelta> }`、`const FOLD_AFTER: usize = 32`（初值；由下面的数字调）。
+- [ ] 6.2 `ColliderSink { fn rebuild(&mut self, chunk: ChunkId, mesh: &Mesh) }`；只有差量表变了的区块才调用它。
+- [ ] 6.3 参考强度：`ReferenceStrength { Weak, Strong }`；弱参考解析为重采样（从目标重读变换和锚点高度），不求值节点；强参考使节点及其祖先失效。
+- [ ] 6.4 测试：
+  - `a_cut_dirties_only_its_own_chunk`
+  - `folding_happens_at_the_threshold_and_leaves_one_checkpoint`
+  - `a_weak_reference_resamples_without_remeshing`
+  - `only_dirty_chunks_call_the_collider_sink`
+  - `the_journal_keeps_every_command_after_a_fold`
+
+Gate: `cargo test -p ludifex-world`。
+Commit: `feat(world): chunk deltas, folding, reference strength and collider sink`。
+
+## Phase 7 — Bevy 插件（`crates/ludifex-bevy`）
+
+- [ ] 7.1 使用 Phase 0a 钉住的一对（`bevy 0.20.1`、`avian3d 0.8.0`）；只有 lock 移动时才重读 avian3d 的 release notes，并在提交信息里记下这一对。
+- [ ] 7.2 `LudifexPlugin`；component `LudifexTree { tree: TreeId }`、`LudifexNode { tree: TreeId, node: NodeId }`；一次编辑事件在 `AsyncComputeTaskPool` 上发起求值，完成后切换 `Mesh3d` + `MeshMaterial3d`；每个区块挂一个 `Collider::trimesh`，只为变脏的区块重建。
+- [ ] 7.3 装饰作为子实体生成在锚点变换上，默认不带 collider。
+- [ ] 7.4 无头 `App` 测试：`an_edit_swaps_one_mesh_and_rebuilds_one_chunk_collider`；`a_decoration_child_has_no_collider`。
+
+Gate: `cargo test -p ludifex-bevy`。
+Commit: `feat(bevy): plugin, async evaluation, chunk collider rebuild`。
+
+## Phase 8 — Blender 桥（`crates/ludifex-blender`）
+
+- [ ] 8.1 glTF 导入（`gltf` crate）：带 `extras.ludifex.anchors` 的节点成为带锚点的 `Import` 起源树；`extras.ludifex.role = "anchor"` 命名插槽。夹具放在 `assets/`。
+- [ ] 8.2 发布：导入新版本复用该树，按锚点名迁移实例节点，锚点消失的实例被丢弃并留下写明的退化记录。
+- [ ] 8.3 测试：`a_gltf_import_creates_an_import_tree_with_its_anchors`；`a_republish_keeps_instances_whose_anchor_survived`；`a_removed_anchor_produces_a_degradation_record`。
+
+Gate: `cargo test -p ludifex-blender`。
+Commit: `feat(blender): glTF import with anchors and publish migration`。
+
+## P9 — 推后（P8 绿之前不开始）
+
+- 逻辑扩展宿主：命令总线上的 Wasm/脚本运行时。
+- 场与标签查询服务，以及 ADR-0001 的反应表。
+- tick 循环与多人写域的世界权限。
+- 第二个作者后端（按许可裁决选 brepkit 或 monstertruck）和参考解析辅助（目标采样、2D 偏移）。
+- 拖拽时的渐进预览精度。
+
+## 要采集的数字（没有这些数字之前不优化）
+
+| 位置 | 内容 | 检查 |
+|---|---|---|
+| P3 | 追加一个叶子的后端调用数 | `cargo test -p ludifex-eval -- --nocapture` 打印计数 |
+| P3 | 编辑深度 d 的叶子后的后端调用数 | 调用数 == d |
+| P6 | 每次切割弄脏的区块数、每帧 collider 重建数 | 上述测试断言 |
+| P6 | `FOLD_AFTER = 32` 时每 1000 次切割的折叠数 | 31 个检查点 + 8 个差量 |
+
+## 待决项
+
+- 内核许可：brepkit 是 AGPL-3.0-only（有商业许可）；monstertruck 是 Apache-2.0，但它的 0.4.3 线没有实体 shell/offset 算子。等 P2.5 的适配器就位、第二个（作者）后端排期时决定。
+- 命令信封编码（现在进程内 enum；P9 需要时定线格式）。
+- 参考命名方案（哪些 id 跨重发布稳定）：P8 落锚点时定，地形区块进 P6 时再议。
