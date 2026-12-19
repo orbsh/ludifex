@@ -14,7 +14,7 @@ world tree ── instance node ── item tree (workshop / author / import)
    └─ nodes: reference(s) + op + params + decoration children  (a DAG)
 ```
 
-Geometry is evaluated through an engine-owned op IR; kernels (B-rep, mesh, SDF) are backends behind a trait. The kernel op set keeps the sweep family, shell/offset, boolean, section and measure; it has no fillet or chamfer. Evaluation caches on (subtree hash × kernel version); appending a leaf is O(1), editing an old node invalidates its ancestors.
+Geometry is evaluated through an engine-owned op IR; kernels (B-rep, mesh, SDF) are backends behind a trait. The kernel op set keeps the sweep family, shell/offset, boolean, section and measure; it has no fillet or chamfer. Evaluation caches on (subtree hash × kernel version); appending a leaf is O(1), editing an old node invalidates its ancestors. Presentation is pluggable the same way: rendering style is a presentation module, and entities in one scene may use different styles.
 
 ## Layout (planned)
 

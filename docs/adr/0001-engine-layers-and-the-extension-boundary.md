@@ -15,7 +15,7 @@ Everything else about the engine — which features it ships, how many content f
    - World state and storage: entities, operator forest, chunk deltas, timeline; stored in okm.
    - Execution: the tick, the command bus, a read-only snapshot. Every observable change is a command; there is no second mutation path.
    - Services: geometry evaluation, field and tag queries, physics stepping. Pure services, no game rules.
-   - Presentation: rendering, animation blending, audio. Binds state to observables; holds no gameplay state.
+   - Presentation: rendering, animation blending, audio. Binds state to observables; holds no gameplay state. Rendering style is a pluggable presentation choice; entities in one scene may use different styles.
 2. Gameplay modules are not kernel: combat, elemental magic, heavy firepower, vehicles and barracks are pluggable modules, each a package of content and logic extension; a match selects its module set. Action sets, element reaction tables, rules, levels, menus are content data.
 3. Tools (a modeling editor, a Blender import bridge) are consumers of the engine, not a kernel layer. They speak the same command bus and the same op IR as anything else.
 4. Three kinds of extension are kept apart:
