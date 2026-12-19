@@ -258,7 +258,7 @@ Commit: `feat(blender): glTF import with anchors and publish migration`.
 
 ## Open items
 
-- Kernel licence: brepkit is AGPL-3.0-only (commercial licence available); monstertruck is the fallback. Decide when P2.5's adapter is in place and the second (authoring) backend is scheduled.
+- Kernel licence: brepkit is AGPL-3.0-only (commercial licence available); monstertruck is Apache-2.0 but its 0.4.3 line has no solid shell/offset operator. Decide when P2.5's adapter is in place and the second (authoring) backend is scheduled.
 - Bevy / avian3d pair to pin at P7.
 - Command envelope encoding (in-process enum now; wire format when P9 needs one).
 - Reference naming scheme (which ids are stable across republish): fixed when P8 lands anchors, revisited when terrain chunks enter P6.
