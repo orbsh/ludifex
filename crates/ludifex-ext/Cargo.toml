@@ -1,0 +1,13 @@
+[package]
+name = "ludifex-ext"
+description = "The module extension contract: manifests, selection resolution and the kernel schedule sets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bevy.workspace = true
+thiserror.workspace = true
