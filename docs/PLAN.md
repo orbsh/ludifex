@@ -257,8 +257,8 @@ Commit: `feat(blender): glTF import with anchors and publish migration`.
 
 ## P9 — deferred (do not start before P8 is green)
 
-- Logic extension host: Wasm/script runtime on the command bus.
-- Field and tag query service plus the reaction table from ADR-0001.
+- Logic extension host: Wasm/script runtime on the command bus; logic is platform content sharing the publish/version contract with content packs, AOT-compiled and fuel-budgeted, batched per tick (wiki 「内容平台：逻辑扩展与区域规则」).
+- Field and tag query service plus the reaction table from ADR-0001: scoped rule sources (match, plot, field), one evaluation point in Apply's authority check, veto-first overlap resolution with explicit counter rules.
 - Tick loop and the world authority for multiplayer write domains.
 - Second authoring backend (brepkit or monstertruck per the licence decision) and the reference resolution helpers (target sampling, 2D offsets).
 - Progressive preview resolution on drag.

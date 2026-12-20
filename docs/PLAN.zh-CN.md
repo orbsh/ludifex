@@ -257,8 +257,8 @@ Commit: `feat(blender): glTF import with anchors and publish migration`。
 
 ## P9 — 推后（P8 绿之前不开始）
 
-- 逻辑扩展宿主：命令总线上的 Wasm/脚本运行时。
-- 场与标签查询服务，以及 ADR-0001 的反应表。
+- 逻辑扩展宿主：命令总线上的 Wasm/脚本运行时；逻辑是平台内容，与内容包共用发布/版本契约，AOT 预编译并按 tick 批量交换、按 fuel 限额（wiki「内容平台：逻辑扩展与区域规则」）。
+- 场与标签查询服务，以及 ADR-0001 的反应表：带作用域的规则源（整场、地块、场），判定点收在 Apply 的 authority check，重叠默认否决优先、反制写成显式规则。
 - tick 循环与多人写域的世界权限。
 - 第二个作者后端（按许可裁决选 brepkit 或 monstertruck）和参考解析辅助（目标采样、2D 偏移）。
 - 拖拽时的渐进预览精度。
