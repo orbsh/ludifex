@@ -18,7 +18,7 @@ ADR-0001 定了内核分层，也把扩展分成三类（内容、逻辑、内�
 
 ## 决策
 
-1. **一个世界一个 `App`；模块只安装一次，领域选定其范围内哪些模块生效。** 先装内核插件，再按解析顺序装链接进来的模块。领域模块集是在 `Apply` 唯一权限判定点裁决的规则数据，不是插件安装；领域可以在不重建 app 的情况下创建、移动或移除。内容包仍是数据，可以不重建 app 而重载。
+1. **一个世界一个 `App`；启动时安装所有可用的模块，运行时由领域选定其范围内哪些模块生效。** 启动时先装内核插件，再按解析顺序安装所有链接的模块。运行时领域模块集是在 `Apply` 唯一权限判定点裁决的规则数据，不是插件安装；领域可以在不重建 app 的情况下创建、移动或移除。内容包仍是数据，可以不重建 app 而重载。
 2. **模块是一份清单加一个构建钩子（`ludifex_ext::Module`）。** `manifest()` 返回 `ModuleManifest { id, version, requires }`；`build(&self, app: &mut App)` 配置 app。运行时通过名为 `ludifex-module:<id>` 的 Bevy 插件包装器安装它，Bevy 的插件注册表仍是唯一的安装路径。`requires` 只点名其他模块，从不说内核 crate。
 3. **选择是一个集合，模块顺序是被推导出来的，不是写出来的。** `ModuleRegistry::resolve(ModuleSet)` 先对 `requires` 求闭包，再按依赖在前、同层字典序（Kahn）排序。同一个集合无论怎么写，都解析出同一个顺序。选中的模块未注册、依赖未注册、依赖成环，都在安装任何插件或领域进入世界之前被拒绝；`apply` 出错时不碰 app。注册重复 id 被拒绝，不静默覆盖。
 4. **内核拥有 tick 链，模块只把 system 放进它的集合。** `configure_kernel_schedule` 在 `FixedUpdate` 中把 `LudifexSet::Emit → Apply → Publish` 串成链。模块在 `Emit` 中读上一次发布的快照，把命令发进 `CommandOut<C>`。只有内核的 `Apply` system 排空 `CommandOut`（按领域的模块集与规则做权限检查，世界修改）；只有它的 `Publish` system 替换 `Snapshot<S>`。模块与表现层在 `Update` 或下一 tick 的 `Emit` 中读 `Snapshot<S>`，从不持有世界状态。
