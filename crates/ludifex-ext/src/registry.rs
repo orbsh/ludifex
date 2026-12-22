@@ -6,9 +6,9 @@ use thiserror::Error;
 
 use crate::manifest::{Module, ModuleId, ModuleManifest};
 
-/// The modules selected for one match. Order in the selection carries no meaning:
+/// The modules selected for one domain. Order in the selection carries no meaning:
 /// install order is derived from the manifests alone, so the same set always builds
-/// the same app regardless of how the set was written.
+/// the same order regardless of how the set was written.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModuleSet {
     modules: BTreeSet<ModuleId>,
@@ -78,7 +78,7 @@ struct Entry {
     module: Arc<dyn Module>,
 }
 
-/// The compile-time module catalogue. Every linked module registers once; a match
+/// The compile-time module catalogue. Every linked module registers once; a domain
 /// selects a [`ModuleSet`] out of it.
 #[derive(Default)]
 pub struct ModuleRegistry {

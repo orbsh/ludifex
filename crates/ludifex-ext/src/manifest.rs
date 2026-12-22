@@ -2,7 +2,7 @@ use bevy::prelude::App;
 use std::fmt;
 
 /// The stable name of a module. Compile-time modules carry a `'static` name; a
-/// match rule written as data resolves its names against the registry.
+/// domain's module set written as data resolves its names against the registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ModuleId(pub &'static str);
 

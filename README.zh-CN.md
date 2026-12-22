@@ -2,7 +2,7 @@
 
 > **语言：** [English](README.md)（主文档） · [中文](README.zh-CN.md)
 
-分层、可扩展的沙盒引擎：底子是增强版 Minecraft 式方块沙盒，上面叠加可插拔的玩法模块——格斗、元素魔法、重型火力、载具、兵营——组合成不同的游戏；玩家对战选定本场启用的模块集。编辑器是游戏的一部分。这些文档里的 `world tree` 只指模型的数据结构（森林里物品树旁边的那棵世界树），不是产品。
+分层、可扩展的沙盒引擎：底子是增强版 Minecraft 式方块沙盒，上面叠加可插拔的玩法模块——格斗、元素魔法、重型火力、载具、兵营——组合成不同的游戏；领域选定其范围内启用的模块与规则。编辑器是游戏的一部分。这些文档里的 `world tree` 只指模型的数据结构（森林里物品树旁边的那棵世界树），不是产品。
 
 **状态：pre-alpha。只有扩展架构有代码（`crates/ludifex-ext`）；PLAN.md 的 P0 及之后尚未开始。** 实施顺序见 [docs/PLAN.md](docs/PLAN.zh-CN.md)；裁决见 [docs/adr/](docs/adr/README.zh-CN.md)。
 
@@ -41,6 +41,6 @@ world tree ── instance node ── item tree (workshop / author / import)
 | [docs/adr/0003](docs/adr/0003-operator-forest-and-four-roots.zh-CN.md) | 世界树、物品树、摆放边、四种根起源、蓝图 |
 | [docs/adr/0004](docs/adr/0004-evaluation-cache-retention.zh-CN.md) | cache key、失效、检查点与展平、运行时与作者的保留策略 |
 | [docs/adr/0005](docs/adr/0005-kernel-op-set-and-backend-seam.zh-CN.md) | op 集合、为何不要倒圆、后端 trait、工具状态 |
-| [docs/adr/0006](docs/adr/0006-module-extension-architecture-on-bevy.zh-CN.md) | 模块清单、选择解析、内核 schedule 集合、一场对战一个 app |
+| [docs/adr/0006](docs/adr/0006-module-extension-architecture-on-bevy.zh-CN.md) | 模块清单、选择解析、内核 schedule 集合、一个世界一个 app 与领域选择的模块 |
 
 设计讨论在 wiki：`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」（中文）。
