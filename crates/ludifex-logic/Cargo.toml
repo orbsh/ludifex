@@ -1,0 +1,15 @@
+[package]
+name = "ludifex-logic"
+description = "Wasm logic extension host on the command bus."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ludifex-ext = { path = "../ludifex-ext" }
+ludifex-world = { path = "../ludifex-world" }
+thiserror.workspace = true
+wasmtime = { version = "41.0.3", default-features = false, features = ["std", "runtime", "cranelift", "wat"] }

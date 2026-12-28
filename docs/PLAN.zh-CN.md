@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a 与 9b 已落地；9c–9f 尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a、9b 与 9c 已落地；9d–9f 尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -283,14 +283,14 @@ Commit: `feat(world): versioned command envelope on the journal wire`。
 Gate: `cargo test -p ludifex-world`（8 rules + 4 envelope + 14 world + 1 compile-fail）。
 Commit: `feat(world): scoped rule sources, field queries and the reaction table`。
 
-### Phase 9c — 逻辑扩展宿主（`crates/ludifex-logic`）与包契约（`crates/ludifex-ext/src/pack.rs`）— 未开始
+### Phase 9c — 逻辑扩展宿主（`crates/ludifex-logic`）与包契约（`crates/ludifex-ext/src/pack.rs`）— 已落地 2026-12-28
 
-- [ ] 9c.1 内容包与逻辑扩展共用的发布/版本契约：`PackId(String)`、`PackVersion`、`PackManifest { id, version, source: String, compat: VersionRange }`、`PackRefusal { Incompatible { required, host }, Recalled, UnknownSource }`；`admit(&PackManifest, host: &PackVersion) -> Result<Admitted, PackRefusal>`（撤回是注册表标志，不是清单数据）。
-- [ ] 9c.2 基于 wasmtime 的 `ludifex-logic` 宿主：AOT（`Engine::precompile_module` → cwasm 字节，加载走 `Module::deserialize`，加载时不编译）；guest 只有两个 import——每 tick 读一次快照 blob、交回一批命令信封字节；每个扩展每 tick 一次入、一批出（不按实体跨界调用）；解码后的命令进 `CommandOut<Envelope>`，走同一条 authority check。
-- [ ] 9c.3 限额与隔离：每 tick fuel 预算（`Store::set_fuel`），epoch 中断只用于墙钟上限；fuel 耗尽的 guest trap 变成 `LogicError::FuelExhausted`，本 tick 的其他扩展照常跑；两个允许的 import 之外的 import 链接失败；畸形信封被拒并丢弃；guest 内存写入到不了世界状态（快照是把字节拷进去）。
-- [ ] 9c.4 测试（WAT 夹具在 `crates/ludifex-logic/assets/`）：`a_tick_emits_its_commands_in_one_batch`；`a_fuel_exhausted_extension_does_not_stall_the_tick`；`an_extension_cannot_import_anything_beyond_snapshot_and_emit`；`a_malformed_command_from_an_extension_is_refused_not_trusted`；`an_extension_cannot_mutate_the_world_except_by_command`；`a_precompiled_extension_loads_without_compiling`；`an_incompatible_pack_is_refused_at_load`；`a_recalled_pack_is_refused_at_load`。
+- [x] 9c.1 内容包与逻辑扩展共用的发布/版本契约：`PackId(String)`、`PackVersion`、`VersionRange`、`PackManifest { id, version, source: String, compat: VersionRange }`、`PackRefusal { Incompatible { required, host }, Recalled, UnknownSource }`；`admit(&PackManifest, host: &PackVersion, recalled: bool) -> Result<Admitted, PackRefusal>`（撤回是注册表标志，作为参数传给 `admit`；空 source 报 `UnknownSource`）。
+- [x] 9c.2 基于 wasmtime 41.0.4（声明 41.0.3，features `std`、`runtime`、`cranelift`、`wat`，`default-features = false`）的 `ludifex-logic` 宿主：经安全的 `Module::new` 从校验过的 Wasm 加载（接受 WAT 文本），不用 `Module::deserialize`——2026-12-28 裁决：`Module::deserialize` 是 `unsafe fn`，wasmtime 禁止对它喂不可信输入，而逻辑扩展是玩家发布内容，所以保持 `unsafe_code = "forbid"`，AOT 测试改为 `a_module_is_validated_before_it_loads`。guest 导出 `memory` 与 `tick(i64)`，只有两个 import：`ludifex.snapshot(ptr, cap) -> i32` 每个扩展每 tick 把快照字节拷进 guest 内存一次（每 tick 一份共享 `Arc<Vec<u8>>`）；`ludifex.emit(ptr, len) -> i32` 记录 guest 内存中的一个字节区间作为本 tick 的 `[u32 LE len][envelope bytes]` 帧批（不拷贝：调用返回后宿主直接对 guest 内存切片就地解码）；`TickReport.runs` 的 `RunStat { snapshot_reads, emit_calls }` 断言每扩展每 tick 一次入、一批出；解码后的信封交回调用方，宿主不自己应用。
+- [x] 9c.3 限额与隔离：每 tick fuel 预算（`Config::consume_fuel(true)`、`Store::set_fuel`，默认 1_000_000，`with_fuel`），暂无 epoch；fuel 耗尽的 guest trap（`Trap::OutOfFuel`）变成 `LogicError::FuelExhausted`，本 tick 其他扩展照常跑；其他 trap 为 `LogicError::Trap`；两个允许 import 之外的 import 在 `add` 时链接失败；畸形信封帧记为 `LogicError::MalformedCommand` 并跳过；guest 内存写入到不了世界状态（宿主不持有世界，快照是拷进去的）。
+- [x] 9c.4 测试（`crates/ludifex-logic/tests/logic.rs` 内联构造 WAT 夹具）：`a_tick_emits_its_commands_in_one_batch`；`a_fuel_exhausted_extension_does_not_stall_the_tick`；`an_extension_cannot_import_anything_beyond_snapshot_and_emit`；`a_malformed_command_from_an_extension_is_refused_not_trusted`；`an_extension_cannot_mutate_the_world_except_by_command`；`a_module_is_validated_before_it_loads`；`an_incompatible_pack_is_refused_at_load`；`a_recalled_pack_is_refused_at_load`；`ludifex-ext/tests/pack.rs` 的包测试：`an_incompatible_pack_version_is_refused`、`a_recalled_pack_is_refused_at_load`、`a_content_pack_and_a_logic_extension_share_the_same_manifest`、`a_pack_without_a_source_is_refused`。
 
-Gate: `cargo test -p ludifex-logic` 与 `cargo test -p ludifex-ext`。
+Gate: `cargo test -p ludifex-logic`（8 passed）与 `cargo test -p ludifex-ext`（14 passed）。
 Commit: `feat(logic): wasm extension host on the command bus with a shared pack contract`。
 
 ### Phase 9d — tick 循环与多人写域的世界权限（`crates/ludifex-ext`、`crates/ludifex-world/src/authority.rs`、`crates/ludifex-bevy`）— 未开始

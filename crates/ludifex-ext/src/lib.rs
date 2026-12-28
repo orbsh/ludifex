@@ -6,9 +6,11 @@
 //! missing module fails loudly instead of producing a half-configured world. See ADR-0006.
 
 mod manifest;
+mod pack;
 mod registry;
 mod schedule;
 
 pub use manifest::{Module, ModuleId, ModuleManifest};
+pub use pack::{Admitted, PackId, PackManifest, PackRefusal, PackVersion, VersionRange, admit};
 pub use registry::{ModuleRegistry, ModuleSet, RegistryError, ResolveError, ResolvedModules};
 pub use schedule::{CommandOut, LudifexSet, Snapshot, configure_kernel_schedule};
