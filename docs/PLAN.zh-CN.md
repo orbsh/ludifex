@@ -2,20 +2,21 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；P9 推后清单尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9（9a–9f）是当前工单，尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
 | Crate | 职责 | 依赖 |
 |---|---|---|
 | `ludifex-op` | op IR、算子 DAG、子树哈希、锚点 | — |
-| `ludifex-kernel` | 几何后端 trait、mock、适配器 | `ludifex-op` |
-| `ludifex-eval` | 求值器、缓存（子树哈希 × 内核版本）、调用计数 | `ludifex-op`、`ludifex-kernel` |
+| `ludifex-kernel` | 几何后端 trait、mock、适配器、第二个作者后端（9f，feature 门控） | `ludifex-op` |
+| `ludifex-eval` | 求值器、缓存（子树哈希 × 内核版本）、调用计数、预览公差 | `ludifex-op`、`ludifex-kernel` |
 | `ludifex-store` | okm 里的森林行、区块差量、检查点 | `ludifex-op` |
-| `ludifex-world` | 树、根起源、权限、参考、命令、区块状态 | `ludifex-op`、`ludifex-eval`、`ludifex-store` |
-| `ludifex-ext` | 模块清单、选择解析、内核 schedule 集合、命令发件箱与快照句柄 | Bevy |
-| `ludifex-bevy` | Bevy 插件：component、异步求值、网格与 collider 切换 | `ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-world`、`ludifex-ext`、Bevy、avian3d |
+| `ludifex-world` | 树、根起源、权限、参考、命令、区块状态、命令信封、带作用域的规则源、反应表、写域 | `ludifex-op`、`ludifex-eval`、`ludifex-store` |
+| `ludifex-ext` | 模块清单、选择解析、内核 schedule 集合、命令发件箱与快照句柄、内容包契约、tick 计数 | Bevy |
+| `ludifex-bevy` | Bevy 插件：component、异步求值、网格与 collider 切换、权威 tick 链、预览实体 | `ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-world`、`ludifex-ext`、Bevy、avian3d |
 | `ludifex-blender` | 带锚点 extras 的 glTF 导入、发布语义 | `ludifex-world` |
+| `ludifex-logic` | Wasm 逻辑扩展宿主：快照入、批量命令信封出、fuel 预算 | `ludifex-world`、`ludifex-ext`、wasmtime |
 
 沿用兄弟 workspace 的约定：edition 2024，rust-version 1.97（Bevy 0.20.1 要求 1.97.1），`unsafe_code = "forbid"`，`clippy::all = "warn"`，错误用 `thiserror`，唯一的 gate 脚本在 `scripts/gate.nu`。
 
@@ -257,13 +258,68 @@ Commit: `feat(bevy): plugin, async evaluation, chunk collider rebuild`。
 Gate: `cargo test -p ludifex-blender`（4 passed）。
 Commit: `feat(blender): glTF import with anchors and publish migration`。
 
-## P9 — 推后（P8 绿之前不开始）
+## Phase 9 — 规则源、逻辑宿主、tick 权限、预览、第二后端（未开始）
 
-- 逻辑扩展宿主：命令总线上的 Wasm/脚本运行时；逻辑是平台内容，与内容包共用发布/版本契约，AOT 预编译并按 tick 批量交换、按 fuel 限额（wiki「内容平台：逻辑扩展与区域规则」）。
-- 场与标签查询服务，以及 ADR-0001 的反应表：带作用域的规则源（地块、领域），判定点收在 Apply 的 authority check，重叠默认否决优先、反制写成显式规则。
-- tick 循环与多人写域的世界权限。
-- 第二个作者后端（按许可裁决选 brepkit 或 monstertruck）和参考解析辅助（目标采样、2D 偏移）。
-- 拖拽时的渐进预览精度。
+顺序：9a → 9b → 9c → 9d → 9e；9f 受许可裁决约束，9b 之后可独立做。每个子阶段有自己的 gate 与 commit。
+
+### Phase 9a — 命令信封（`crates/ludifex-world/src/envelope.rs`）— 未开始
+
+- [ ] 9a.1 `ClientId(pub u64)` 与 `Envelope { issuer: ClientId, command: Command }`；线上类型（`Op`、`Primitive`、`BoolOp`、`Axis`、`Plane`、`Decor`、`Instance`、`Transform`、`Anchor`、`Region`、`DecorationKind`、`ReferenceStrength`、`Command`）加 `serde` derive；workspace 依赖 `serde = { version = "1", features = ["derive"] }` 与 `postcard = "1"`。
+- [ ] 9a.2 `encode_envelope(&Envelope) -> Vec<u8>` / `decode_envelope(&[u8]) -> Result<Envelope, EnvelopeError>`：4 字节 magic `LDFX`、`u16` 协议版本 = 1、postcard 载荷；`EnvelopeError::{Malformed, UnknownVersion(u16)}`；线上类型的 enum 变体顺序只许追加（模块文档写明）。
+- [ ] 9a.3 日志按信封存取：`OkmStore` 的 journal 行存信封字节（`append_command` 收 `&[u8]`）；`World::journal()` 产出 `Envelope` 记录（本地 `apply` 的 issuer 为 `ClientId(0)`）；回放逐行解码并按序重放。
+- [ ] 9a.4 测试：`every_command_variant_round_trips_through_the_envelope`；`an_unknown_envelope_version_is_refused`；`a_journal_row_decodes_back_to_the_applied_envelope`；`replaying_the_journal_reproduces_the_snapshot`。
+
+Gate: `cargo test -p ludifex-world`（`ludifex-store` 的 journal 测试改为字节）。
+Commit: `feat(world): versioned command envelope on the journal wire`。
+
+### Phase 9b — 场与标签查询、带作用域的规则源、反应表（`crates/ludifex-world/src/{scope.rs,reaction.rs}`）— 未开始
+
+- [ ] 9b.1 `Tag(String)`、`Tags`（集合）、`ScopeId(pub u64)`、`ScopeKind { Plot, Domain }`、`Scope { kind, volume: Aabb, tags: Tags, modules: Vec<ModuleName> }`、`Aabb { min: [f64; 3], max: [f64; 3] }`；world 里的 `ModuleName(pub String)`（ext 的 `ModuleId` 在边界转换）；命令 `AddScope { scope }` → `CommandOutcome::ScopeAdded(ScopeId)`、`MoveScope { scope, offset: [f64; 3] }`、`RemoveScope { scope }`。
+- [ ] 9b.2 场与标签查询服务：`World::scopes_at(point: [f64; 3]) -> Vec<ScopeId>`、`World::tags_at(point) -> Tags`（包含该点的作用域标签并集）、`World::scope(id)`。
+- [ ] 9b.3 反应表（数据，从内容包载入）：`Reaction { Allow, Deny, Modify { stat: String, delta: f64 }, Suppress { tag: Tag } }`、`EvaluationPoint { Actor, Target, Both }`、`Rule { action: Tag, source: Tag, at: EvaluationPoint, reaction: Reaction }`、`ReactionTable { rows: Vec<Rule> }`；反制写成显式 `Suppress` 行（被压制的 `source` 标签不再作为规则源——不用隐藏优先级数字）；数值修正按表序叠加。
+- [ ] 9b.4 判定点收在 `apply` 的 authority check：`Command::Act { at: [f64; 3], tags: Tags, module: ModuleName }`（玩法模块落地前作为模块命令的替身）先查该点各作用域的模块集（模块列表非空且不含该动作模块时拒绝：`WorldError::ModuleNotInScope { module }`），再对每个存活的作用域标签求反应——否决优先（任一 `Deny` 压过 `Allow`/`Modify`），否则 `CommandOutcome::Acted(Verdict { modifiers: Vec<Modifier> })`。
+- [ ] 9b.5 测试：`tags_at_is_the_union_of_scopes_at_the_point`；`an_anti_magic_scope_refuses_a_magic_action`；`veto_wins_over_a_granting_scope`；`a_suppress_rule_suppresses_the_denying_scope`；`modifiers_stack_in_table_order`；`a_scope_without_the_module_refuses_its_action`；`moving_a_scope_moves_its_refusal_boundary`；`a_plot_scope_uses_the_same_reaction_table`。
+
+Gate: `cargo test -p ludifex-world`。
+Commit: `feat(world): scoped rule sources, field queries and the reaction table`。
+
+### Phase 9c — 逻辑扩展宿主（`crates/ludifex-logic`）与包契约（`crates/ludifex-ext/src/pack.rs`）— 未开始
+
+- [ ] 9c.1 内容包与逻辑扩展共用的发布/版本契约：`PackId(String)`、`PackVersion`、`PackManifest { id, version, source: String, compat: VersionRange }`、`PackRefusal { Incompatible { required, host }, Recalled, UnknownSource }`；`admit(&PackManifest, host: &PackVersion) -> Result<Admitted, PackRefusal>`（撤回是注册表标志，不是清单数据）。
+- [ ] 9c.2 基于 wasmtime 的 `ludifex-logic` 宿主：AOT（`Engine::precompile_module` → cwasm 字节，加载走 `Module::deserialize`，加载时不编译）；guest 只有两个 import——每 tick 读一次快照 blob、交回一批命令信封字节；每个扩展每 tick 一次入、一批出（不按实体跨界调用）；解码后的命令进 `CommandOut<Envelope>`，走同一条 authority check。
+- [ ] 9c.3 限额与隔离：每 tick fuel 预算（`Store::set_fuel`），epoch 中断只用于墙钟上限；fuel 耗尽的 guest trap 变成 `LogicError::FuelExhausted`，本 tick 的其他扩展照常跑；两个允许的 import 之外的 import 链接失败；畸形信封被拒并丢弃；guest 内存写入到不了世界状态（快照是把字节拷进去）。
+- [ ] 9c.4 测试（WAT 夹具在 `crates/ludifex-logic/assets/`）：`a_tick_emits_its_commands_in_one_batch`；`a_fuel_exhausted_extension_does_not_stall_the_tick`；`an_extension_cannot_import_anything_beyond_snapshot_and_emit`；`a_malformed_command_from_an_extension_is_refused_not_trusted`；`an_extension_cannot_mutate_the_world_except_by_command`；`a_precompiled_extension_loads_without_compiling`；`an_incompatible_pack_is_refused_at_load`；`a_recalled_pack_is_refused_at_load`。
+
+Gate: `cargo test -p ludifex-logic` 与 `cargo test -p ludifex-ext`。
+Commit: `feat(logic): wasm extension host on the command bus with a shared pack contract`。
+
+### Phase 9d — tick 循环与多人写域的世界权限（`crates/ludifex-ext`、`crates/ludifex-world/src/authority.rs`、`crates/ludifex-bevy`）— 未开始
+
+- [ ] 9d.1 tick 循环：`Tick(pub u64)` 每次内核链运行于 `LudifexSet::Apply` 时加一，`Snapshot<S>` 携带 tick 号；`ludifex-bevy` 在 `FixedUpdate` 装权威链（Emit：逻辑宿主 tick 并推 `CommandOut<Envelope>`；Apply：authority check 与 `apply`；Publish：替换插件暴露的只读快照）。
+- [ ] 9d.2 写域：`WriteDomainId(pub u64)`、`WriteDomain { owner: ClientId, trees: BTreeSet<TreeId> }`；`World::grant_write(domain)`；`apply_from(world, issuer, command)` 检查命令改动的每棵树都归 issuer 所有，否则 `WorldError::NotYourWriteDomain { issuer, tree }`；`apply(world, command)` 即 `apply_from(world, ClientId(0), command)`（本地 issuer 有全权）；信封保留 issuer，回放与远端客户端走同一条路。
+- [ ] 9d.3 测试：`the_tick_counter_advances_once_per_kernel_chain_run`；`a_client_cannot_mutate_a_tree_outside_its_write_domain`；`an_owner_writes_inside_its_domain`；`a_local_issuer_has_full_authority`；`an_extension_command_emitted_in_tick_n_lands_in_the_same_chain`。
+
+Gate: `cargo test -p ludifex-world`、`cargo test -p ludifex-ext`、`cargo test -p ludifex-bevy`。
+Commit: `feat(world): tick loop and write-domain authority per issuer`。
+
+### Phase 9e — 拖拽时的渐进预览精度（`crates/ludifex-eval`、`crates/ludifex-bevy`）— 未开始
+
+- [ ] 9e.1 求值器的预览策略：`Tessellation { Draft, Final(f64) }`；draft 用粗公差求值，绝不写命令、区块差量或日志行。
+- [ ] 9e.2 Bevy：`LudifexPreview { tree, command, tolerance }` 消息生成/替换预览实体（`LudifexPreview` 组件，只有 `Mesh3d`——不带 collider，不进世界）；拖拽结束发一条 `LudifexEdit` 提交命令，预览实体被 despawn，节点实体上换上最终网格。
+- [ ] 9e.3 测试：`a_preview_evaluates_and_writes_no_command_or_journal_row`；`a_settled_drag_commits_one_command_and_drops_the_preview`；`a_preview_entity_has_no_collider`。
+
+Gate: `cargo test -p ludifex-eval` 与 `cargo test -p ludifex-bevy`。
+Commit: `feat(eval): draft preview tolerance and settle-to-commit in the plugin`。
+
+### Phase 9f — 第二个作者后端与参考解析辅助（`crates/ludifex-kernel`、`crates/ludifex-world/src/sampling.rs`）— 未开始
+
+- [ ] 9f.1 先做许可裁决：在 ADR-0005 补记 brepkit（AGPL-3.0-only，有商业授权；算子齐全）与 monstertruck（Apache-2.0；无实体 loft/shell/offset）之间的选择；所选后端做不到的算子按名返回 `BackendUnavailable` 并列出。
+- [ ] 9f.2 以所选后端命名的 feature 实现 `GeometryBackend`（选 brepkit 则 `brep-backend`）：primitive、boolean、extrude、revolve、sweep、loft、shell、offset、section、measure；`version()` 报内核名与版本。
+- [ ] 9f.3 world 里的参考解析辅助：`TargetSample { point: [f64; 3], normal: [f64; 3], tangent: [f64; 3] }`；`World::sample_target(target, at: [f64; 2]) -> Option<TargetSample>` 支持 `WallSegment` 与 `TerrainChunk` 目标；`offset_2d(&TargetSample, offset: [f64; 2]) -> [f64; 3]` 留在目标平面上；`WorldError::UnsampledTarget(TargetId)`。
+- [ ] 9f.4 测试：kernel `an_extruded_box_measures_its_volume`；`a_shell_leaves_a_cavity_volume`；`the_backend_names_every_op_it_cannot_do`；world `a_sampled_wall_segment_gives_point_normal_tangent`；`a_two_d_offset_stays_on_the_target_plane`。
+
+Gate: 许可 ADR 已修订；`cargo test -p ludifex-kernel --features brep-backend`；`cargo test -p ludifex-world`。
+Commit: `feat(kernel): second authoring backend and reference sampling helpers`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 
@@ -273,9 +329,10 @@ Commit: `feat(blender): glTF import with anchors and publish migration`。
 | P3 | 编辑深度 d 的叶子后的后端调用数 | 调用数 == d |
 | P6 | 每次切割弄脏的区块数、每帧 collider 重建数 | 上述测试断言 |
 | P6 | `FOLD_AFTER = 32` 时每 1000 次切割的折叠数 | 31 个检查点 + 8 个差量 |
+| P9 | 每个扩展每 tick 的 wasm 跨界调用数 | 一次入、一批出（测试断言） |
+| P9 | 受 fuel 约束的死循环对 tick 的代价 | 本 tick 其他扩展照常完成，记下 `FuelExhausted` |
 
 ## 待决项
 
-- 内核许可：brepkit 是 AGPL-3.0-only（有商业许可）；monstertruck 是 Apache-2.0，但它的 0.4.3 线没有实体 shell/offset 算子。等 P2.5 的适配器就位、第二个（作者）后端排期时决定。
-- 命令信封编码（现在进程内 enum；P9 需要时定线格式）。
+- 内核许可：brepkit 是 AGPL-3.0-only（有商业许可）；monstertruck 是 Apache-2.0，但它的 0.4.3 线没有实体 shell/offset 算子。裁决点是 9f.1，在写第二后端代码之前。
 - 参考命名方案：锚点名就是跨重发布稳定的 id（P8，glTF extras）；地形区块命名仍未定。

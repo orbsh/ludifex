@@ -2,20 +2,21 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); the P9 deferred list has not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phase 9 (9a–9f) is the work order and nothing has started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
 | Crate | Responsibility | Depends on |
 |---|---|---|
 | `ludifex-op` | op IR, operator DAG, subtree hashes, anchors | — |
-| `ludifex-kernel` | geometry backend trait, mocks, adapters | `ludifex-op` |
-| `ludifex-eval` | evaluator, cache (subtree hash × kernel version), call accounting | `ludifex-op`, `ludifex-kernel` |
+| `ludifex-kernel` | geometry backend trait, mocks, adapters, second authoring backend (9f, feature-gated) | `ludifex-op` |
+| `ludifex-eval` | evaluator, cache (subtree hash × kernel version), call accounting, preview tolerance | `ludifex-op`, `ludifex-kernel` |
 | `ludifex-store` | forest rows, chunk deltas, checkpoints in okm | `ludifex-op` |
-| `ludifex-world` | trees, root origins, authority, references, commands, chunk state | `ludifex-op`, `ludifex-eval`, `ludifex-store` |
-| `ludifex-ext` | module manifests, selection resolution, kernel schedule sets, command outbox and snapshot handles | Bevy |
-| `ludifex-bevy` | Bevy plugin: components, async evaluation, mesh and collider swap | `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-world`, `ludifex-ext`, Bevy, avian3d |
+| `ludifex-world` | trees, root origins, authority, references, commands, chunk state, command envelope, scoped rule sources, reaction table, write domains | `ludifex-op`, `ludifex-eval`, `ludifex-store` |
+| `ludifex-ext` | module manifests, selection resolution, kernel schedule sets, command outbox and snapshot handles, content pack contract, tick counter | Bevy |
+| `ludifex-bevy` | Bevy plugin: components, async evaluation, mesh and collider swap, authoritative tick chain, preview entities | `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-world`, `ludifex-ext`, Bevy, avian3d |
 | `ludifex-blender` | glTF import with anchor extras, publish semantics | `ludifex-world` |
+| `ludifex-logic` | Wasm logic extension host: snapshot in, batched command envelopes out, fuel budget | `ludifex-world`, `ludifex-ext`, wasmtime |
 
 Conventions taken from the sibling workspaces: edition 2024, rust-version 1.97 (Bevy 0.20.1 needs 1.97.1), `unsafe_code = "forbid"`, `clippy::all = "warn"`, `thiserror` for errors, one gate script at `scripts/gate.nu`.
 
@@ -257,13 +258,68 @@ Commit: `feat(bevy): plugin, async evaluation, chunk collider rebuild`.
 Gate: `cargo test -p ludifex-blender` (4 passed).
 Commit: `feat(blender): glTF import with anchors and publish migration`.
 
-## P9 — deferred (do not start before P8 is green)
+## Phase 9 — rules, logic host, tick authority, preview, second backend (not started)
 
-- Logic extension host: Wasm/script runtime on the command bus; logic is platform content sharing the publish/version contract with content packs, AOT-compiled and fuel-budgeted, batched per tick (wiki 「内容平台：逻辑扩展与区域规则」).
-- Field and tag query service plus the reaction table from ADR-0001: scoped rule sources (plot, domain), one evaluation point in Apply's authority check, veto-first overlap resolution with explicit counter rules.
-- Tick loop and the world authority for multiplayer write domains.
-- Second authoring backend (brepkit or monstertruck per the licence decision) and the reference resolution helpers (target sampling, 2D offsets).
-- Progressive preview resolution on drag.
+Order: 9a → 9b → 9c → 9d → 9e; 9f is licence-gated and independent after 9b. Each sub-phase has its own gate and commit.
+
+### Phase 9a — command envelope (`crates/ludifex-world/src/envelope.rs`) — not started
+
+- [ ] 9a.1 `ClientId(pub u64)` and `Envelope { issuer: ClientId, command: Command }`; `serde` derives on the wire types (`Op`, `Primitive`, `BoolOp`, `Axis`, `Plane`, `Decor`, `Instance`, `Transform`, `Anchor`, `Region`, `DecorationKind`, `ReferenceStrength`, `Command`); workspace deps `serde = { version = "1", features = ["derive"] }` and `postcard = "1"`.
+- [ ] 9a.2 `encode_envelope(&Envelope) -> Vec<u8>` / `decode_envelope(&[u8]) -> Result<Envelope, EnvelopeError>`: 4-byte magic `LDFX`, `u16` protocol version = 1, postcard payload; `EnvelopeError::{Malformed, UnknownVersion(u16)}`; enum variant order of the wire types is append-only (stated in the module doc).
+- [ ] 9a.3 The journal is stored and read as envelopes: `OkmStore` journal rows hold envelope bytes (`append_command` takes `&[u8]`); `World::journal()` yields `Envelope` records (issuer `ClientId(0)` for local `apply`); replay decodes each row and re-applies in order.
+- [ ] 9a.4 Tests: `every_command_variant_round_trips_through_the_envelope`; `an_unknown_envelope_version_is_refused`; `a_journal_row_decodes_back_to_the_applied_envelope`; `replaying_the_journal_reproduces_the_snapshot`.
+
+Gate: `cargo test -p ludifex-world` (and `ludifex-store` journal tests adapted to bytes).
+Commit: `feat(world): versioned command envelope on the journal wire`.
+
+### Phase 9b — field and tag queries, scoped rule sources, reaction table (`crates/ludifex-world/src/{scope.rs,reaction.rs}`) — not started
+
+- [ ] 9b.1 `Tag(String)`, `Tags` (set), `ScopeId(pub u64)`, `ScopeKind { Plot, Domain }`, `Scope { kind, volume: Aabb, tags: Tags, modules: Vec<ModuleName> }`, `Aabb { min: [f64; 3], max: [f64; 3] }`; `ModuleName(pub String)` in world (ext's `ModuleId` converts at the boundary); commands `AddScope { scope }` → `CommandOutcome::ScopeAdded(ScopeId)`, `MoveScope { scope, offset: [f64; 3] }`, `RemoveScope { scope }`.
+- [ ] 9b.2 Field and tag query service: `World::scopes_at(point: [f64; 3]) -> Vec<ScopeId>`, `World::tags_at(point) -> Tags` (union of the scopes containing the point), `World::scope(id)`.
+- [ ] 9b.3 Reaction table (data, loaded from a content pack): `Reaction { Allow, Deny, Modify { stat: String, delta: f64 }, Suppress { tag: Tag } }`, `EvaluationPoint { Actor, Target, Both }`, `Rule { action: Tag, source: Tag, at: EvaluationPoint, reaction: Reaction }`, `ReactionTable { rows: Vec<Rule> }`; counter rules are explicit `Suppress` rows (a suppressed `source` tag stops being a rule source — no hidden priority numbers); modifiers stack in table order.
+- [ ] 9b.4 One evaluation point in `apply`'s authority check: `Command::Act { at: [f64; 3], tags: Tags, module: ModuleName }` (stand-in for module commands until gameplay modules land) runs the module set of the scopes at the point (a scope with a non-empty module list refuses an action whose module is not listed: `WorldError::ModuleNotInScope { module }`), then reactions over every surviving scope tag — veto-first (any `Deny` wins over `Allow`/`Modify`), otherwise `CommandOutcome::Acted(Verdict { modifiers: Vec<Modifier> })`.
+- [ ] 9b.5 Tests: `tags_at_is_the_union_of_scopes_at_the_point`; `an_anti_magic_scope_refuses_a_magic_action`; `veto_wins_over_a_granting_scope`; `a_suppress_rule_suppresses_the_denying_scope`; `modifiers_stack_in_table_order`; `a_scope_without_the_module_refuses_its_action`; `moving_a_scope_moves_its_refusal_boundary`; `a_plot_scope_uses_the_same_reaction_table`.
+
+Gate: `cargo test -p ludifex-world`.
+Commit: `feat(world): scoped rule sources, field queries and the reaction table`.
+
+### Phase 9c — logic extension host (`crates/ludifex-logic`) and pack contract (`crates/ludifex-ext/src/pack.rs`) — not started
+
+- [ ] 9c.1 Pack publish/version contract shared by content packs and logic extensions: `PackId(String)`, `PackVersion`, `PackManifest { id, version, source: String, compat: VersionRange }`, `PackRefusal { Incompatible { required, host }, Recalled, UnknownSource }`; `admit(&PackManifest, host: &PackVersion) -> Result<Admitted, PackRefusal>` (recall is a registry flag, not manifest data).
+- [ ] 9c.2 `ludifex-logic` host on wasmtime: AOT (`Engine::precompile_module` → cwasm bytes, load via `Module::deserialize`, no compile at load); the guest gets exactly two imports — read the snapshot blob once per tick and hand back one batch of command envelope bytes; one call in and one batch out per extension per tick (no per-entity host calls); decoded commands go to `CommandOut<Envelope>` and apply through the same authority check.
+- [ ] 9c.3 Limits and isolation: per-tick fuel budget (`Store::set_fuel`), epoch interruption only for a wall-clock bound; a fuel-exhausted guest trap becomes `LogicError::FuelExhausted` and the tick continues with the other extensions; an import outside the two allowed ones fails link; a malformed envelope is refused and discarded; guest memory writes never reach world state (the snapshot is bytes copied in).
+- [ ] 9c.4 Tests (WAT fixtures under `crates/ludifex-logic/assets/`): `a_tick_emits_its_commands_in_one_batch`; `a_fuel_exhausted_extension_does_not_stall_the_tick`; `an_extension_cannot_import_anything_beyond_snapshot_and_emit`; `a_malformed_command_from_an_extension_is_refused_not_trusted`; `an_extension_cannot_mutate_the_world_except_by_command`; `a_precompiled_extension_loads_without_compiling`; `an_incompatible_pack_is_refused_at_load`; `a_recalled_pack_is_refused_at_load`.
+
+Gate: `cargo test -p ludifex-logic` and `cargo test -p ludifex-ext`.
+Commit: `feat(logic): wasm extension host on the command bus with a shared pack contract`.
+
+### Phase 9d — tick loop and world authority for multiplayer write domains (`crates/ludifex-ext`, `crates/ludifex-world/src/authority.rs`, `crates/ludifex-bevy`) — not started
+
+- [ ] 9d.1 Tick loop: `Tick(pub u64)` advances once per kernel chain run in `LudifexSet::Apply`, and `Snapshot<S>` carries the tick number; `ludifex-bevy` installs the authoritative chain in `FixedUpdate` (Emit: the logic host ticks and pushes `CommandOut<Envelope>`; Apply: authority check and `apply`; Publish: replace the read-only snapshot the plugin exposes).
+- [ ] 9d.2 Write domains: `WriteDomainId(pub u64)`, `WriteDomain { owner: ClientId, trees: BTreeSet<TreeId> }`; `World::grant_write(domain)`; `apply_from(world, issuer, command)` checks the issuer owns every tree the command mutates and refuses with `WorldError::NotYourWriteDomain { issuer, tree }`; `apply(world, command)` is `apply_from(world, ClientId(0), command)` (the local issuer has full authority); envelopes keep the issuer so replay and remote clients share the path.
+- [ ] 9d.3 Tests: `the_tick_counter_advances_once_per_kernel_chain_run`; `a_client_cannot_mutate_a_tree_outside_its_write_domain`; `an_owner_writes_inside_its_domain`; `a_local_issuer_has_full_authority`; `an_extension_command_emitted_in_tick_n_lands_in_the_same_chain`.
+
+Gate: `cargo test -p ludifex-world`, `cargo test -p ludifex-ext`, `cargo test -p ludifex-bevy`.
+Commit: `feat(world): tick loop and write-domain authority per issuer`.
+
+### Phase 9e — progressive preview resolution on drag (`crates/ludifex-eval`, `crates/ludifex-bevy`) — not started
+
+- [ ] 9e.1 Evaluator preview policy: `Tessellation { Draft, Final(f64) }`; draft evaluates with a coarse tolerance and never writes a command, a chunk delta or a journal row.
+- [ ] 9e.2 Bevy: `LudifexPreview { tree, command, tolerance }` message spawns/replaces a preview entity (`LudifexPreview` component, `Mesh3d` only — no collider, not in the world); a settled drag sends one `LudifexEdit` committing the command, the preview entity is despawned and the final mesh swapped in on the node entity.
+- [ ] 9e.3 Tests: `a_preview_evaluates_and_writes_no_command_or_journal_row`; `a_settled_drag_commits_one_command_and_drops_the_preview`; `a_preview_entity_has_no_collider`.
+
+Gate: `cargo test -p ludifex-eval` and `cargo test -p ludifex-bevy`.
+Commit: `feat(eval): draft preview tolerance and settle-to-commit in the plugin`.
+
+### Phase 9f — second authoring backend and reference resolution helpers (`crates/ludifex-kernel`, `crates/ludifex-world/src/sampling.rs`) — not started
+
+- [ ] 9f.1 Licence ruling first: amend ADR-0005 with the choice between brepkit (AGPL-3.0-only, commercial licence available; full op set) and monstertruck (Apache-2.0; no solid loft/shell/offset); the chosen backend's missing ops answer `BackendUnavailable` by name and are listed.
+- [ ] 9f.2 `GeometryBackend` impl behind a feature named after the chosen backend (`brep-backend` for brepkit): primitive, boolean, extrude, revolve, sweep, loft, shell, offset, section, measure; `version()` names the kernel and its version.
+- [ ] 9f.3 Reference resolution helpers in world: `TargetSample { point: [f64; 3], normal: [f64; 3], tangent: [f64; 3] }`; `World::sample_target(target, at: [f64; 2]) -> Option<TargetSample>` for `WallSegment` and `TerrainChunk` targets; `offset_2d(&TargetSample, offset: [f64; 2]) -> [f64; 3]` stays on the target plane; `WorldError::UnsampledTarget(TargetId)`.
+- [ ] 9f.4 Tests: kernel `an_extruded_box_measures_its_volume`; `a_shell_leaves_a_cavity_volume`; `the_backend_names_every_op_it_cannot_do`; world `a_sampled_wall_segment_gives_point_normal_tangent`; `a_two_d_offset_stays_on_the_target_plane`.
+
+Gate: licence ADR amended; `cargo test -p ludifex-kernel --features brep-backend`; `cargo test -p ludifex-world`.
+Commit: `feat(kernel): second authoring backend and reference sampling helpers`.
 
 ## Numbers to capture (no optimisation before these exist)
 
@@ -273,9 +329,10 @@ Commit: `feat(blender): glTF import with anchors and publish migration`.
 | P3 | backend calls after editing a leaf at depth d | call count == d |
 | P6 | chunks dirtied per cut, collider rebuilds per frame | test assertions above |
 | P6 | folds per 1000 cuts at `FOLD_AFTER = 32` | 31 checkpoints + 8 deltas |
+| P9 | wasm crossings per extension per tick | one call in and one batch out (test assertion) |
+| P9 | a fuel-bounded dead loop's cost on the tick | the tick completes with the other extensions and `FuelExhausted` is recorded |
 
 ## Open items
 
-- Kernel licence: brepkit is AGPL-3.0-only (commercial licence available); monstertruck is Apache-2.0 but its 0.4.3 line has no solid shell/offset operator. Decide when P2.5's adapter is in place and the second (authoring) backend is scheduled.
-- Command envelope encoding (in-process enum now; wire format when P9 needs one).
+- Kernel licence: brepkit is AGPL-3.0-only (commercial licence available); monstertruck is Apache-2.0 but its 0.4.3 line has no solid shell/offset operator. The ruling is 9f.1, before any second-backend code.
 - Reference naming scheme: anchor names are the stable ids across republish (P8, glTF extras); terrain chunk naming still open.
