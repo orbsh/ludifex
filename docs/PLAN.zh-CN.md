@@ -38,13 +38,13 @@
 Gate: `cargo test -p ludifex-ext`（10 passed）。
 Commit: `feat(ext): module manifests, selection resolution and kernel schedule sets`。
 
-## Phase 0 — workspace 与 gate
+## Phase 0 — workspace 与 gate — 已落地 2026-12-28
 
 Files: `Cargo.toml`, `crates/ludifex-{op,kernel,eval,store,world}/{Cargo.toml,src/lib.rs}`, `scripts/gate.nu`。
 
-- [ ] 0.1 Workspace 清单：把五个 P0 crate 桩与 `ludifex-ext` 一起列为 member，`workspace.package.version = "0.0.0"`，`edition = "2024"`，`rust-version = "1.97"`，lints `unsafe_code = "forbid"`，`clippy::all = "warn"`；`[workspace.dependencies]` 已有 `bevy = "0.20.1"` 与 `thiserror = "2"`；`serde = { version = "1", features = ["derive"] }` 与 `blake3 = "1"` 在第一个 crate 用到时再加。
-- [ ] 0.2 五个 crate 桩。每个 `lib.rs` 开头用一句话写清 Territory 里该 crate 的职责（不留空占位文档）。
-- [ ] 0.3 `scripts/gate.nu`：先 `cargo test --workspace`，再 `cargo clippy --workspace --all-targets -- -D warnings`；最后打印 `all gates passed`，遇到第一个失败就退出。
+- [x] 0.1 Workspace 清单：把五个 P0 crate 桩与 `ludifex-ext` 一起列为 member，`workspace.package.version = "0.0.0"`，`edition = "2024"`，`rust-version = "1.97"`，lints `unsafe_code = "forbid"`，`clippy::all = "warn"`；`[workspace.dependencies]` 已有 `bevy = "0.20.1"` 与 `thiserror = "2"`；`serde = { version = "1", features = ["derive"] }` 与 `blake3 = "1"` 在第一个 crate 用到时再加（`blake3 = "1"` 在 Phase 1 加上；`serde` 尚未用到）。
+- [x] 0.2 五个 crate 桩。每个 `lib.rs` 开头用一句话写清 Territory 里该 crate 的职责（不留空占位文档）。
+- [x] 0.3 `scripts/gate.nu`：先 `cargo test --workspace`，再 `cargo clippy --workspace --all-targets -- -D warnings`；最后打印 `all gates passed`，遇到第一个失败就退出。
 
 Gate: `nu scripts/gate.nu` 退出码 0 并打印 `all gates passed`。
 Commit: `chore: workspace skeleton, five crates, gate script`。

@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/ludifex-ext"]
+members = [
+    "crates/ludifex-ext",
+    "crates/ludifex-op",
+    "crates/ludifex-kernel",
+    "crates/ludifex-eval",
+    "crates/ludifex-store",
+    "crates/ludifex-world",
+]
 
 [workspace.package]
 version = "0.0.0"

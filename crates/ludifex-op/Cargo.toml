@@ -1,0 +1,9 @@
+[package]
+name = "ludifex-op"
+description = "Op IR, operator DAG, subtree hashes and anchors."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

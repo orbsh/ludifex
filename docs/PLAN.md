@@ -38,13 +38,13 @@ Taken ahead of P0 by the 2026-12-19 ruling (ADR-0006). Files: `Cargo.toml`, `cra
 Gate: `cargo test -p ludifex-ext` (10 passed).
 Commit: `feat(ext): module manifests, selection resolution and kernel schedule sets`.
 
-## Phase 0 — workspace and gate
+## Phase 0 — workspace and gate — landed 2026-12-28
 
 Files: `Cargo.toml`, `crates/ludifex-{op,kernel,eval,store,world}/{Cargo.toml,src/lib.rs}`, `scripts/gate.nu`.
 
-- [ ] 0.1 Workspace manifest: add the five P0 crate stubs as members beside `ludifex-ext`, `workspace.package.version = "0.0.0"`, `edition = "2024"`, `rust-version = "1.97"`, lints `unsafe_code = "forbid"`, `clippy::all = "warn"`; `[workspace.dependencies]` already carries `bevy = "0.20.1"` and `thiserror = "2"`; add `serde = { version = "1", features = ["derive"] }` and `blake3 = "1"` when the first crate uses them.
-- [ ] 0.2 Five crate stubs. Each `lib.rs` opens with one sentence stating the crate's responsibility from Territory (no empty placeholder docs).
-- [ ] 0.3 `scripts/gate.nu`: run `cargo test --workspace`, then `cargo clippy --workspace --all-targets -- -D warnings`; print `all gates passed` at the end and fail on the first red.
+- [x] 0.1 Workspace manifest: add the five P0 crate stubs as members beside `ludifex-ext`, `workspace.package.version = "0.0.0"`, `edition = "2024"`, `rust-version = "1.97"`, lints `unsafe_code = "forbid"`, `clippy::all = "warn"`; `[workspace.dependencies]` already carries `bevy = "0.20.1"` and `thiserror = "2"`; add `serde = { version = "1", features = ["derive"] }` and `blake3 = "1"` when the first crate uses them (`blake3 = "1"` added at Phase 1; `serde` not yet used).
+- [x] 0.2 Five crate stubs. Each `lib.rs` opens with one sentence stating the crate's responsibility from Territory (no empty placeholder docs).
+- [x] 0.3 `scripts/gate.nu`: run `cargo test --workspace`, then `cargo clippy --workspace --all-targets -- -D warnings`; print `all gates passed` at the end and fail on the first red.
 
 Gate: `nu scripts/gate.nu` exits 0 with `all gates passed`.
 Commit: `chore: workspace skeleton, five crates, gate script`.

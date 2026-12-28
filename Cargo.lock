@@ -1477,12 +1477,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "ludifex-eval"
+version = "0.0.0"
+
+[[package]]
 name = "ludifex-ext"
 version = "0.0.0"
 dependencies = [
  "bevy",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "ludifex-kernel"
+version = "0.0.0"
+
+[[package]]
+name = "ludifex-op"
+version = "0.0.0"
+
+[[package]]
+name = "ludifex-store"
+version = "0.0.0"
+
+[[package]]
+name = "ludifex-world"
+version = "0.0.0"
 
 [[package]]
 name = "memchr"
