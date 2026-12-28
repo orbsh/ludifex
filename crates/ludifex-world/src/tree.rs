@@ -42,13 +42,45 @@ impl Transform {
     }
 }
 
-/// One tree: its kind and mode, its operator DAG and the origin of its root.
+/// A named socket on a tree: where an instance anchored to it sits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Anchor {
+    pub name: String,
+    pub transform: Transform,
+}
+
+impl Anchor {
+    pub fn at(name: impl Into<String>, translation: [f64; 3]) -> Self {
+        Self {
+            name: name.into(),
+            transform: Transform::at(translation),
+        }
+    }
+
+    pub fn with_rotation(
+        name: impl Into<String>,
+        translation: [f64; 3],
+        rotation: [f64; 4],
+    ) -> Self {
+        Self {
+            name: name.into(),
+            transform: Transform {
+                translation,
+                rotation,
+            },
+        }
+    }
+}
+
+/// One tree: its kind and mode, its operator DAG, the origin of its root and
+/// its named anchors.
 #[derive(Debug)]
 pub struct Tree {
     pub(crate) kind: TreeKind,
     pub(crate) mode: TreeMode,
     pub(crate) dag: Dag,
     pub(crate) origin: Option<RootOrigin>,
+    pub(crate) anchors: BTreeMap<String, Anchor>,
 }
 
 impl Tree {
@@ -58,7 +90,16 @@ impl Tree {
             mode,
             dag: Dag::new(),
             origin: None,
+            anchors: BTreeMap::new(),
         }
+    }
+
+    pub fn anchors(&self) -> impl Iterator<Item = &Anchor> {
+        self.anchors.values()
+    }
+
+    pub fn anchor(&self, name: &str) -> Option<&Anchor> {
+        self.anchors.get(name)
     }
 
     pub fn kind(&self) -> TreeKind {

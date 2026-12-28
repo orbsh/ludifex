@@ -7,8 +7,8 @@ use ludifex_op::{BoolOp, Decor, Instance, NodeId, Op, OpError, Primitive};
 use crate::chunk::{ChunkDelta, Placement, ReferenceStrength};
 use crate::conduit::{Affordance, Reference, TargetId};
 use crate::root::{RootOrigin, spawn_root};
-use crate::tree::{Transform, TreeId, TreeKind};
-use crate::world::{World, WorldError};
+use crate::tree::{Anchor, Transform, TreeId, TreeKind};
+use crate::world::{PublishReport, World, WorldError};
 
 /// A cut volume: an axis-aligned box in the target's local frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -71,10 +71,14 @@ pub enum Command {
         anchor: String,
         kind: DecorationKind,
     },
+    PublishAnchors {
+        tree: TreeId,
+        anchors: Vec<Anchor>,
+    },
 }
 
 /// What an applied command produced.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandOutcome {
     Root(NodeId),
     Edited(NodeId),
@@ -82,6 +86,7 @@ pub enum CommandOutcome {
     Attached(NodeId),
     Detached(NodeId),
     Decorated(NodeId),
+    Published(PublishReport),
 }
 
 /// Applies a command and records it in the journal. Every check that can
@@ -197,6 +202,10 @@ fn run(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldError> {
                 world.record(placement.chunk, ChunkDelta { tree, node });
             }
             Ok(CommandOutcome::Detached(node))
+        }
+        Command::PublishAnchors { tree, anchors } => {
+            let report = world.publish(tree, anchors)?;
+            Ok(CommandOutcome::Published(report))
         }
         Command::Decorate {
             tree,

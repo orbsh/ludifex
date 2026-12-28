@@ -27,5 +27,5 @@ pub use conduit::{
     Affordance, Affordances, Offer, Reference, TargetId, TargetKind, consumed_affordance,
 };
 pub use root::{BlueprintId, MaterialId, Recipe, RootOrigin, SpawnRefusal, spawn_root};
-pub use tree::{Forest, Transform, Tree, TreeId, TreeKind, TreeMode};
-pub use world::{World, WorldError};
+pub use tree::{Anchor, Forest, Transform, Tree, TreeId, TreeKind, TreeMode};
+pub use world::{Degradation, PublishReport, World, WorldError};

@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–7 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`）；Phase 8 及之后尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；P9 推后清单尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -15,7 +15,7 @@
 | `ludifex-world` | 树、根起源、权限、参考、命令、区块状态 | `ludifex-op`、`ludifex-eval`、`ludifex-store` |
 | `ludifex-ext` | 模块清单、选择解析、内核 schedule 集合、命令发件箱与快照句柄 | Bevy |
 | `ludifex-bevy` | Bevy 插件：component、异步求值、网格与 collider 切换 | `ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-world`、`ludifex-ext`、Bevy、avian3d |
-| `ludifex-blender`（P8） | 带锚点 extras 的 glTF 导入、发布语义 | `ludifex-world` |
+| `ludifex-blender` | 带锚点 extras 的 glTF 导入、发布语义 | `ludifex-world` |
 
 沿用兄弟 workspace 的约定：edition 2024，rust-version 1.97（Bevy 0.20.1 要求 1.97.1），`unsafe_code = "forbid"`，`clippy::all = "warn"`，错误用 `thiserror`，唯一的 gate 脚本在 `scripts/gate.nu`。
 
@@ -248,13 +248,13 @@ Commit: `feat(world): chunk deltas, folding, reference strength and collider sin
 Gate: `cargo test -p ludifex-bevy`（2 passed）。
 Commit: `feat(bevy): plugin, async evaluation, chunk collider rebuild`。
 
-## Phase 8 — Blender 桥（`crates/ludifex-blender`）
+## Phase 8 — Blender 桥（`crates/ludifex-blender`）— 已落地 2026-12-28
 
-- [ ] 8.1 glTF 导入（`gltf` crate）：带 `extras.ludifex.anchors` 的节点成为带锚点的 `Import` 起源树；`extras.ludifex.role = "anchor"` 命名插槽。夹具放在 `assets/`。
-- [ ] 8.2 发布：导入新版本复用该树，按锚点名迁移实例节点，锚点消失的实例被丢弃并留下写明的退化记录。
-- [ ] 8.3 测试：`a_gltf_import_creates_an_import_tree_with_its_anchors`；`a_republish_keeps_instances_whose_anchor_survived`；`a_removed_anchor_produces_a_degradation_record`。
+- [x] 8.1 glTF 导入（`gltf` crate）：带 `extras.ludifex.anchors` 的节点成为带锚点的 `Import` 起源树；`extras.ludifex.role = "anchor"` 命名插槽。夹具放在 `assets/`。（`import_gltf(world, bytes) -> Result<TreeId, ImportError>` 新建一棵作者模式 Item 树；anchors 数组条目是 `{ name, translation?, rotation? }`；anchor-role 节点按节点名与节点分解后的 transform 贡献一个锚点；重名锚点被拒。`ludifex-world` 在 `Tree` 上加了 `Anchor { name, transform }`（`anchors()`、`anchor(name)`）、`Dag::nodes()`、`Command::PublishAnchors { tree, anchors }` 与 `CommandOutcome::Published(PublishReport)`（outcome 不再 `Copy`）、`WorldError::NotAuthorMode`、`Degradation::AnchorRemoved { tree, node, anchor }` 与 `PublishReport { kept, dropped }`；publish 拒绝非 Item 或非作者模式树，置 origin 为 `Import`，锚点名消失的实例连同 placement 与区块差量一并移除。夹具：`crates/ludifex-blender/assets/vehicle.gltf`、`vehicle-v2.gltf`。）
+- [x] 8.2 发布：导入新版本复用该树，按锚点名迁移实例节点，锚点消失的实例被丢弃并留下写明的退化记录。（`republish_gltf(world, tree, bytes) -> Result<PublishReport, ImportError>` 走 `Command::PublishAnchors`。）
+- [x] 8.3 测试：`a_gltf_import_creates_an_import_tree_with_its_anchors`；`a_republish_keeps_instances_whose_anchor_survived`；`a_removed_anchor_produces_a_degradation_record`；（另加 `a_runtime_tree_refuses_a_publish`）。
 
-Gate: `cargo test -p ludifex-blender`。
+Gate: `cargo test -p ludifex-blender`（4 passed）。
 Commit: `feat(blender): glTF import with anchors and publish migration`。
 
 ## P9 — 推后（P8 绿之前不开始）
@@ -278,4 +278,4 @@ Commit: `feat(blender): glTF import with anchors and publish migration`。
 
 - 内核许可：brepkit 是 AGPL-3.0-only（有商业许可）；monstertruck 是 Apache-2.0，但它的 0.4.3 线没有实体 shell/offset 算子。等 P2.5 的适配器就位、第二个（作者）后端排期时决定。
 - 命令信封编码（现在进程内 enum；P9 需要时定线格式）。
-- 参考命名方案（哪些 id 跨重发布稳定）：P8 落锚点时定，地形区块进 P6 时再议。
+- 参考命名方案：锚点名就是跨重发布稳定的 id（P8，glTF extras）；地形区块命名仍未定。

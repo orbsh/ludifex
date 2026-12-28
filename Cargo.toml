@@ -8,6 +8,7 @@ members = [
     "crates/ludifex-store",
     "crates/ludifex-world",
     "crates/ludifex-bevy",
+    "crates/ludifex-blender",
 ]
 
 [workspace.package]

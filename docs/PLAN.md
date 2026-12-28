@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–7 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`); phase 8 onward has not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); the P9 deferred list has not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -15,7 +15,7 @@ Status: pre-alpha. Phase 0a and phases 0–7 are landed (`ludifex-ext`, `ludifex
 | `ludifex-world` | trees, root origins, authority, references, commands, chunk state | `ludifex-op`, `ludifex-eval`, `ludifex-store` |
 | `ludifex-ext` | module manifests, selection resolution, kernel schedule sets, command outbox and snapshot handles | Bevy |
 | `ludifex-bevy` | Bevy plugin: components, async evaluation, mesh and collider swap | `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-world`, `ludifex-ext`, Bevy, avian3d |
-| `ludifex-blender` (P8) | glTF import with anchor extras, publish semantics | `ludifex-world` |
+| `ludifex-blender` | glTF import with anchor extras, publish semantics | `ludifex-world` |
 
 Conventions taken from the sibling workspaces: edition 2024, rust-version 1.97 (Bevy 0.20.1 needs 1.97.1), `unsafe_code = "forbid"`, `clippy::all = "warn"`, `thiserror` for errors, one gate script at `scripts/gate.nu`.
 
@@ -248,13 +248,13 @@ Commit: `feat(world): chunk deltas, folding, reference strength and collider sin
 Gate: `cargo test -p ludifex-bevy` (2 passed).
 Commit: `feat(bevy): plugin, async evaluation, chunk collider rebuild`.
 
-## Phase 8 — Blender bridge (`crates/ludifex-blender`)
+## Phase 8 — Blender bridge (`crates/ludifex-blender`) — landed 2026-12-28
 
-- [ ] 8.1 glTF import (`gltf` crate): a node with `extras.ludifex.anchors` becomes an `Import`-origin tree with anchors; `extras.ludifex.role = "anchor"` names sockets. Fixture under `assets/`.
-- [ ] 8.2 Publish: importing a new version reuses the tree, migrates instance nodes by anchor name, and drops instances whose anchor disappeared with a stated degradation record.
-- [ ] 8.3 Tests: `a_gltf_import_creates_an_import_tree_with_its_anchors`; `a_republish_keeps_instances_whose_anchor_survived`; `a_removed_anchor_produces_a_degradation_record`.
+- [x] 8.1 glTF import (`gltf` crate): a node with `extras.ludifex.anchors` becomes an `Import`-origin tree with anchors; `extras.ludifex.role = "anchor"` names sockets. Fixture under `assets/`. (`import_gltf(world, bytes) -> Result<TreeId, ImportError>` creates a new author-mode Item tree; the anchors array entries are `{ name, translation?, rotation? }`; an anchor-role node contributes an anchor named by the node name with the node's decomposed transform; duplicate anchor names are refused. `ludifex-world` gained `Anchor { name, transform }` on `Tree` (`anchors()`, `anchor(name)`), `Dag::nodes()`, `Command::PublishAnchors { tree, anchors }` with `CommandOutcome::Published(PublishReport)` (outcome is no longer `Copy`), `WorldError::NotAuthorMode`, `Degradation::AnchorRemoved { tree, node, anchor }` and `PublishReport { kept, dropped }`; a publish refuses a non-item or non-author tree, sets origin `Import`, and drops instances whose anchor name disappeared through its placement and chunk delta. Fixtures: `crates/ludifex-blender/assets/vehicle.gltf`, `vehicle-v2.gltf`.)
+- [x] 8.2 Publish: importing a new version reuses the tree, migrates instance nodes by anchor name, and drops instances whose anchor disappeared with a stated degradation record. (`republish_gltf(world, tree, bytes) -> Result<PublishReport, ImportError>` rides `Command::PublishAnchors`.)
+- [x] 8.3 Tests: `a_gltf_import_creates_an_import_tree_with_its_anchors`; `a_republish_keeps_instances_whose_anchor_survived`; `a_removed_anchor_produces_a_degradation_record`; (plus `a_runtime_tree_refuses_a_publish`).
 
-Gate: `cargo test -p ludifex-blender`.
+Gate: `cargo test -p ludifex-blender` (4 passed).
 Commit: `feat(blender): glTF import with anchors and publish migration`.
 
 ## P9 — deferred (do not start before P8 is green)
@@ -278,4 +278,4 @@ Commit: `feat(blender): glTF import with anchors and publish migration`.
 
 - Kernel licence: brepkit is AGPL-3.0-only (commercial licence available); monstertruck is Apache-2.0 but its 0.4.3 line has no solid shell/offset operator. Decide when P2.5's adapter is in place and the second (authoring) backend is scheduled.
 - Command envelope encoding (in-process enum now; wire format when P9 needs one).
-- Reference naming scheme (which ids are stable across republish): fixed when P8 lands anchors, revisited when terrain chunks enter P6.
+- Reference naming scheme: anchor names are the stable ids across republish (P8, glTF extras); terrain chunk naming still open.

@@ -13,7 +13,7 @@ use crate::chunk::{
 use crate::command::Command;
 use crate::conduit::{Affordance, Offer, Reference, TargetId};
 use crate::root::{BlueprintId, MaterialId, Recipe, SpawnRefusal};
-use crate::tree::{Forest, Transform, Tree, TreeId, TreeKind, TreeMode};
+use crate::tree::{Anchor, Forest, Transform, Tree, TreeId, TreeKind, TreeMode};
 
 /// Why a command was refused.
 #[derive(Debug, Error, PartialEq)]
@@ -22,6 +22,8 @@ pub enum WorldError {
     UnknownTree(TreeId),
     #[error("tree {0:?} is not an item tree")]
     NotAnItemTree(TreeId),
+    #[error("tree {0:?} is not an author-mode tree")]
+    NotAuthorMode(TreeId),
     #[error("target {0:?} has no offer")]
     UnknownTarget(TargetId),
     #[error("target {target:?} does not offer {affordance:?}")]
@@ -39,6 +41,25 @@ pub enum WorldError {
     Op(#[from] OpError),
     #[error(transparent)]
     Refused(#[from] SpawnRefusal),
+}
+
+/// Why an instance was dropped by a publish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Degradation {
+    /// The instance's anchor no longer exists on the republished tree.
+    AnchorRemoved {
+        tree: TreeId,
+        node: ludifex_op::NodeId,
+        anchor: String,
+    },
+}
+
+/// What a publish did to the instances that reference the tree: kept by anchor
+/// name and dropped with a degradation record.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PublishReport {
+    pub kept: Vec<ludifex_op::NodeId>,
+    pub dropped: Vec<Degradation>,
 }
 
 /// The world: one forest, one material inventory, the recipe table and the
@@ -247,6 +268,76 @@ impl World {
             }
         }
         Ok(resolutions)
+    }
+
+    /// Replaces an item tree's anchors with a published set: the tree becomes
+    /// (or stays) `Import`-origin; every instance referencing this blueprint is
+    /// kept when its anchor name survived and dropped (with a degradation
+    /// record) when it disappeared.
+    pub(crate) fn publish(
+        &mut self,
+        tree: TreeId,
+        anchors: Vec<Anchor>,
+    ) -> Result<PublishReport, WorldError> {
+        let (kind, mode) = {
+            let entry = self.tree(tree).ok_or(WorldError::UnknownTree(tree))?;
+            (entry.kind(), entry.mode())
+        };
+        if kind != TreeKind::Item {
+            return Err(WorldError::NotAnItemTree(tree));
+        }
+        if mode != TreeMode::Author {
+            return Err(WorldError::NotAuthorMode(tree));
+        }
+        let mut referenced: Vec<(TreeId, NodeId, String)> = Vec::new();
+        for (tree_id, entry) in self.forest.iter() {
+            for (node_id, node) in entry.dag().nodes() {
+                if let Op::Instance(instance) = node.op()
+                    && instance.blueprint == tree.0
+                {
+                    referenced.push((*tree_id, node_id, instance.anchor.clone()));
+                }
+            }
+        }
+        let known: BTreeSet<String> = anchors.iter().map(|a| a.name.clone()).collect();
+        {
+            let entry = self.tree_mut(tree).ok_or(WorldError::UnknownTree(tree))?;
+            entry.anchors = anchors.into_iter().map(|a| (a.name.clone(), a)).collect();
+            entry.origin = Some(crate::root::RootOrigin::Import);
+        }
+        let mut report = PublishReport::default();
+        let mut removals: Vec<(TreeId, NodeId)> = Vec::new();
+        for (tree_id, node_id, anchor) in referenced {
+            if known.contains(&anchor) {
+                report.kept.push(node_id);
+            } else {
+                report.dropped.push(Degradation::AnchorRemoved {
+                    tree: tree_id,
+                    node: node_id,
+                    anchor,
+                });
+                removals.push((tree_id, node_id));
+            }
+        }
+        for (tree_id, node_id) in removals {
+            let placement = self.placements.remove(&(tree_id, node_id));
+            {
+                let entry = self
+                    .tree_mut(tree_id)
+                    .ok_or(WorldError::UnknownTree(tree_id))?;
+                entry.dag.remove(node_id)?;
+            }
+            if let Some(placement) = placement {
+                self.record(
+                    placement.chunk,
+                    ChunkDelta {
+                        tree: tree_id,
+                        node: node_id,
+                    },
+                );
+            }
+        }
+        Ok(report)
     }
 
     /// Refuses a reference whose target does not offer its affordance, before

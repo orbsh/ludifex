@@ -92,6 +92,11 @@ impl Dag {
         self.nodes.get(&id)
     }
 
+    /// Every node of the DAG, in an unspecified order.
+    pub fn nodes(&self) -> impl Iterator<Item = (NodeId, &Node)> {
+        self.nodes.iter().map(|(id, node)| (*id, node))
+    }
+
     /// Removes a node that nothing else reads. Its inputs stay and the id is
     /// not reused.
     pub fn remove(&mut self, id: NodeId) -> Result<(), OpError> {
