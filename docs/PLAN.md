@@ -98,12 +98,12 @@ impl Dag {
 Gate: `cargo test -p ludifex-op` (7 passed).
 Commit: `feat(op): op IR and the operator DAG with subtree hashes`.
 
-## Phase 2 — kernel seam, mock backend, first mesh backend (`crates/ludifex-kernel`)
+## Phase 2 — kernel seam, mock backend, first mesh backend (`crates/ludifex-kernel`) — landed 2026-12-28
 
 Files: `src/backend.rs`, `src/shape.rs`, `src/testing.rs`, `src/mesh.rs`, `tests/backend.rs`.
 
-- [ ] 2.1 Data types: `KernelVersion(pub String)`, `Measure { bounds: Bounds, volume: f64, area: f64, centroid: [f64; 3] }`, `Mesh { positions: Vec<[f32; 3]>, indices: Vec<[u32; 3]> }`, `Profile2D`, `KernelError` (`thiserror`), with explicit variants for `NonManifoldInput` and `BackendUnavailable`.
-- [ ] 2.2 The seam (one method per kept op, nothing for fillet/chamfer/draft):
+- [x] 2.1 Data types: `KernelVersion(pub String)`, `Measure { bounds: Bounds, volume: f64, area: f64, centroid: [f64; 3] }`, `Mesh { positions: Vec<[f32; 3]>, indices: Vec<[u32; 3]> }`, `Profile2D`, `KernelError` (`thiserror`), with explicit variants for `NonManifoldInput` and `BackendUnavailable`.
+- [x] 2.2 The seam (one method per kept op, nothing for fillet/chamfer/draft):
 
 ```rust
 pub trait GeometryBackend: Send + Sync {
@@ -123,10 +123,10 @@ pub trait GeometryBackend: Send + Sync {
 }
 ```
 The associated `Shape` keeps backend handles opaque and keeps the IR free of backend types.
-- [ ] 2.3 `MockBackend` in `src/testing.rs`: shapes are tags; every call appends a `Call { op: &'static str }` to a shared log so evaluation counts are assertable. A `fail_next` switch produces a `KernelError` once.
-- [ ] 2.4 Tests: `the_mock_backend_records_one_call_per_primitive`; `a_failing_mock_call_returns_the_backend_error_without_panicking`.
+- [x] 2.3 `MockBackend` in `src/testing.rs`: shapes are tags; every call appends a `Call { op: &'static str }` to a shared log so evaluation counts are assertable. A `fail_next` switch produces a `KernelError` once. `measure` and `tessellate` are logged too; only the `Result`-returning calls can fail.
+- [x] 2.4 Tests: `the_mock_backend_records_one_call_per_primitive`; `a_failing_mock_call_returns_the_backend_error_without_panicking`.
 
-Gate: `cargo test -p ludifex-kernel`.
+Gate: `cargo test -p ludifex-kernel` (2 passed).
 Commit: `feat(kernel): GeometryBackend seam and mock backend`.
 
 ## Phase 2.5 — boolmesh adapter (`crates/ludifex-kernel`, feature `mesh-backend`)

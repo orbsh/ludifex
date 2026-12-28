@@ -1491,6 +1491,10 @@ dependencies = [
 [[package]]
 name = "ludifex-kernel"
 version = "0.0.0"
+dependencies = [
+ "ludifex-op",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "ludifex-op"

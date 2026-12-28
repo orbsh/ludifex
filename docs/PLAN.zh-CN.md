@@ -98,12 +98,12 @@ impl Dag {
 Gate: `cargo test -p ludifex-op`（7 passed）。
 Commit: `feat(op): op IR and the operator DAG with subtree hashes`。
 
-## Phase 2 — 内核缝、mock 后端、第一个网格后端（`crates/ludifex-kernel`）
+## Phase 2 — 内核缝、mock 后端、第一个网格后端（`crates/ludifex-kernel`）— 已落地 2026-12-28
 
 Files: `src/backend.rs`, `src/shape.rs`, `src/testing.rs`, `src/mesh.rs`, `tests/backend.rs`。
 
-- [ ] 2.1 数据类型：`KernelVersion(pub String)`、`Measure { bounds: Bounds, volume: f64, area: f64, centroid: [f64; 3] }`、`Mesh { positions: Vec<[f32; 3]>, indices: Vec<[u32; 3]> }`、`Profile2D`、`KernelError`（`thiserror`），为 `NonManifoldInput` 和 `BackendUnavailable` 给显式变体。
-- [ ] 2.2 缝（每个保留 op 一个方法，不给倒圆/倒角/拔模）：
+- [x] 2.1 数据类型：`KernelVersion(pub String)`、`Measure { bounds: Bounds, volume: f64, area: f64, centroid: [f64; 3] }`、`Mesh { positions: Vec<[f32; 3]>, indices: Vec<[u32; 3]> }`、`Profile2D`、`KernelError`（`thiserror`），为 `NonManifoldInput` 和 `BackendUnavailable` 给显式变体。
+- [x] 2.2 缝（每个保留 op 一个方法，不给倒圆/倒角/拔模）：
 
 ```rust
 pub trait GeometryBackend: Send + Sync {
@@ -123,10 +123,10 @@ pub trait GeometryBackend: Send + Sync {
 }
 ```
 关联类型 `Shape` 让后端句柄保持不透明，也让 IR 不含后端类型。
-- [ ] 2.3 `src/testing.rs` 里的 `MockBackend`：形状是标签；每次调用向共享日志追加一条 `Call { op: &'static str }`，让求值次数可断言。`fail_next` 开关制造一次 `KernelError`。
-- [ ] 2.4 测试：`the_mock_backend_records_one_call_per_primitive`；`a_failing_mock_call_returns_the_backend_error_without_panicking`。
+- [x] 2.3 `src/testing.rs` 里的 `MockBackend`：形状是标签；每次调用向共享日志追加一条 `Call { op: &'static str }`，让求值次数可断言。`fail_next` 开关制造一次 `KernelError`。`measure` 与 `tessellate` 也记日志；只有返回 `Result` 的调用能失败。
+- [x] 2.4 测试：`the_mock_backend_records_one_call_per_primitive`；`a_failing_mock_call_returns_the_backend_error_without_panicking`。
 
-Gate: `cargo test -p ludifex-kernel`。
+Gate: `cargo test -p ludifex-kernel`（2 passed）。
 Commit: `feat(kernel): GeometryBackend seam and mock backend`。
 
 ## Phase 2.5 — boolmesh 适配器（`crates/ludifex-kernel`，feature `mesh-backend`）
