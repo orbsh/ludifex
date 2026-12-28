@@ -28,11 +28,23 @@ impl MockShape {
     }
 }
 
-/// The mock backend. Clones share one call log and one `fail_next` switch.
-#[derive(Debug, Clone, Default)]
+/// The mock backend. Clones share one call log, one `fail_next` switch and one
+/// version.
+#[derive(Debug, Clone)]
 pub struct MockBackend {
     calls: Arc<Mutex<Vec<Call>>>,
     fail_next: Arc<AtomicBool>,
+    version: Arc<Mutex<KernelVersion>>,
+}
+
+impl Default for MockBackend {
+    fn default() -> Self {
+        Self {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            fail_next: Arc::new(AtomicBool::new(false)),
+            version: Arc::new(Mutex::new(KernelVersion("mock/1".to_string()))),
+        }
+    }
 }
 
 impl MockBackend {
@@ -59,6 +71,12 @@ impl MockBackend {
         self.fail_next.store(true, Ordering::SeqCst);
     }
 
+    /// Changes the version this backend reports; evaluator tests use it to show
+    /// a version change misses the whole cache.
+    pub fn set_version(&self, version: KernelVersion) {
+        *self.version.lock().expect("mock version") = version;
+    }
+
     fn record(&self, op: &'static str) -> Result<(), KernelError> {
         if self.fail_next.swap(false, Ordering::SeqCst) {
             return Err(KernelError::Backend(format!("mock failure in {op}")));
@@ -76,7 +94,7 @@ impl GeometryBackend for MockBackend {
     type Shape = MockShape;
 
     fn version(&self) -> KernelVersion {
-        KernelVersion("mock/1".to_string())
+        KernelVersion(self.version.lock().expect("mock version").0.clone())
     }
 
     fn primitive(&self, _p: &Primitive) -> Result<Self::Shape, KernelError> {

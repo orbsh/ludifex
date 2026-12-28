@@ -138,14 +138,14 @@ Commit: `feat(kernel): GeometryBackend seam and mock backend`。
 Gate: `cargo test -p ludifex-kernel --features mesh-backend`（5 passed）。
 Commit: `feat(kernel): boolmesh adapter behind the mesh-backend feature`。
 
-## Phase 3 — 求值器（`crates/ludifex-eval`）
+## Phase 3 — 求值器（`crates/ludifex-eval`）— 已落地 2026-12-28
 
 Files: `src/lib.rs`, `tests/eval.rs`。
 
-- [ ] 3.1 `CacheKey { subtree: SubtreeHash, kernel: KernelVersion }`；`Evaluator<B: GeometryBackend>` 拥有 `HashMap<CacheKey, Arc<B::Shape>>`，外加容量和最早优先淘汰。
-- [ ] 3.2 `pub fn eval(&mut self, dag: &Dag, root: NodeId) -> Result<Arc<B::Shape>, EvalError>`：递归解析输入，对节点求哈希，按 (hash, version) 命中缓存，否则调用后端一次并插入。装饰从不进后端；它们以 `EvalOutput::Decor` 返回。
-- [ ] 3.3 失效按哈希发生：一次编辑改变被编辑节点和每个祖先的哈希，旧 key 变得不可达；不存在显式的 invalidate 调用。淘汰限制内存。
-- [ ] 3.4 测试（统计 MockBackend 调用数）：
+- [x] 3.1 `CacheKey { subtree: SubtreeHash, kernel: KernelVersion }`；`Evaluator<B: GeometryBackend>` 拥有 `HashMap<CacheKey, Arc<B::Shape>>`，外加容量和最早优先淘汰。
+- [x] 3.2 `pub fn eval(&mut self, dag: &Dag, root: NodeId) -> Result<EvalOutput<B::Shape>, EvalError>`：递归解析输入，对节点求哈希，按 (hash, version) 命中缓存，否则调用后端一次并插入。`EvalOutput` 是 `Shape(Arc<B::Shape>) | Profile(Profile2D) | Decor(Decor)`：装饰从不进后端；剖面节点产出 `Profile2D`（暂不缓存，把剖面喂给形状 op 会得到 `EvalError::NotAShape`）。
+- [x] 3.3 失效按哈希发生：一次编辑改变被编辑节点和每个祖先的哈希，旧 key 变得不可达；不存在显式的 invalidate 调用。淘汰限制内存。
+- [x] 3.4 测试（统计 MockBackend 调用数；版本变化测试用到新增的 `MockBackend::set_version`）：
   - `appending_a_leaf_evaluates_only_the_leaf`（无论深度，新增 1 次调用）
   - `editing_a_leaf_re_evaluates_the_leaf_and_every_ancestor_once`（调用数 == 深度）
   - `two_roots_sharing_a_subtree_evaluate_it_once`

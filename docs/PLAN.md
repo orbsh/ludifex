@@ -138,14 +138,14 @@ Commit: `feat(kernel): GeometryBackend seam and mock backend`.
 Gate: `cargo test -p ludifex-kernel --features mesh-backend` (5 passed).
 Commit: `feat(kernel): boolmesh adapter behind the mesh-backend feature`.
 
-## Phase 3 — evaluator (`crates/ludifex-eval`)
+## Phase 3 — evaluator (`crates/ludifex-eval`) — landed 2026-12-28
 
 Files: `src/lib.rs`, `tests/eval.rs`.
 
-- [ ] 3.1 `CacheKey { subtree: SubtreeHash, kernel: KernelVersion }`; `Evaluator<B: GeometryBackend>` owns `HashMap<CacheKey, Arc<B::Shape>>` plus a capacity and oldest-first eviction.
-- [ ] 3.2 `pub fn eval(&mut self, dag: &Dag, root: NodeId) -> Result<Arc<B::Shape>, EvalError>`: resolve inputs recursively, hash the node, hit the cache by (hash, version), else call the backend once and insert. Decorations never reach the backend; they are returned as `EvalOutput::Decor`.
-- [ ] 3.3 Invalidation is by hash: an edit changes the edited node's hash and every ancestor's, so stale keys become unreachable; no explicit invalidate call exists. Eviction bounds memory.
-- [ ] 3.4 Tests, counting MockBackend calls:
+- [x] 3.1 `CacheKey { subtree: SubtreeHash, kernel: KernelVersion }`; `Evaluator<B: GeometryBackend>` owns `HashMap<CacheKey, Arc<B::Shape>>` plus a capacity and oldest-first eviction.
+- [x] 3.2 `pub fn eval(&mut self, dag: &Dag, root: NodeId) -> Result<EvalOutput<B::Shape>, EvalError>`: resolve inputs recursively, hash the node, hit the cache by (hash, version), else call the backend once and insert. `EvalOutput` is `Shape(Arc<B::Shape>) | Profile(Profile2D) | Decor(Decor)`: decorations never reach the backend, and a section yields a `Profile2D` (not cached yet, and feeding one to a shape op is `EvalError::NotAShape`).
+- [x] 3.3 Invalidation is by hash: an edit changes the edited node's hash and every ancestor's, so stale keys become unreachable; no explicit invalidate call exists. Eviction bounds memory.
+- [x] 3.4 Tests, counting MockBackend calls (`MockBackend::set_version` added for the version test):
   - `appending_a_leaf_evaluates_only_the_leaf` (1 new call regardless of depth)
   - `editing_a_leaf_re_evaluates_the_leaf_and_every_ancestor_once` (call count == depth)
   - `two_roots_sharing_a_subtree_evaluate_it_once`
