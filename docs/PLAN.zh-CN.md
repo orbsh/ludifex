@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9（9a–9f）是当前工单，尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a 已落地；9b–9f 尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -262,14 +262,14 @@ Commit: `feat(blender): glTF import with anchors and publish migration`。
 
 顺序：9a → 9b → 9c → 9d → 9e；9f 受许可裁决约束，9b 之后可独立做。每个子阶段有自己的 gate 与 commit。
 
-### Phase 9a — 命令信封（`crates/ludifex-world/src/envelope.rs`）— 未开始
+### Phase 9a — 命令信封（`crates/ludifex-world/src/envelope.rs`）— 已落地 2026-12-28
 
-- [ ] 9a.1 `ClientId(pub u64)` 与 `Envelope { issuer: ClientId, command: Command }`；线上类型（`Op`、`Primitive`、`BoolOp`、`Axis`、`Plane`、`Decor`、`Instance`、`Transform`、`Anchor`、`Region`、`DecorationKind`、`ReferenceStrength`、`Command`）加 `serde` derive；workspace 依赖 `serde = { version = "1", features = ["derive"] }` 与 `postcard = "1"`。
-- [ ] 9a.2 `encode_envelope(&Envelope) -> Vec<u8>` / `decode_envelope(&[u8]) -> Result<Envelope, EnvelopeError>`：4 字节 magic `LDFX`、`u16` 协议版本 = 1、postcard 载荷；`EnvelopeError::{Malformed, UnknownVersion(u16)}`；线上类型的 enum 变体顺序只许追加（模块文档写明）。
-- [ ] 9a.3 日志按信封存取：`OkmStore` 的 journal 行存信封字节（`append_command` 收 `&[u8]`）；`World::journal()` 产出 `Envelope` 记录（本地 `apply` 的 issuer 为 `ClientId(0)`）；回放逐行解码并按序重放。
-- [ ] 9a.4 测试：`every_command_variant_round_trips_through_the_envelope`；`an_unknown_envelope_version_is_refused`；`a_journal_row_decodes_back_to_the_applied_envelope`；`replaying_the_journal_reproduces_the_snapshot`。
+- [x] 9a.1 `ClientId(pub u64)` 与 `Envelope { issuer: ClientId, command: Command }`；线上类型（`Op`、`Primitive`、`BoolOp`、`Axis`、`Plane`、`Decor`、`Instance`、`Transform`、`Anchor`、`Region`、`DecorationKind`、`ReferenceStrength`、`Command`，以及它们携带的 id 与 `RootOrigin`）加 `serde` derive；workspace 依赖 `serde = { version = "1", features = ["derive"] }` 与 `postcard = { version = "1", default-features = false, features = ["use-std"] }`（解析到 1.2.0）。
+- [x] 9a.2 `encode_envelope(&Envelope) -> Vec<u8>` / `decode_envelope(&[u8]) -> Result<Envelope, EnvelopeError>`：4 字节 magic `LDFX`、`u16` 协议版本 = 1、postcard 载荷；`EnvelopeError::{Malformed, UnknownVersion(u16)}`；线上类型的 enum 变体顺序只许追加（模块文档写明）。解码拒绝过短头、bad magic、非 1 版本、截断载荷与尾随字节。
+- [x] 9a.3 日志按信封存取：`OkmStore::append_command` 收 `&[u8]`；`World::journal()` 产出 `Envelope` 记录（本地 `apply` 的 issuer 为 `ClientId::LOCAL` 即 `ClientId(0)`）；回放逐行解码并按序重放。（`ludifex-world` 为 journal 行测试加 dev 依赖 `ludifex-store` 与 `tempfile`。）
+- [x] 9a.4 测试：`every_command_variant_round_trips_through_the_envelope`；`an_unknown_envelope_version_is_refused`；`a_journal_row_decodes_back_to_the_applied_envelope`；`replaying_the_journal_reproduces_the_snapshot`。
 
-Gate: `cargo test -p ludifex-world`（`ludifex-store` 的 journal 测试改为字节）。
+Gate: `cargo test -p ludifex-world`（4 envelope + 14 world + 1 compile-fail；`ludifex-store` 改 `&[u8]` 后 4 passed）。
 Commit: `feat(world): versioned command envelope on the journal wire`。
 
 ### Phase 9b — 场与标签查询、带作用域的规则源、反应表（`crates/ludifex-world/src/{scope.rs,reaction.rs}`）— 未开始

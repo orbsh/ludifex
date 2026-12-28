@@ -153,14 +153,19 @@ impl OkmStore {
     }
 
     /// Mints the next journal sequence number and appends one command row.
-    pub fn append_command(&mut self, command: Bytes) -> Result<u64, String> {
+    pub fn append_command(&mut self, command: &[u8]) -> Result<u64, String> {
         let mut keys = self.journal.scan_keys(&PrefixProbe::empty());
         let seq = match keys.next_back() {
             None => 0,
             Some(key) => key.map_err(|e| e.to_string())?.seq + 1,
         };
         self.journal
-            .put(&JournalKey { seq }, &JournalRow { command })
+            .put(
+                &JournalKey { seq },
+                &JournalRow {
+                    command: Bytes::new(command.to_vec()),
+                },
+            )
             .map_err(|e| e.to_string())?;
         Ok(seq)
     }

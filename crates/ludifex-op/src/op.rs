@@ -1,9 +1,11 @@
 //! The geometry op vocabulary and its canonical hash encoding.
 
+use serde::{Deserialize, Serialize};
+
 use crate::id::{NodeId, SubtreeHash};
 
 /// A principal axis of the local frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Axis {
     X,
     Y,
@@ -11,14 +13,14 @@ pub enum Axis {
 }
 
 /// A plane given by an origin and a normal.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Plane {
     pub origin: [f64; 3],
     pub normal: [f64; 3],
 }
 
 /// The boolean operations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BoolOp {
     Union,
     Cut,
@@ -26,7 +28,7 @@ pub enum BoolOp {
 }
 
 /// Primitive solids a tree can start from.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Primitive {
     Box { size: [f64; 3] },
     Cylinder { radius: f64, height: f64 },
@@ -35,7 +37,7 @@ pub enum Primitive {
 
 /// A decoration node: a presentation attachment (material, foliage, light).
 /// It never takes part in shape evaluation and is never a shape input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Decor {
     Material,
     Foliage,
@@ -43,7 +45,7 @@ pub enum Decor {
 }
 
 /// One node's operation. Fillet, chamfer and draft do not exist here (ADR-0005).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Op {
     Primitive(Primitive),
     Boolean {
@@ -87,7 +89,7 @@ pub enum Op {
 /// A placement of an item tree (a blueprint) inside this tree: the blueprint's
 /// tree id, the anchor it sits on and its transform relative to the anchor
 /// (translation in world units, rotation quaternion `[x, y, z, w]`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Instance {
     pub blueprint: u64,
     pub anchor: String,

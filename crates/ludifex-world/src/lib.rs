@@ -14,6 +14,7 @@
 mod chunk;
 mod command;
 mod conduit;
+mod envelope;
 mod root;
 mod tree;
 mod world;
@@ -25,6 +26,10 @@ pub use chunk::{
 pub use command::{Command, CommandOutcome, DecorationKind, Region, apply, detach, place_item};
 pub use conduit::{
     Affordance, Affordances, Offer, Reference, TargetId, TargetKind, consumed_affordance,
+};
+pub use envelope::{
+    ClientId, ENVELOPE_MAGIC, ENVELOPE_VERSION, Envelope, EnvelopeError, decode_envelope,
+    encode_envelope,
 };
 pub use root::{BlueprintId, MaterialId, Recipe, RootOrigin, SpawnRefusal, spawn_root};
 pub use tree::{Anchor, Forest, Transform, Tree, TreeId, TreeKind, TreeMode};

@@ -25,6 +25,8 @@ all = "warn"
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["std"] }
 blake3 = "1"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
 okm-core = { git = "https://github.com/orbsh/okm", branch = "main", features = ["fjall", "schema-serde"] }
 tempfile = "3"
 thiserror = "2"

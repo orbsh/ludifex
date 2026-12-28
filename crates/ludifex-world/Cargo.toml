@@ -11,4 +11,10 @@ workspace = true
 [dependencies]
 ludifex-kernel = { path = "../ludifex-kernel" }
 ludifex-op = { path = "../ludifex-op" }
+postcard.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+ludifex-store = { path = "../ludifex-store" }
+tempfile.workspace = true

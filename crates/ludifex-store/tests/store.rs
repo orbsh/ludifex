@@ -91,8 +91,8 @@ fn the_journal_keeps_every_command_across_a_fold() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = OkmStore::open(dir.path()).unwrap();
 
-    assert_eq!(store.append_command(bytes(b"spawn")).unwrap(), 0);
-    assert_eq!(store.append_command(bytes(b"edit")).unwrap(), 1);
+    assert_eq!(store.append_command(b"spawn").unwrap(), 0);
+    assert_eq!(store.append_command(b"edit").unwrap(), 1);
     store
         .append_chunk_delta(
             5,

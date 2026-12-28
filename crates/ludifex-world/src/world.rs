@@ -12,6 +12,7 @@ use crate::chunk::{
 };
 use crate::command::Command;
 use crate::conduit::{Affordance, Offer, Reference, TargetId};
+use crate::envelope::{ClientId, Envelope};
 use crate::root::{BlueprintId, MaterialId, Recipe, SpawnRefusal};
 use crate::tree::{Anchor, Forest, Transform, Tree, TreeId, TreeKind, TreeMode};
 
@@ -76,7 +77,7 @@ pub struct World {
     chunks: BTreeMap<ChunkId, ChunkState>,
     dirty: BTreeSet<ChunkId>,
     placements: BTreeMap<(TreeId, NodeId), Placement>,
-    journal: Vec<Command>,
+    journal: Vec<Envelope>,
 }
 
 impl World {
@@ -161,7 +162,7 @@ impl World {
     }
 
     /// Every command applied so far, in order. Folding a chunk never touches it.
-    pub fn journal(&self) -> &[Command] {
+    pub fn journal(&self) -> &[Envelope] {
         &self.journal
     }
 
@@ -186,7 +187,10 @@ impl World {
     }
 
     pub(crate) fn journal_push(&mut self, command: Command) {
-        self.journal.push(command);
+        self.journal.push(Envelope {
+            issuer: ClientId::LOCAL,
+            command,
+        });
     }
 
     /// Rebuilds colliders for the chunks whose delta list changed since the

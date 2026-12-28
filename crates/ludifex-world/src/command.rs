@@ -11,13 +11,13 @@ use crate::tree::{Anchor, Transform, TreeId, TreeKind};
 use crate::world::{PublishReport, World, WorldError};
 
 /// A cut volume: an axis-aligned box in the target's local frame.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Region {
     pub size: [f64; 3],
 }
 
 /// The decoration kinds a Decorate command can attach.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DecorationKind {
     Material,
     Foliage,
@@ -36,7 +36,7 @@ impl From<DecorationKind> for Decor {
 
 /// One command on the bus. `Attach` carries the item tree id so the placement
 /// edge (phase 5.4) can ride the same path.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Command {
     SpawnRoot {
         tree: TreeId,

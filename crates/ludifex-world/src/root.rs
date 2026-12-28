@@ -8,11 +8,15 @@ use crate::tree::{TreeId, TreeKind, TreeMode};
 use crate::world::World;
 
 /// Identifier of a published blueprint (the blueprint of an item tree).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct BlueprintId(pub u64);
 
 /// Identifier of a material in the world inventory.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct MaterialId(pub u64);
 
 /// A workshop recipe: which material a root costs and how much.
@@ -23,7 +27,7 @@ pub struct Recipe {
 }
 
 /// Where a tree's root came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RootOrigin {
     WorldSeed,
     Recipe(BlueprintId),

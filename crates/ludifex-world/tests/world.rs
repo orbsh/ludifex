@@ -617,6 +617,6 @@ fn the_journal_keeps_every_command_after_a_fold() {
         world
             .journal()
             .iter()
-            .all(|cmd| matches!(cmd, Command::CutRegion { .. }))
+            .all(|cmd| matches!(&cmd.command, Command::CutRegion { .. }))
     );
 }

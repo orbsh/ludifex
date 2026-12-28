@@ -8,7 +8,9 @@ use ludifex_op::Dag;
 use crate::root::RootOrigin;
 
 /// Identifier of one tree in the forest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct TreeId(pub u64);
 
 /// Whether a tree is the world tree or an item (workshop) tree.
@@ -27,7 +29,7 @@ pub enum TreeMode {
 
 /// Where and how an instance sits relative to its anchor: translation in world
 /// units and a rotation quaternion `[x, y, z, w]`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Transform {
     pub translation: [f64; 3],
     pub rotation: [f64; 4],
@@ -43,7 +45,7 @@ impl Transform {
 }
 
 /// A named socket on a tree: where an instance anchored to it sits.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Anchor {
     pub name: String,
     pub transform: Transform,

@@ -57,7 +57,7 @@ pub trait ColliderSink {
 }
 
 /// How strongly a reference holds to its target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ReferenceStrength {
     /// Resamples the transform and anchor height from the target; the node is
     /// not re-evaluated and its chunk is not dirtied.

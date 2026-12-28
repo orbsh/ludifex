@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phase 9 (9a–9f) is the work order and nothing has started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phase 9a is landed; 9b–9f have not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -262,14 +262,14 @@ Commit: `feat(blender): glTF import with anchors and publish migration`.
 
 Order: 9a → 9b → 9c → 9d → 9e; 9f is licence-gated and independent after 9b. Each sub-phase has its own gate and commit.
 
-### Phase 9a — command envelope (`crates/ludifex-world/src/envelope.rs`) — not started
+### Phase 9a — command envelope (`crates/ludifex-world/src/envelope.rs`) — landed 2026-12-28
 
-- [ ] 9a.1 `ClientId(pub u64)` and `Envelope { issuer: ClientId, command: Command }`; `serde` derives on the wire types (`Op`, `Primitive`, `BoolOp`, `Axis`, `Plane`, `Decor`, `Instance`, `Transform`, `Anchor`, `Region`, `DecorationKind`, `ReferenceStrength`, `Command`); workspace deps `serde = { version = "1", features = ["derive"] }` and `postcard = "1"`.
-- [ ] 9a.2 `encode_envelope(&Envelope) -> Vec<u8>` / `decode_envelope(&[u8]) -> Result<Envelope, EnvelopeError>`: 4-byte magic `LDFX`, `u16` protocol version = 1, postcard payload; `EnvelopeError::{Malformed, UnknownVersion(u16)}`; enum variant order of the wire types is append-only (stated in the module doc).
-- [ ] 9a.3 The journal is stored and read as envelopes: `OkmStore` journal rows hold envelope bytes (`append_command` takes `&[u8]`); `World::journal()` yields `Envelope` records (issuer `ClientId(0)` for local `apply`); replay decodes each row and re-applies in order.
-- [ ] 9a.4 Tests: `every_command_variant_round_trips_through_the_envelope`; `an_unknown_envelope_version_is_refused`; `a_journal_row_decodes_back_to_the_applied_envelope`; `replaying_the_journal_reproduces_the_snapshot`.
+- [x] 9a.1 `ClientId(pub u64)` and `Envelope { issuer: ClientId, command: Command }`; `serde` derives on the wire types (`Op`, `Primitive`, `BoolOp`, `Axis`, `Plane`, `Decor`, `Instance`, `Transform`, `Anchor`, `Region`, `DecorationKind`, `ReferenceStrength`, `Command`, plus the ids and `RootOrigin` they carry); workspace deps `serde = { version = "1", features = ["derive"] }` and `postcard = { version = "1", default-features = false, features = ["use-std"] }` (resolved 1.2.0).
+- [x] 9a.2 `encode_envelope(&Envelope) -> Vec<u8>` / `decode_envelope(&[u8]) -> Result<Envelope, EnvelopeError>`: 4-byte magic `LDFX`, `u16` protocol version = 1, postcard payload; `EnvelopeError::{Malformed, UnknownVersion(u16)}`; enum variant order of the wire types is append-only (stated in the module doc). Decode refuses a short header, bad magic, any version other than 1, a truncated payload and trailing bytes.
+- [x] 9a.3 The journal is stored and read as envelopes: `OkmStore::append_command` takes `&[u8]`; `World::journal()` yields `Envelope` records (issuer `ClientId::LOCAL` = `ClientId(0)` for local `apply`); replay decodes each row and re-applies in order. (`ludifex-world` gained dev-deps `ludifex-store` and `tempfile` for the journal row test.)
+- [x] 9a.4 Tests: `every_command_variant_round_trips_through_the_envelope`; `an_unknown_envelope_version_is_refused`; `a_journal_row_decodes_back_to_the_applied_envelope`; `replaying_the_journal_reproduces_the_snapshot`.
 
-Gate: `cargo test -p ludifex-world` (and `ludifex-store` journal tests adapted to bytes).
+Gate: `cargo test -p ludifex-world` (4 envelope + 14 world + 1 compile-fail; `ludifex-store` 4 passed with `&[u8]`).
 Commit: `feat(world): versioned command envelope on the journal wire`.
 
 ### Phase 9b — field and tag queries, scoped rule sources, reaction table (`crates/ludifex-world/src/{scope.rs,reaction.rs}`) — not started

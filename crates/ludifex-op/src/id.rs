@@ -1,7 +1,9 @@
 //! Node identity and subtree hashes.
 
 /// Identifier of one node inside a tree's operator DAG.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct NodeId(pub u64);
 
 /// Canonical hash of a node's whole subtree: its op, its parameters and its

@@ -58,7 +58,9 @@ impl BitOr for Affordances {
 }
 
 /// Identifier of one referencable target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct TargetId(pub u64);
 
 /// What a target is: a terrain chunk, a wall segment, or a named feature or
