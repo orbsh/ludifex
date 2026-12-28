@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–6 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`); phase 7 onward has not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–7 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`); phase 8 onward has not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -14,7 +14,7 @@ Status: pre-alpha. Phase 0a and phases 0–6 are landed (`ludifex-ext`, `ludifex
 | `ludifex-store` | forest rows, chunk deltas, checkpoints in okm | `ludifex-op` |
 | `ludifex-world` | trees, root origins, authority, references, commands, chunk state | `ludifex-op`, `ludifex-eval`, `ludifex-store` |
 | `ludifex-ext` | module manifests, selection resolution, kernel schedule sets, command outbox and snapshot handles | Bevy |
-| `ludifex-bevy` (P7) | Bevy plugin: components, async evaluation, mesh and collider swap | `ludifex-world`, `ludifex-ext`, Bevy, avian3d |
+| `ludifex-bevy` | Bevy plugin: components, async evaluation, mesh and collider swap | `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-world`, `ludifex-ext`, Bevy, avian3d |
 | `ludifex-blender` (P8) | glTF import with anchor extras, publish semantics | `ludifex-world` |
 
 Conventions taken from the sibling workspaces: edition 2024, rust-version 1.97 (Bevy 0.20.1 needs 1.97.1), `unsafe_code = "forbid"`, `clippy::all = "warn"`, `thiserror` for errors, one gate script at `scripts/gate.nu`.
@@ -238,14 +238,14 @@ Commit: `feat(world): trees, root origins, references and the command bus`.
 Gate: `cargo test -p ludifex-world` (14 passed + 1 compile-fail doc test).
 Commit: `feat(world): chunk deltas, folding, reference strength and collider sink`.
 
-## Phase 7 — Bevy plugin (`crates/ludifex-bevy`)
+## Phase 7 — Bevy plugin (`crates/ludifex-bevy`) — landed 2026-12-28
 
-- [ ] 7.1 Use the pair pinned at Phase 0a (`bevy 0.20.1`, `avian3d 0.8.0`); re-read avian3d's release notes only if the lock moves, and record the pair in the commit message.
-- [ ] 7.2 `LudifexPlugin`; components `LudifexTree { tree: TreeId }`, `LudifexNode { tree: TreeId, node: NodeId }`; an edit event spawns evaluation on `AsyncComputeTaskPool` and swaps `Mesh3d` + `MeshMaterial3d` when done; a `Collider::trimesh` is attached per chunk and rebuilt only for dirty chunks.
-- [ ] 7.3 Decorations spawn as child entities on anchor transforms and carry no collider by default.
-- [ ] 7.4 Headless `App` tests: `an_edit_swaps_one_mesh_and_rebuilds_one_chunk_collider`; `a_decoration_child_has_no_collider`.
+- [x] 7.1 Use the pair pinned at Phase 0a (`bevy 0.20.1`, `avian3d 0.8.0`); re-read avian3d's release notes only if the lock moves, and record the pair in the commit message. (Features: bevy `bevy_log` + `bevy_asset` + `bevy_mesh` + `bevy_pbr` over the workspace `std`; avian3d `default-features = false` with `3d`, `parry-f32`, `collider-from-mesh`.)
+- [x] 7.2 `LudifexPlugin`; components `LudifexTree { tree: TreeId }`, `LudifexNode { tree: TreeId, node: NodeId }`; an edit event spawns evaluation on `AsyncComputeTaskPool` and swaps `Mesh3d` + `MeshMaterial3d` when done; a `Collider::trimesh` is attached per chunk and rebuilt only for dirty chunks. (`LudifexPlugin<B: GeometryBackend + Clone>` owns a `LudifexWorld(World)` resource and a shared `Evaluator<B>`; `LudifexEdit { command, tree, node }` is the edit message — it applies the command through `ludifex_world::apply`, clones the tree's DAG (`Dag` gained `Clone`) and evaluates on `AsyncComputeTaskPool`, `poll_evaluations` watches `is_finished()` then `block_on`; the collider is `Collider::try_trimesh` built from the completed mesh for every chunk `rebuild_dirty` reports — chunk-level mesh evaluation is still the stand-in; `LudifexChunk { chunk }` marks a chunk entity; build calls `ludifex_ext::configure_kernel_schedule`.)
+- [x] 7.3 Decorations spawn as child entities on anchor transforms and carry no collider by default. (A decoration node spawns `(ChildOf(node_entity), Transform::default())` — the anchor transform is the parent's — and gets no `Collider`.)
+- [x] 7.4 Headless `App` tests: `an_edit_swaps_one_mesh_and_rebuilds_one_chunk_collider`; `a_decoration_child_has_no_collider`.
 
-Gate: `cargo test -p ludifex-bevy`.
+Gate: `cargo test -p ludifex-bevy` (2 passed).
 Commit: `feat(bevy): plugin, async evaluation, chunk collider rebuild`.
 
 ## Phase 8 — Blender bridge (`crates/ludifex-blender`)

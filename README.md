@@ -4,7 +4,7 @@
 
 A layered, extensible sandbox engine: an enhanced Minecraft-style block sandbox as the base, with pluggable gameplay modules — combat, barracks, building, magic, heavy firepower, vehicles — stacked on it to compose different games; a domain selects which modules and rules apply within it. The editor is part of the game. `world tree` in these documents names only the model's data structure (the world tree beside item trees of the forest), not the product.
 
-**Status: pre-alpha. Phases 0a, 0, 1, 2, 2.5, 3, 4, 5 and 6 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`); Phase 7 onward in PLAN.md has not started.** The order of work is [docs/PLAN.md](docs/PLAN.md); the rulings are [docs/adr/](docs/adr/README.md).
+**Status: pre-alpha. Phases 0a, 0, 1, 2, 2.5, 3, 4, 5, 6 and 7 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`); Phase 8 onward in PLAN.md has not started.** The order of work is [docs/PLAN.md](docs/PLAN.md); the rulings are [docs/adr/](docs/adr/README.md).
 
 ## Shape
 
@@ -26,7 +26,7 @@ Geometry is evaluated through an engine-owned op IR; kernels (B-rep, mesh, SDF) 
 - `crates/ludifex-eval` — evaluator, cache, invalidation
 - `crates/ludifex-store` — the forest in okm
 - `crates/ludifex-world` — trees, root origins, authority, references, chunk deltas
-- `crates/ludifex-bevy` — Bevy plugin (P7)
+- `crates/ludifex-bevy` — Bevy plugin: components, async evaluation, mesh and collider swap
 - `crates/ludifex-blender` — glTF import with anchors, publish migration (P8)
 
 ## Docs

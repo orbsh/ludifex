@@ -1,0 +1,275 @@
+use avian3d::prelude::Collider;
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Mesh as BevyMesh, Mesh3d, PrimitiveTopology};
+use bevy::pbr::{MeshMaterial3d, StandardMaterial};
+use bevy::prelude::*;
+use ludifex_bevy::{LudifexChunk, LudifexEdit, LudifexNode, LudifexPlugin, LudifexWorld};
+use ludifex_kernel::{
+    Bounds, GeometryBackend, KernelError, KernelVersion, Measure, Mesh, Profile2D,
+};
+use ludifex_op::{Axis, BoolOp, NodeId, Op, Plane, Primitive};
+use ludifex_world::{
+    Affordance, Affordances, ChunkId, Command, DecorationKind, Offer, Region, RootOrigin, TargetId,
+    TargetKind, spawn_root,
+};
+
+#[derive(Clone)]
+struct TestBackend;
+
+#[derive(Clone)]
+struct TestShape;
+
+fn unavailable(op: &str) -> KernelError {
+    KernelError::BackendUnavailable(op.to_string())
+}
+
+impl GeometryBackend for TestBackend {
+    type Shape = TestShape;
+
+    fn version(&self) -> KernelVersion {
+        KernelVersion("test/1".to_string())
+    }
+
+    fn primitive(&self, _p: &Primitive) -> Result<TestShape, KernelError> {
+        Ok(TestShape)
+    }
+
+    fn boolean(
+        &self,
+        _op: BoolOp,
+        _a: &TestShape,
+        _b: &TestShape,
+    ) -> Result<TestShape, KernelError> {
+        Ok(TestShape)
+    }
+
+    fn extrude(&self, _base: &TestShape, _distance: f64) -> Result<TestShape, KernelError> {
+        Err(unavailable("extrude"))
+    }
+
+    fn revolve(
+        &self,
+        _profile: &TestShape,
+        _axis: &Axis,
+        _angle: f64,
+    ) -> Result<TestShape, KernelError> {
+        Err(unavailable("revolve"))
+    }
+
+    fn sweep(&self, _profile: &TestShape, _path: &TestShape) -> Result<TestShape, KernelError> {
+        Err(unavailable("sweep"))
+    }
+
+    fn loft(&self, _sections: &[TestShape]) -> Result<TestShape, KernelError> {
+        Err(unavailable("loft"))
+    }
+
+    fn shell(
+        &self,
+        _solid: &TestShape,
+        _thickness: f64,
+        _open: &[String],
+    ) -> Result<TestShape, KernelError> {
+        Err(unavailable("shell"))
+    }
+
+    fn offset(&self, _solid: &TestShape, _distance: f64) -> Result<TestShape, KernelError> {
+        Err(unavailable("offset"))
+    }
+
+    fn section(&self, _solid: &TestShape, _plane: &Plane) -> Result<Profile2D, KernelError> {
+        Err(unavailable("section"))
+    }
+
+    fn measure(&self, _shape: &TestShape) -> Measure {
+        Measure {
+            bounds: Bounds {
+                min: [0.0, 0.0, 0.0],
+                max: [1.0, 1.0, 1.0],
+            },
+            volume: 1.0,
+            area: 6.0,
+            centroid: [0.5, 0.5, 0.5],
+        }
+    }
+
+    fn tessellate(&self, _shape: &TestShape, _tolerance: f64) -> Result<Mesh, KernelError> {
+        Ok(Mesh {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            indices: vec![[0, 1, 2]],
+        })
+    }
+}
+
+fn cube() -> Op {
+    Op::Primitive(Primitive::Box {
+        size: [1.0, 1.0, 1.0],
+    })
+}
+
+#[test]
+fn an_edit_swaps_one_mesh_and_rebuilds_one_chunk_collider() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+
+    let world_tree = app.world().resource::<LudifexWorld>().0.world_tree();
+    let target = TargetId(1);
+    let dirty_chunk = ChunkId(1);
+    let clean_chunk = ChunkId(2);
+    {
+        let mut resource = app.world_mut().resource_mut::<LudifexWorld>();
+        let world = &mut resource.0;
+        let root = spawn_root(world, world_tree, RootOrigin::WorldSeed, cube()).unwrap();
+        world.offer(Offer {
+            target,
+            kind: TargetKind::Feature {
+                node: root,
+                name: "wall".to_string(),
+            },
+            affords: Affordances::of(Affordance::Cuttable),
+            chunk: dirty_chunk,
+        });
+    }
+
+    let chunk_entity = app
+        .world_mut()
+        .spawn(LudifexChunk { chunk: dirty_chunk })
+        .id();
+    let clean_entity = app
+        .world_mut()
+        .spawn(LudifexChunk { chunk: clean_chunk })
+        .id();
+
+    let old_mesh = app
+        .world_mut()
+        .resource_mut::<Assets<BevyMesh>>()
+        .add(BevyMesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        ));
+    let old_material = app
+        .world_mut()
+        .resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial::default());
+
+    // Root is node 0; the cut appends the cutter box (1) and the Cut node (2).
+    let cut_node = NodeId(2);
+    let node_entity = app
+        .world_mut()
+        .spawn((
+            LudifexNode {
+                tree: world_tree,
+                node: cut_node,
+            },
+            Mesh3d(old_mesh.clone()),
+            MeshMaterial3d(old_material.clone()),
+        ))
+        .id();
+
+    app.world_mut().write_message(LudifexEdit {
+        command: Command::CutRegion {
+            tree: world_tree,
+            target,
+            region: Region {
+                size: [1.0, 1.0, 1.0],
+            },
+        },
+        tree: world_tree,
+        node: cut_node,
+    });
+
+    for _ in 0..2000 {
+        app.update();
+        if app
+            .world()
+            .get::<Mesh3d>(node_entity)
+            .is_some_and(|mesh| mesh.0 != old_mesh)
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+
+    {
+        let world = &app.world().resource::<LudifexWorld>().0;
+        assert!(
+            world
+                .tree(world_tree)
+                .unwrap()
+                .dag()
+                .node(cut_node)
+                .is_some()
+        );
+        assert_eq!(world.chunk_state(dirty_chunk).unwrap().deltas.len(), 1);
+        assert!(world.chunk_state(clean_chunk).is_none());
+    }
+
+    let swapped = app
+        .world()
+        .get::<Mesh3d>(node_entity)
+        .expect("mesh swapped");
+    assert_ne!(swapped.0, old_mesh);
+    let material = app
+        .world()
+        .get::<MeshMaterial3d<StandardMaterial>>(node_entity)
+        .expect("material swapped");
+    assert_ne!(material.0, old_material);
+
+    assert!(app.world().get::<Collider>(chunk_entity).is_some());
+    assert!(app.world().get::<Collider>(clean_entity).is_none());
+}
+
+#[test]
+fn a_decoration_child_has_no_collider() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+
+    let world_tree = app.world().resource::<LudifexWorld>().0.world_tree();
+    let target = TargetId(1);
+    let chunk = ChunkId(3);
+    {
+        let mut resource = app.world_mut().resource_mut::<LudifexWorld>();
+        let world = &mut resource.0;
+        let root = spawn_root(world, world_tree, RootOrigin::WorldSeed, cube()).unwrap();
+        world.offer(Offer {
+            target,
+            kind: TargetKind::Anchor {
+                node: root,
+                name: "top".to_string(),
+            },
+            affords: Affordances::of(Affordance::Attachable),
+            chunk,
+        });
+    }
+
+    // Root is node 0; the Decorate command appends the decoration as node 1.
+    let decor_node = NodeId(1);
+    let node_entity = app
+        .world_mut()
+        .spawn(LudifexNode {
+            tree: world_tree,
+            node: decor_node,
+        })
+        .id();
+
+    app.world_mut().write_message(LudifexEdit {
+        command: Command::Decorate {
+            tree: world_tree,
+            target,
+            anchor: "top".to_string(),
+            kind: DecorationKind::Light,
+        },
+        tree: world_tree,
+        node: decor_node,
+    });
+    app.update();
+
+    let children = app
+        .world()
+        .entity(node_entity)
+        .get::<Children>()
+        .expect("the decoration spawned a child entity");
+    let child = children.iter().next().expect("one decoration child");
+    assert!(app.world().get::<Transform>(child).is_some());
+    assert!(app.world().get::<Collider>(child).is_none());
+}

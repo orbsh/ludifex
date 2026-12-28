@@ -7,6 +7,7 @@ members = [
     "crates/ludifex-eval",
     "crates/ludifex-store",
     "crates/ludifex-world",
+    "crates/ludifex-bevy",
 ]
 
 [workspace.package]

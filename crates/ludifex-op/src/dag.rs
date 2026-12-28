@@ -44,7 +44,7 @@ impl Node {
 /// The node table with a reverse index (child → parents) kept in step with
 /// append and edit. Hashing is incremental: appending a leaf hashes only the
 /// leaf; editing a node rehashes the node and each of its ancestors once.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Dag {
     nodes: HashMap<NodeId, Node>,
     parents: HashMap<NodeId, Vec<NodeId>>,

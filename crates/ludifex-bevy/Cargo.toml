@@ -1,0 +1,18 @@
+[package]
+name = "ludifex-bevy"
+description = "Bevy plugin: components, async evaluation, mesh and collider swap."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+avian3d = { version = "0.8.0", default-features = false, features = ["3d", "parry-f32", "collider-from-mesh"] }
+bevy = { workspace = true, features = ["bevy_log", "bevy_asset", "bevy_mesh", "bevy_pbr"] }
+ludifex-eval = { path = "../ludifex-eval" }
+ludifex-ext = { path = "../ludifex-ext" }
+ludifex-kernel = { path = "../ludifex-kernel" }
+ludifex-op = { path = "../ludifex-op" }
+ludifex-world = { path = "../ludifex-world" }

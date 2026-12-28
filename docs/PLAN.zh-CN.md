@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–6 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`）；Phase 7 及之后尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–7 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`）；Phase 8 及之后尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -14,7 +14,7 @@
 | `ludifex-store` | okm 里的森林行、区块差量、检查点 | `ludifex-op` |
 | `ludifex-world` | 树、根起源、权限、参考、命令、区块状态 | `ludifex-op`、`ludifex-eval`、`ludifex-store` |
 | `ludifex-ext` | 模块清单、选择解析、内核 schedule 集合、命令发件箱与快照句柄 | Bevy |
-| `ludifex-bevy`（P7） | Bevy 插件：component、异步求值、网格与 collider 切换 | `ludifex-world`、`ludifex-ext`、Bevy、avian3d |
+| `ludifex-bevy` | Bevy 插件：component、异步求值、网格与 collider 切换 | `ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-world`、`ludifex-ext`、Bevy、avian3d |
 | `ludifex-blender`（P8） | 带锚点 extras 的 glTF 导入、发布语义 | `ludifex-world` |
 
 沿用兄弟 workspace 的约定：edition 2024，rust-version 1.97（Bevy 0.20.1 要求 1.97.1），`unsafe_code = "forbid"`，`clippy::all = "warn"`，错误用 `thiserror`，唯一的 gate 脚本在 `scripts/gate.nu`。
@@ -238,14 +238,14 @@ Commit: `feat(world): trees, root origins, references and the command bus`。
 Gate: `cargo test -p ludifex-world`（14 passed + 1 compile-fail doctest）。
 Commit: `feat(world): chunk deltas, folding, reference strength and collider sink`。
 
-## Phase 7 — Bevy 插件（`crates/ludifex-bevy`）
+## Phase 7 — Bevy 插件（`crates/ludifex-bevy`）— 已落地 2026-12-28
 
-- [ ] 7.1 使用 Phase 0a 钉住的一对（`bevy 0.20.1`、`avian3d 0.8.0`）；只有 lock 移动时才重读 avian3d 的 release notes，并在提交信息里记下这一对。
-- [ ] 7.2 `LudifexPlugin`；component `LudifexTree { tree: TreeId }`、`LudifexNode { tree: TreeId, node: NodeId }`；一次编辑事件在 `AsyncComputeTaskPool` 上发起求值，完成后切换 `Mesh3d` + `MeshMaterial3d`；每个区块挂一个 `Collider::trimesh`，只为变脏的区块重建。
-- [ ] 7.3 装饰作为子实体生成在锚点变换上，默认不带 collider。
-- [ ] 7.4 无头 `App` 测试：`an_edit_swaps_one_mesh_and_rebuilds_one_chunk_collider`；`a_decoration_child_has_no_collider`。
+- [x] 7.1 使用 Phase 0a 钉住的一对（`bevy 0.20.1`、`avian3d 0.8.0`）；只有 lock 移动时才重读 avian3d 的 release notes，并在提交信息里记下这一对。（Feature：bevy 在 workspace `std` 之上加 `bevy_log` + `bevy_asset` + `bevy_mesh` + `bevy_pbr`；avian3d `default-features = false`，带 `3d`、`parry-f32`、`collider-from-mesh`。）
+- [x] 7.2 `LudifexPlugin`；component `LudifexTree { tree: TreeId }`、`LudifexNode { tree: TreeId, node: NodeId }`；一次编辑事件在 `AsyncComputeTaskPool` 上发起求值，完成后切换 `Mesh3d` + `MeshMaterial3d`；每个区块挂一个 `Collider::trimesh`，只为变脏的区块重建。（`LudifexPlugin<B: GeometryBackend + Clone>` 持有 `LudifexWorld(World)` 资源与共享 `Evaluator<B>`；`LudifexEdit { command, tree, node }` 是编辑消息——经 `ludifex_world::apply` 应用命令，克隆该树的 DAG（`Dag` 加了 `Clone`）在 `AsyncComputeTaskPool` 上求值，`poll_evaluations` 看 `is_finished()` 后 `block_on`；collider 用 `Collider::try_trimesh` 从完成的网格为 `rebuild_dirty` 报的每个区块构建——区块级网格求值仍是替身；`LudifexChunk { chunk }` 标记区块实体；build 里调用 `ludifex_ext::configure_kernel_schedule`。）
+- [x] 7.3 装饰作为子实体生成在锚点变换上，默认不带 collider。（装饰节点生成 `(ChildOf(node_entity), Transform::default())`——锚点变换是父实体的——不带 `Collider`。）
+- [x] 7.4 无头 `App` 测试：`an_edit_swaps_one_mesh_and_rebuilds_one_chunk_collider`；`a_decoration_child_has_no_collider`。
 
-Gate: `cargo test -p ludifex-bevy`。
+Gate: `cargo test -p ludifex-bevy`（2 passed）。
 Commit: `feat(bevy): plugin, async evaluation, chunk collider rebuild`。
 
 ## Phase 8 — Blender 桥（`crates/ludifex-blender`）
