@@ -156,19 +156,19 @@ Files: `src/lib.rs`, `tests/eval.rs`.
 Gate: `cargo test -p ludifex-eval` (6 passed).
 Commit: `feat(eval): evaluator keyed by subtree hash and kernel version`.
 
-## Phase 4 — forest store in okm (`crates/ludifex-store`)
+## Phase 4 — forest store in okm (`crates/ludifex-store`) — landed 2026-12-28
 
 Files: `src/lib.rs`, `src/rows.rs`, `src/store.rs`, `tests/store.rs`.
 
-- [ ] 4.1 Rows via okm derive: `NodeRow` keyed `(tree: u64, node: u64)` with payload = op bytes + params + anchors; `TreeRow` keyed `tree: u64` with `kind: TreeKind`; `ChunkDeltaRow` keyed `(chunk: u64, seq: u64)`; `CheckpointRow` keyed `chunk: u64`. No `String` in keys (fixed width only); names live in payloads or registry tables.
-- [ ] 4.2 `pub struct OkmStore` opened over fjall at a path; `load_tree(tree) -> Vec<NodeRow>`, `append_node(tree, node)`, `append_chunk_delta(chunk, delta)`, `fold_checkpoint(chunk, checkpoint)`, `journal()` for command rows.
-- [ ] 4.3 Tests on tempdir:
+- [x] 4.1 Rows via okm derive: `NodeRow` keyed `(tree: u64, node: u64)` with payload = op bytes + params + anchors; `TreeRow` keyed `tree: u64` with `kind: TreeKind`; `ChunkDeltaRow` keyed `(chunk: u64, seq: u64)`; `CheckpointRow` keyed `chunk: u64`. No `String` in keys (fixed width only); names live in payloads or registry tables. (Namespaces 60–64; payloads are `okm_core::Bytes`; `TreeKind` stores as a `u8` code because okm derives have no enum field type; `JournalRow` keyed by a minted `seq`.)
+- [x] 4.2 `pub struct OkmStore` opened over fjall at a path; `load_tree(tree) -> Vec<NodeRow>`, `append_node(tree, node)`, `append_chunk_delta(chunk, delta)`, `fold_checkpoint(chunk, checkpoint)`, `journal()` for command rows. (Also `put_tree` / `tree_kind`, `node_count` via a key-set scan, `chunk_deltas`, `checkpoint`, and `append_command` which mints the journal seq; `fold_checkpoint` stages the checkpoint and the delta purges in one `Batch`.)
+- [x] 4.3 Tests on tempdir:
   - `a_tree_round_trips_through_the_store`
   - `appending_a_node_writes_exactly_one_row` (row count from a key-set scan)
   - `folding_a_chunk_replaces_its_deltas_with_one_checkpoint`
   - `the_journal_keeps_every_command_across_a_fold`
 
-Gate: `cargo test -p ludifex-store`.
+Gate: `cargo test -p ludifex-store` (4 passed).
 Commit: `feat(store): forest, chunk delta and checkpoint rows in okm`.
 
 ## Phase 5 — world: trees, roots, references, command bus (`crates/ludifex-world`)

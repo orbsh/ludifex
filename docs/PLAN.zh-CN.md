@@ -156,19 +156,19 @@ Files: `src/lib.rs`, `tests/eval.rs`。
 Gate: `cargo test -p ludifex-eval`（6 passed）。
 Commit: `feat(eval): evaluator keyed by subtree hash and kernel version`。
 
-## Phase 4 — okm 里的森林存储（`crates/ludifex-store`）
+## Phase 4 — okm 里的森林存储（`crates/ludifex-store`）— 已落地 2026-12-28
 
 Files: `src/lib.rs`, `src/rows.rs`, `src/store.rs`, `tests/store.rs`。
 
-- [ ] 4.1 通过 okm derive 定义行：`NodeRow` 键 `(tree: u64, node: u64)`，payload = op 字节 + 参数 + 锚点；`TreeRow` 键 `tree: u64`，`kind: TreeKind`；`ChunkDeltaRow` 键 `(chunk: u64, seq: u64)`；`CheckpointRow` 键 `chunk: u64`。键里没有 `String`（只定宽）；名字活在 payload 或注册表里。
-- [ ] 4.2 `pub struct OkmStore` 在某个路径上以 fjall 打开；`load_tree(tree) -> Vec<NodeRow>`、`append_node(tree, node)`、`append_chunk_delta(chunk, delta)`、`fold_checkpoint(chunk, checkpoint)`、`journal()` 取命令行。
-- [ ] 4.3 在临时目录上的测试：
+- [x] 4.1 通过 okm derive 定义行：`NodeRow` 键 `(tree: u64, node: u64)`，payload = op 字节 + 参数 + 锚点；`TreeRow` 键 `tree: u64`，`kind: TreeKind`；`ChunkDeltaRow` 键 `(chunk: u64, seq: u64)`；`CheckpointRow` 键 `chunk: u64`。键里没有 `String`（只定宽）；名字活在 payload 或注册表里。（命名空间 60–64；payload 用 `okm_core::Bytes`；`TreeKind` 以 `u8` 码存储，因为 okm derive 没有 enum 字段类型；`JournalRow` 键是分配的 `seq`。）
+- [x] 4.2 `pub struct OkmStore` 在某个路径上以 fjall 打开；`load_tree(tree) -> Vec<NodeRow>`、`append_node(tree, node)`、`append_chunk_delta(chunk, delta)`、`fold_checkpoint(chunk, checkpoint)`、`journal()` 取命令行。（另有 `put_tree` / `tree_kind`、按键集扫描的 `node_count`、`chunk_deltas`、`checkpoint`，以及分配 seq 的 `append_command`；`fold_checkpoint` 把 checkpoint 写入与 delta 清除放进一个 `Batch`。）
+- [x] 4.3 在临时目录上的测试：
   - `a_tree_round_trips_through_the_store`
   - `appending_a_node_writes_exactly_one_row`（通过键集扫描数行）
   - `folding_a_chunk_replaces_its_deltas_with_one_checkpoint`
   - `the_journal_keeps_every_command_across_a_fold`
 
-Gate: `cargo test -p ludifex-store`。
+Gate: `cargo test -p ludifex-store`（4 passed）。
 Commit: `feat(store): forest, chunk delta and checkpoint rows in okm`。
 
 ## Phase 5 — world：树、根、参考、命令总线（`crates/ludifex-world`）
