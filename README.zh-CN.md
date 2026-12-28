@@ -4,7 +4,7 @@
 
 分层、可扩展的沙盒引擎：底子是增强版 Minecraft 式方块沙盒，上面叠加可插拔的玩法模块——格斗、军营、建造、魔法、重型火力、载具——组合成不同的游戏；领域选定其范围内启用的模块与规则。编辑器是游戏的一部分。这些文档里的 `world tree` 只指模型的数据结构（森林里物品树旁边的那棵世界树），不是产品。
 
-**状态：pre-alpha。Phase 0a、0、1、2、2.5、3、4、5、6、7、8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a、9b 与 9c 已落地；9d–9f 尚未开始。** 实施顺序见 [docs/PLAN.md](docs/PLAN.zh-CN.md)；裁决见 [docs/adr/](docs/adr/README.zh-CN.md)。
+**状态：pre-alpha。Phase 0a、0、1、2、2.5、3、4、5、6、7、8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9d 已落地；9e–9f 尚未开始。** 实施顺序见 [docs/PLAN.md](docs/PLAN.zh-CN.md)；裁决见 [docs/adr/](docs/adr/README.zh-CN.md)。
 
 ## 形态
 
@@ -28,6 +28,7 @@ world tree ── instance node ── item tree (workshop / author / import)
 - `crates/ludifex-world` — 树、根起源、权限、参考、区块差量
 - `crates/ludifex-bevy` — Bevy 插件：组件、异步求值、网格与 collider 切换
 - `crates/ludifex-blender` — 带锚点的 glTF 导入、发布迁移
+- `crates/ludifex-logic` — Wasm 逻辑扩展宿主：快照入、批量命令信封出、fuel 预算
 
 ## 文档
 

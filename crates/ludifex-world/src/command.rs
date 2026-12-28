@@ -112,12 +112,22 @@ pub enum CommandOutcome {
     Acted(Verdict),
 }
 
-/// Applies a command and records it in the journal. Every check that can
-/// refuse a reference runs before the DAG is touched.
+/// Applies a command as the local issuer and records it in the journal. Every
+/// check that can refuse a reference runs before the DAG is touched.
 pub fn apply(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldError> {
+    crate::authority::apply_from(world, crate::envelope::ClientId::LOCAL, cmd)
+}
+
+/// Applies a command on behalf of an issuer, recording the issuer with the
+/// journal row. The caller has already run the write-domain check.
+pub(crate) fn apply_as(
+    world: &mut World,
+    issuer: crate::envelope::ClientId,
+    cmd: Command,
+) -> Result<CommandOutcome, WorldError> {
     let recorded = cmd.clone();
     let outcome = run(world, cmd)?;
-    world.journal_push(recorded);
+    world.journal_push(issuer, recorded);
     Ok(outcome)
 }
 

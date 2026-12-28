@@ -1,7 +1,7 @@
 use bevy::prelude::{App, FixedUpdate, IntoScheduleConfigs, Plugin, Res, ResMut, Resource, Update};
 use ludifex_ext::{
     CommandOut, LudifexSet, Module, ModuleId, ModuleManifest, ModuleRegistry, ModuleSet, Snapshot,
-    configure_kernel_schedule,
+    Tick, configure_kernel_schedule,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,8 +41,8 @@ fn apply_commands(mut out: ResMut<CommandOut<TestCommand>>, mut state: ResMut<Ke
     }
 }
 
-fn publish_state(state: Res<KernelState>, mut snapshot: ResMut<Snapshot<u32>>) {
-    snapshot.publish(state.counter);
+fn publish_state(state: Res<KernelState>, tick: Res<Tick>, mut snapshot: ResMut<Snapshot<u32>>) {
+    snapshot.publish(state.counter, *tick);
 }
 
 struct EmitterModule;
@@ -151,4 +151,18 @@ fn a_module_reads_the_snapshot_published_by_the_tick() {
     tick(&mut app);
 
     assert_eq!(app.world().resource::<SeenSnapshots>().0, [1, 2]);
+}
+
+#[test]
+fn the_tick_counter_advances_once_per_kernel_chain_run() {
+    let mut app = app_with_modules([ModuleId::new("emitter")]);
+
+    assert_eq!(app.world().resource::<Tick>().0, 0);
+    tick(&mut app);
+    assert_eq!(app.world().resource::<Tick>().0, 1);
+    assert_eq!(app.world().resource::<Snapshot<u32>>().tick(), 1);
+    tick(&mut app);
+    assert_eq!(app.world().resource::<Tick>().0, 2);
+    assert_eq!(app.world().resource::<Snapshot<u32>>().tick(), 2);
+    assert_eq!(*app.world().resource::<Snapshot<u32>>().get(), 2);
 }

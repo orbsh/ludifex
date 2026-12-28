@@ -3,14 +3,19 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Mesh as BevyMesh, Mesh3d, PrimitiveTopology};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
-use ludifex_bevy::{LudifexChunk, LudifexEdit, LudifexNode, LudifexPlugin, LudifexWorld};
+use ludifex_bevy::{
+    LudifexChunk, LudifexEdit, LudifexNode, LudifexPlugin, LudifexSnapshot, LudifexWorld,
+};
+use ludifex_ext::{PackId, PackManifest, PackVersion, Snapshot, VersionRange};
 use ludifex_kernel::{
     Bounds, GeometryBackend, KernelError, KernelVersion, Measure, Mesh, Profile2D,
 };
+use ludifex_logic::LogicHost;
 use ludifex_op::{Axis, BoolOp, NodeId, Op, Plane, Primitive};
 use ludifex_world::{
-    Affordance, Affordances, ChunkId, Command, DecorationKind, Offer, Region, RootOrigin, TargetId,
-    TargetKind, spawn_root,
+    Aabb, Affordance, Affordances, ChunkId, ClientId, Command, DecorationKind, Envelope, Offer,
+    Region, RootOrigin, Scope, ScopeId, ScopeKind, Tags, TargetId, TargetKind, encode_envelope,
+    spawn_root,
 };
 
 #[derive(Clone)]
@@ -272,4 +277,74 @@ fn a_decoration_child_has_no_collider() {
     let child = children.iter().next().expect("one decoration child");
     assert!(app.world().get::<Transform>(child).is_some());
     assert!(app.world().get::<Collider>(child).is_none());
+}
+
+const PACK_HOST: PackVersion = PackVersion::new(1, 2, 0);
+
+fn pack_manifest(id: &str) -> PackManifest {
+    PackManifest {
+        id: PackId::new(id),
+        version: PackVersion::new(1, 0, 0),
+        source: "workshop".to_string(),
+        compat: VersionRange::new(PackVersion::new(1, 0, 0), PackVersion::new(1, 99, 0)),
+    }
+}
+
+fn frame(envelope: &Envelope) -> Vec<u8> {
+    let wire = encode_envelope(envelope);
+    let mut out = (wire.len() as u32).to_le_bytes().to_vec();
+    out.extend_from_slice(&wire);
+    out
+}
+
+fn emitting_wat(frames: &[u8]) -> String {
+    let data: String = frames.iter().map(|byte| format!("\\{byte:02x}")).collect();
+    format!(
+        r#"(module
+  (import "ludifex" "snapshot" (func $snapshot (param i32 i32) (result i32)))
+  (import "ludifex" "emit" (func $emit (param i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "{data}")
+  (func (export "tick") (param i64)
+    (drop (call $snapshot (i32.const 512) (i32.const 256)))
+    (drop (call $emit (i32.const 0) (i32.const {len}))))
+)"#,
+        len = frames.len(),
+    )
+}
+
+#[test]
+fn an_extension_command_emitted_in_tick_n_lands_in_the_same_chain() {
+    let envelope = Envelope {
+        issuer: ClientId(5),
+        command: Command::AddScope {
+            scope: Scope {
+                kind: ScopeKind::Domain,
+                volume: Aabb::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+                tags: Tags::new(),
+                modules: Vec::new(),
+            },
+        },
+    };
+    let batch = frame(&envelope);
+    let mut host = LogicHost::new();
+    host.add(
+        &pack_manifest("emitter"),
+        emitting_wat(&batch).as_bytes(),
+        &PACK_HOST,
+        false,
+    )
+    .unwrap();
+
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend).with_logic(host));
+    app.world_mut().run_schedule(FixedUpdate);
+
+    let snapshot = app.world().resource::<Snapshot<LudifexSnapshot>>();
+    assert_eq!(snapshot.tick(), 1);
+    assert_eq!(snapshot.get().journal_len, 1);
+    let world = &app.world().resource::<LudifexWorld>().0;
+    assert!(world.scope(ScopeId(0)).is_some());
+    assert_eq!(world.journal().len(), 1);
+    assert_eq!(world.journal()[0].issuer, ClientId(5));
 }

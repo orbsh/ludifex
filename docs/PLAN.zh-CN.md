@@ -293,13 +293,13 @@ Commit: `feat(world): scoped rule sources, field queries and the reaction table`
 Gate: `cargo test -p ludifex-logic`（8 passed）与 `cargo test -p ludifex-ext`（14 passed）。
 Commit: `feat(logic): wasm extension host on the command bus with a shared pack contract`。
 
-### Phase 9d — tick 循环与多人写域的世界权限（`crates/ludifex-ext`、`crates/ludifex-world/src/authority.rs`、`crates/ludifex-bevy`）— 未开始
+### Phase 9d — tick 循环与多人写域的世界权限（`crates/ludifex-ext`、`crates/ludifex-world/src/authority.rs`、`crates/ludifex-bevy`）— 已落地 2026-12-28
 
-- [ ] 9d.1 tick 循环：`Tick(pub u64)` 每次内核链运行于 `LudifexSet::Apply` 时加一，`Snapshot<S>` 携带 tick 号；`ludifex-bevy` 在 `FixedUpdate` 装权威链（Emit：逻辑宿主 tick 并推 `CommandOut<Envelope>`；Apply：authority check 与 `apply`；Publish：替换插件暴露的只读快照）。
-- [ ] 9d.2 写域：`WriteDomainId(pub u64)`、`WriteDomain { owner: ClientId, trees: BTreeSet<TreeId> }`；`World::grant_write(domain)`；`apply_from(world, issuer, command)` 检查命令改动的每棵树都归 issuer 所有，否则 `WorldError::NotYourWriteDomain { issuer, tree }`；`apply(world, command)` 即 `apply_from(world, ClientId(0), command)`（本地 issuer 有全权）；信封保留 issuer，回放与远端客户端走同一条路。
-- [ ] 9d.3 测试：`the_tick_counter_advances_once_per_kernel_chain_run`；`a_client_cannot_mutate_a_tree_outside_its_write_domain`；`an_owner_writes_inside_its_domain`；`a_local_issuer_has_full_authority`；`an_extension_command_emitted_in_tick_n_lands_in_the_same_chain`。
+- [x] 9d.1 tick 循环：`Tick(pub u64)` 每次内核链运行于 `LudifexSet::Apply` 时加一（由 `configure_kernel_schedule` 安装），`Snapshot<S>` 携带 tick 号；`ludifex-bevy` 在 `FixedUpdate` 装权威链（Emit：逻辑宿主读上次发布的快照 tick 并推 `CommandOut<Envelope>`；Apply：authority check 与 `apply_from`；Publish：替换插件暴露的只读 `Snapshot<LudifexSnapshot>`）。
+- [x] 9d.2 写域：`WriteDomainId(pub u64)`、`WriteDomain { owner: ClientId, trees: BTreeSet<TreeId> }`；`World::grant_write(domain)`；`apply_from(world, issuer, command)` 检查命令改动的每棵树都归 issuer 所有，否则 `WorldError::NotYourWriteDomain { issuer, tree }`；`apply(world, command)` 即 `apply_from(world, ClientId(0), command)`（本地 issuer 有全权）；信封保留 issuer，回放与远端客户端走同一条路。
+- [x] 9d.3 测试：`the_tick_counter_advances_once_per_kernel_chain_run`；`a_client_cannot_mutate_a_tree_outside_its_write_domain`；`an_owner_writes_inside_its_domain`；`a_local_issuer_has_full_authority`；`an_extension_command_emitted_in_tick_n_lands_in_the_same_chain`。
 
-Gate: `cargo test -p ludifex-world`、`cargo test -p ludifex-ext`、`cargo test -p ludifex-bevy`。
+Gate: `cargo test -p ludifex-world`（3 authority + 8 rules + 4 envelope + 14 world + 1 compile-fail）、`cargo test -p ludifex-ext`（4 schedule + 7 modules + 4 pack）、`cargo test -p ludifex-bevy`（3 passed）。插件快照 `LudifexSnapshot { trees, journal_len }` 随 `Snapshot<LudifexSnapshot>` 携带 tick 号，经 postcard 序列化为逻辑扩展可读的快照字节；`LudifexLogic` 暴露已安装宿主（`with_logic`）。
 Commit: `feat(world): tick loop and write-domain authority per issuer`。
 
 ### Phase 9e — 拖拽时的渐进预览精度（`crates/ludifex-eval`、`crates/ludifex-bevy`）— 未开始

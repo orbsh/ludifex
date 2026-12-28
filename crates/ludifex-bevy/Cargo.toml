@@ -14,5 +14,8 @@ bevy = { workspace = true, features = ["bevy_log", "bevy_asset", "bevy_mesh", "b
 ludifex-eval = { path = "../ludifex-eval" }
 ludifex-ext = { path = "../ludifex-ext" }
 ludifex-kernel = { path = "../ludifex-kernel" }
+ludifex-logic = { path = "../ludifex-logic" }
 ludifex-op = { path = "../ludifex-op" }
 ludifex-world = { path = "../ludifex-world" }
+postcard.workspace = true
+serde.workspace = true

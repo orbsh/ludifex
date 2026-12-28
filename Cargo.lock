@@ -2901,8 +2901,11 @@ dependencies = [
  "ludifex-eval",
  "ludifex-ext",
  "ludifex-kernel",
+ "ludifex-logic",
  "ludifex-op",
  "ludifex-world",
+ "postcard",
+ "serde",
 ]
 
 [[package]]

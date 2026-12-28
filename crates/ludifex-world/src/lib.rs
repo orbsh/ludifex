@@ -11,6 +11,7 @@
 //! }
 //! ```
 
+mod authority;
 mod chunk;
 mod command;
 mod conduit;
@@ -21,6 +22,7 @@ mod scope;
 mod tree;
 mod world;
 
+pub use authority::{WriteDomain, WriteDomainId, apply_from};
 pub use chunk::{
     Checkpoint, ChunkDelta, ChunkId, ChunkState, ColliderSink, FOLD_AFTER, Placement,
     ReferenceStrength, Resolution,

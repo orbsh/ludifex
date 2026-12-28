@@ -13,4 +13,4 @@ mod schedule;
 pub use manifest::{Module, ModuleId, ModuleManifest};
 pub use pack::{Admitted, PackId, PackManifest, PackRefusal, PackVersion, VersionRange, admit};
 pub use registry::{ModuleRegistry, ModuleSet, RegistryError, ResolveError, ResolvedModules};
-pub use schedule::{CommandOut, LudifexSet, Snapshot, configure_kernel_schedule};
+pub use schedule::{CommandOut, LudifexSet, Snapshot, Tick, configure_kernel_schedule};

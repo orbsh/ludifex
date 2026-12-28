@@ -17,9 +17,11 @@ use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, block_on};
 use ludifex_eval::{EvalOutput, Evaluator};
+use ludifex_ext::{CommandOut, LudifexSet, Snapshot, Tick, configure_kernel_schedule};
 use ludifex_kernel::{GeometryBackend, Mesh as KernelMesh};
+use ludifex_logic::LogicHost;
 use ludifex_op::{NodeId, Op};
-use ludifex_world::{ChunkId, ColliderSink, Command, TreeId, World, apply};
+use ludifex_world::{ChunkId, ColliderSink, Command, Envelope, TreeId, World, apply, apply_from};
 
 /// A tree of the ludifex world attached to this entity.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +48,19 @@ pub struct LudifexChunk {
 #[derive(Resource, Debug, Default)]
 pub struct LudifexWorld(pub World);
 
+/// The read-only kernel state published each tick for modules and logic
+/// extensions to read. The tick number rides on [`Snapshot`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct LudifexSnapshot {
+    pub trees: Vec<TreeId>,
+    pub journal_len: usize,
+}
+
+/// The installed logic extension host. Extensions are admitted before or
+/// after the plugin is added, through this handle.
+#[derive(Resource, Clone)]
+pub struct LudifexLogic(pub Arc<Mutex<LogicHost>>);
+
 /// One edit: apply `command` to the world, then evaluate `node` of `tree`.
 #[derive(Message, Debug, Clone)]
 pub struct LudifexEdit {
@@ -69,6 +84,7 @@ struct PendingEvaluation {
 pub struct LudifexPlugin<B: GeometryBackend + Clone + Send + Sync + 'static> {
     backend: B,
     tolerance: f64,
+    logic: Arc<Mutex<LogicHost>>,
 }
 
 impl<B: GeometryBackend + Clone + Send + Sync + 'static> LudifexPlugin<B> {
@@ -76,6 +92,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> LudifexPlugin<B> {
         Self {
             backend,
             tolerance: 0.01,
+            logic: Arc::new(Mutex::new(LogicHost::new())),
         }
     }
 
@@ -83,21 +100,78 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> LudifexPlugin<B> {
         self.tolerance = tolerance;
         self
     }
+
+    pub fn with_logic(mut self, logic: LogicHost) -> Self {
+        self.logic = Arc::new(Mutex::new(logic));
+        self
+    }
 }
 
 impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugin<B> {
     fn build(&self, app: &mut App) {
-        ludifex_ext::configure_kernel_schedule(app);
+        configure_kernel_schedule(app);
         app.add_message::<LudifexEdit>()
             .init_resource::<LudifexWorld>()
+            .init_resource::<CommandOut<Envelope>>()
             .init_resource::<Assets<BevyMesh>>()
             .init_resource::<Assets<StandardMaterial>>()
+            .insert_resource(Snapshot::new(LudifexSnapshot::default()))
+            .insert_resource(LudifexLogic(Arc::clone(&self.logic)))
             .insert_resource(SharedEvaluator {
                 evaluator: Arc::new(Mutex::new(Evaluator::new(self.backend.clone(), 256))),
                 tolerance: self.tolerance,
             })
+            .add_systems(FixedUpdate, tick_logic.in_set(LudifexSet::Emit))
+            .add_systems(FixedUpdate, apply_commands.in_set(LudifexSet::Apply))
+            .add_systems(FixedUpdate, publish_snapshot.in_set(LudifexSet::Publish))
             .add_systems(Update, (apply_edits::<B>, poll_evaluations).chain());
     }
+}
+
+/// Emit: tick every logic extension against the last published snapshot and
+/// push the emitted command envelopes into the kernel outbox.
+fn tick_logic(
+    tick: Res<Tick>,
+    logic: Res<LudifexLogic>,
+    snapshot: Res<Snapshot<LudifexSnapshot>>,
+    mut out: ResMut<CommandOut<Envelope>>,
+) {
+    let next = tick.next();
+    let bytes = postcard::to_stdvec(snapshot.get()).unwrap_or_default();
+    let Ok(mut host) = logic.0.lock() else {
+        warn!("ludifex logic host lock is poisoned");
+        return;
+    };
+    let report = host.tick(next.0, &bytes);
+    for error in &report.errors {
+        warn!(%error, "ludifex logic extension error");
+    }
+    for envelope in report.commands {
+        out.emit(envelope);
+    }
+}
+
+/// Apply: run the write-domain authority check for every emitted envelope and
+/// apply the commands through the one mutation path.
+fn apply_commands(mut world: ResMut<LudifexWorld>, mut out: ResMut<CommandOut<Envelope>>) {
+    for envelope in out.take() {
+        if let Err(error) = apply_from(&mut world.0, envelope.issuer, envelope.command) {
+            warn!(%error, "ludifex command refused");
+        }
+    }
+}
+
+/// Publish: replace the read-only snapshot modules and logic extensions read.
+fn publish_snapshot(
+    world: Res<LudifexWorld>,
+    tick: Res<Tick>,
+    mut snapshot: ResMut<Snapshot<LudifexSnapshot>>,
+) {
+    let state = LudifexSnapshot {
+        trees: world.0.forest().iter().map(|(id, _)| *id).collect(),
+        journal_len: world.0.journal().len(),
+    };
+    snapshot.publish(state, *tick);
 }
 
 fn apply_edits<B: GeometryBackend + Send + Sync + 'static>(

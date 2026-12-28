@@ -7,6 +7,7 @@ use ludifex_kernel::Mesh;
 use ludifex_op::{Instance, NodeId, Op, OpError};
 use thiserror::Error;
 
+use crate::authority::{WriteDomain, WriteDomainId};
 use crate::chunk::{
     ChunkDelta, ChunkId, ChunkState, ColliderSink, Placement, ReferenceStrength, Resolution,
 };
@@ -29,6 +30,8 @@ pub enum WorldError {
     NotAuthorMode(TreeId),
     #[error("scope {0:?} does not exist")]
     UnknownScope(ScopeId),
+    #[error("client {issuer:?} does not own tree {tree:?}")]
+    NotYourWriteDomain { issuer: ClientId, tree: TreeId },
     #[error("module {module} is not in scope at this point")]
     ModuleNotInScope { module: ModuleName },
     #[error("action {action} is denied by scope tag {scope_tag}")]
@@ -89,6 +92,8 @@ pub struct World {
     scopes: BTreeMap<ScopeId, Scope>,
     next_scope: u64,
     reaction_table: ReactionTable,
+    write_domains: BTreeMap<WriteDomainId, WriteDomain>,
+    next_write_domain: u64,
 }
 
 impl World {
@@ -111,6 +116,8 @@ impl World {
             scopes: BTreeMap::new(),
             next_scope: 0,
             reaction_table: ReactionTable::default(),
+            write_domains: BTreeMap::new(),
+            next_write_domain: 0,
         }
     }
 
@@ -203,6 +210,24 @@ impl World {
 
     pub fn reaction_table(&self) -> &ReactionTable {
         &self.reaction_table
+    }
+
+    /// Grants a write domain: one owner and the trees it may mutate.
+    pub fn grant_write(&mut self, domain: WriteDomain) -> WriteDomainId {
+        let id = WriteDomainId(self.next_write_domain);
+        self.next_write_domain += 1;
+        self.write_domains.insert(id, domain);
+        id
+    }
+
+    pub fn write_domain(&self, id: WriteDomainId) -> Option<&WriteDomain> {
+        self.write_domains.get(&id)
+    }
+
+    pub(crate) fn owns_tree(&self, issuer: ClientId, tree: TreeId) -> bool {
+        self.write_domains
+            .values()
+            .any(|domain| domain.owner == issuer && domain.trees.contains(&tree))
     }
 
     pub(crate) fn add_scope(&mut self, scope: Scope) -> ScopeId {
@@ -318,11 +343,8 @@ impl World {
         self.placements.remove(&(tree, node))
     }
 
-    pub(crate) fn journal_push(&mut self, command: Command) {
-        self.journal.push(Envelope {
-            issuer: ClientId::LOCAL,
-            command,
-        });
+    pub(crate) fn journal_push(&mut self, issuer: ClientId, command: Command) {
+        self.journal.push(Envelope { issuer, command });
     }
 
     /// Rebuilds colliders for the chunks whose delta list changed since the

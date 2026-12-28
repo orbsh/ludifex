@@ -293,13 +293,13 @@ Commit: `feat(world): scoped rule sources, field queries and the reaction table`
 Gate: `cargo test -p ludifex-logic` (8 passed) and `cargo test -p ludifex-ext` (14 passed).
 Commit: `feat(logic): wasm extension host on the command bus with a shared pack contract`.
 
-### Phase 9d — tick loop and world authority for multiplayer write domains (`crates/ludifex-ext`, `crates/ludifex-world/src/authority.rs`, `crates/ludifex-bevy`) — not started
+### Phase 9d — tick loop and world authority for multiplayer write domains (`crates/ludifex-ext`, `crates/ludifex-world/src/authority.rs`, `crates/ludifex-bevy`) — landed 2026-12-28
 
-- [ ] 9d.1 Tick loop: `Tick(pub u64)` advances once per kernel chain run in `LudifexSet::Apply`, and `Snapshot<S>` carries the tick number; `ludifex-bevy` installs the authoritative chain in `FixedUpdate` (Emit: the logic host ticks and pushes `CommandOut<Envelope>`; Apply: authority check and `apply`; Publish: replace the read-only snapshot the plugin exposes).
-- [ ] 9d.2 Write domains: `WriteDomainId(pub u64)`, `WriteDomain { owner: ClientId, trees: BTreeSet<TreeId> }`; `World::grant_write(domain)`; `apply_from(world, issuer, command)` checks the issuer owns every tree the command mutates and refuses with `WorldError::NotYourWriteDomain { issuer, tree }`; `apply(world, command)` is `apply_from(world, ClientId(0), command)` (the local issuer has full authority); envelopes keep the issuer so replay and remote clients share the path.
-- [ ] 9d.3 Tests: `the_tick_counter_advances_once_per_kernel_chain_run`; `a_client_cannot_mutate_a_tree_outside_its_write_domain`; `an_owner_writes_inside_its_domain`; `a_local_issuer_has_full_authority`; `an_extension_command_emitted_in_tick_n_lands_in_the_same_chain`.
+- [x] 9d.1 Tick loop: `Tick(pub u64)` advances once per kernel chain run in `LudifexSet::Apply` (installed by `configure_kernel_schedule`), and `Snapshot<S>` carries the tick number; `ludifex-bevy` installs the authoritative chain in `FixedUpdate` (Emit: the logic host ticks with the last published snapshot and pushes `CommandOut<Envelope>`; Apply: authority check and `apply_from`; Publish: replace the read-only `Snapshot<LudifexSnapshot>` the plugin exposes).
+- [x] 9d.2 Write domains: `WriteDomainId(pub u64)`, `WriteDomain { owner: ClientId, trees: BTreeSet<TreeId> }`; `World::grant_write(domain)`; `apply_from(world, issuer, command)` checks the issuer owns every tree the command mutates and refuses with `WorldError::NotYourWriteDomain { issuer, tree }`; `apply(world, command)` is `apply_from(world, ClientId(0), command)` (the local issuer has full authority); envelopes keep the issuer so replay and remote clients share the path.
+- [x] 9d.3 Tests: `the_tick_counter_advances_once_per_kernel_chain_run`; `a_client_cannot_mutate_a_tree_outside_its_write_domain`; `an_owner_writes_inside_its_domain`; `a_local_issuer_has_full_authority`; `an_extension_command_emitted_in_tick_n_lands_in_the_same_chain`.
 
-Gate: `cargo test -p ludifex-world`, `cargo test -p ludifex-ext`, `cargo test -p ludifex-bevy`.
+Gate: `cargo test -p ludifex-world` (3 authority + 8 rules + 4 envelope + 14 world + 1 compile-fail), `cargo test -p ludifex-ext` (4 schedule + 7 modules + 4 pack), `cargo test -p ludifex-bevy` (3 passed). The plugin snapshot `LudifexSnapshot { trees, journal_len }` rides `Snapshot<LudifexSnapshot>` with the tick number and serializes through postcard as the logic-extensions snapshot bytes; `LudifexLogic` exposes the installed host (`with_logic`).
 Commit: `feat(world): tick loop and write-domain authority per issuer`.
 
 ### Phase 9e — progressive preview resolution on drag (`crates/ludifex-eval`, `crates/ludifex-bevy`) — not started

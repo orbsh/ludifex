@@ -4,7 +4,7 @@
 
 A layered, extensible sandbox engine: an enhanced Minecraft-style block sandbox as the base, with pluggable gameplay modules — combat, barracks, building, magic, heavy firepower, vehicles — stacked on it to compose different games; a domain selects which modules and rules apply within it. The editor is part of the game. `world tree` in these documents names only the model's data structure (the world tree beside item trees of the forest), not the product.
 
-**Status: pre-alpha. Phases 0a, 0, 1, 2, 2.5, 3, 4, 5, 6, 7 and 8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a, 9b and 9c are landed; 9d–9f in PLAN.md have not started.** The order of work is [docs/PLAN.md](docs/PLAN.md); the rulings are [docs/adr/](docs/adr/README.md).
+**Status: pre-alpha. Phases 0a, 0, 1, 2, 2.5, 3, 4, 5, 6, 7 and 8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9d are landed; 9e–9f in PLAN.md have not started.** The order of work is [docs/PLAN.md](docs/PLAN.md); the rulings are [docs/adr/](docs/adr/README.md).
 
 ## Shape
 
@@ -28,6 +28,7 @@ Geometry is evaluated through an engine-owned op IR; kernels (B-rep, mesh, SDF) 
 - `crates/ludifex-world` — trees, root origins, authority, references, chunk deltas
 - `crates/ludifex-bevy` — Bevy plugin: components, async evaluation, mesh and collider swap
 - `crates/ludifex-blender` — glTF import with anchors, publish migration
+- `crates/ludifex-logic` — Wasm logic extension host: snapshot in, batched command envelopes out, fuel budget
 
 ## Docs
 
