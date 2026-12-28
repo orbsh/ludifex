@@ -11,12 +11,17 @@
 //! }
 //! ```
 
+mod chunk;
 mod command;
 mod conduit;
 mod root;
 mod tree;
 mod world;
 
+pub use chunk::{
+    Checkpoint, ChunkDelta, ChunkId, ChunkState, ColliderSink, FOLD_AFTER, Placement,
+    ReferenceStrength, Resolution,
+};
 pub use command::{Command, CommandOutcome, DecorationKind, Region, apply, detach, place_item};
 pub use conduit::{
     Affordance, Affordances, Offer, Reference, TargetId, TargetKind, consumed_affordance,

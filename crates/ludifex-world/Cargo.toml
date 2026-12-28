@@ -9,5 +9,6 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+ludifex-kernel = { path = "../ludifex-kernel" }
 ludifex-op = { path = "../ludifex-op" }
 thiserror.workspace = true

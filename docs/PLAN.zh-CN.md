@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–5 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`）；Phase 6 及之后尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–6 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`）；Phase 7 及之后尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -222,19 +222,20 @@ pub fn apply(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldErr
 Gate: `cargo test -p ludifex-world`（8 passed + 1 compile-fail doctest）。
 Commit: `feat(world): trees, root origins, references and the command bus`。
 
-## Phase 6 — 区块差量、折叠、参考强度、collider 钩子（`crates/ludifex-world/src/chunk.rs`）
+## Phase 6 — 区块差量、折叠、参考强度、collider 钩子（`crates/ludifex-world/src/chunk.rs`）— 已落地 2026-12-28
 
-- [ ] 6.1 `ChunkId(u64)`、`ChunkState { base: Checkpoint, deltas: Vec<ChunkDelta> }`、`const FOLD_AFTER: usize = 32`（初值；由下面的数字调）。
-- [ ] 6.2 `ColliderSink { fn rebuild(&mut self, chunk: ChunkId, mesh: &Mesh) }`；只有差量表变了的区块才调用它。
-- [ ] 6.3 参考强度：`ReferenceStrength { Weak, Strong }`；弱参考解析为重采样（从目标重读变换和锚点高度），不求值节点；强参考使节点及其祖先失效。
-- [ ] 6.4 测试：
+- [x] 6.1 `ChunkId(u64)`、`ChunkState { base: Checkpoint, deltas: Vec<ChunkDelta> }`、`const FOLD_AFTER: usize = 32`（初值；由下面的数字调）。（`Checkpoint` 目前是 `{ folded: usize }`——折叠后的网格烘焙等 Phase 7 接上求值器；`ChunkDelta` 是 `{ tree, node }`；`Offer` 加了 `chunk: ChunkId`，因为每个目标都位于一个区块里。）
+- [x] 6.2 `ColliderSink { fn rebuild(&mut self, chunk: ChunkId, mesh: &Mesh) }`；只有差量表变了的区块才调用它。（`World::rebuild_dirty(sink, mesh_of) -> Vec<ChunkId>` 清空 dirty 集，对每个脏区块向 `mesh_of` 要一次网格并返回重建的区块列表；本 crate 为 `Mesh` 加了 `ludifex-kernel` 依赖。）
+- [x] 6.3 参考强度：`ReferenceStrength { Weak, Strong }`；弱参考解析为重采样（从目标重读变换和锚点高度），不求值节点；强参考使节点及其祖先失效。（`Command::Attach` 加了 `strength`（`place_item` 助手用 Strong）；每个摆放记为 `Placement { target, anchor, local, current, strength, chunk }`；`World::resolve_reference(target, anchor_position)` 返回 `Resolution::Resampled`（重写 `current`，DAG 哈希与区块不动）或 `Resolution::Invalidated`（重写实例节点，使节点与祖先哈希改变，并记一条区块差量）；`World::journal()` 保存每条已执行 `Command`，折叠不碰它。）
+- [x] 6.4 测试：
   - `a_cut_dirties_only_its_own_chunk`
   - `folding_happens_at_the_threshold_and_leaves_one_checkpoint`
   - `a_weak_reference_resamples_without_remeshing`
   - `only_dirty_chunks_call_the_collider_sink`
   - `the_journal_keeps_every_command_after_a_fold`
+  - （另加 `a_strong_reference_invalidates_and_dirties_its_chunk`）
 
-Gate: `cargo test -p ludifex-world`。
+Gate: `cargo test -p ludifex-world`（14 passed + 1 compile-fail doctest）。
 Commit: `feat(world): chunk deltas, folding, reference strength and collider sink`。
 
 ## Phase 7 — Bevy 插件（`crates/ludifex-bevy`）

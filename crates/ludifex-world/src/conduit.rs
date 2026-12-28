@@ -6,6 +6,8 @@ use std::ops::BitOr;
 
 use ludifex_op::{BoolOp, NodeId, Op};
 
+use crate::chunk::ChunkId;
+
 /// What a target can grant. The names of the shape affordances match the ops
 /// that consume them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,6 +89,7 @@ pub struct Offer {
     pub target: TargetId,
     pub kind: TargetKind,
     pub affords: Affordances,
+    pub chunk: ChunkId,
 }
 
 /// A reference: a target and the affordance the referrer needs.

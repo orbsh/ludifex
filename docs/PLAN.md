@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–5 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`); phase 6 onward has not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–6 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`); phase 7 onward has not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -222,19 +222,20 @@ A snapshot is `&World`; no other function mutates the forest. (`Attach` gained `
 Gate: `cargo test -p ludifex-world` (8 passed + 1 compile-fail doc test).
 Commit: `feat(world): trees, root origins, references and the command bus`.
 
-## Phase 6 — chunk deltas, folding, reference strength, collider hook (`crates/ludifex-world/src/chunk.rs`)
+## Phase 6 — chunk deltas, folding, reference strength, collider hook (`crates/ludifex-world/src/chunk.rs`) — landed 2026-12-28
 
-- [ ] 6.1 `ChunkId(u64)`, `ChunkState { base: Checkpoint, deltas: Vec<ChunkDelta> }`, `const FOLD_AFTER: usize = 32` (initial value; tuned by the numbers below).
-- [ ] 6.2 `ColliderSink { fn rebuild(&mut self, chunk: ChunkId, mesh: &Mesh) }`; only chunks whose delta list changed call it.
-- [ ] 6.3 Reference strength: `ReferenceStrength { Weak, Strong }`; a weak reference resolves to a resample (transform and anchor height re-read from the target) without re-evaluating the node; a strong reference invalidates the node and its ancestors.
-- [ ] 6.4 Tests:
+- [x] 6.1 `ChunkId(u64)`, `ChunkState { base: Checkpoint, deltas: Vec<ChunkDelta> }`, `const FOLD_AFTER: usize = 32` (initial value; tuned by the numbers below). (`Checkpoint` is `{ folded: usize }` for now — baking the folded mesh lands with the evaluator wiring in Phase 7; `ChunkDelta` is `{ tree, node }`; `Offer` gained `chunk: ChunkId` because every target lives in a chunk.)
+- [x] 6.2 `ColliderSink { fn rebuild(&mut self, chunk: ChunkId, mesh: &Mesh) }`; only chunks whose delta list changed call it. (`World::rebuild_dirty(sink, mesh_of) -> Vec<ChunkId>` drains the dirty set, asks `mesh_of` for each dirty chunk's mesh once and returns the chunks it rebuilt; the crate gained the `ludifex-kernel` dependency for `Mesh`.)
+- [x] 6.3 Reference strength: `ReferenceStrength { Weak, Strong }`; a weak reference resolves to a resample (transform and anchor height re-read from the target) without re-evaluating the node; a strong reference invalidates the node and its ancestors. (`Command::Attach` gained `strength` (the `place_item` helper uses Strong); each placement is recorded as a `Placement { target, anchor, local, current, strength, chunk }`; `World::resolve_reference(target, anchor_position)` returns `Resolution::Resampled` (rewrites `current`, leaves the DAG hash and the chunk untouched) or `Resolution::Invalidated` (rewrites the instance node so its hash and its ancestors' hashes change, records a chunk delta); `World::journal()` keeps every applied `Command` and a fold never touches it.)
+- [x] 6.4 Tests:
   - `a_cut_dirties_only_its_own_chunk`
   - `folding_happens_at_the_threshold_and_leaves_one_checkpoint`
   - `a_weak_reference_resamples_without_remeshing`
   - `only_dirty_chunks_call_the_collider_sink`
   - `the_journal_keeps_every_command_after_a_fold`
+  - (plus `a_strong_reference_invalidates_and_dirties_its_chunk`)
 
-Gate: `cargo test -p ludifex-world`.
+Gate: `cargo test -p ludifex-world` (14 passed + 1 compile-fail doc test).
 Commit: `feat(world): chunk deltas, folding, reference strength and collider sink`.
 
 ## Phase 7 — Bevy plugin (`crates/ludifex-bevy`)

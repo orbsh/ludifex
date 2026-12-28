@@ -4,6 +4,7 @@
 
 use ludifex_op::{BoolOp, Decor, Instance, NodeId, Op, OpError, Primitive};
 
+use crate::chunk::{ChunkDelta, Placement, ReferenceStrength};
 use crate::conduit::{Affordance, Reference, TargetId};
 use crate::root::{RootOrigin, spawn_root};
 use crate::tree::{Transform, TreeId, TreeKind};
@@ -58,6 +59,7 @@ pub enum Command {
         target: TargetId,
         anchor: String,
         transform: Transform,
+        strength: ReferenceStrength,
     },
     Detach {
         tree: TreeId,
@@ -82,9 +84,16 @@ pub enum CommandOutcome {
     Decorated(NodeId),
 }
 
-/// Applies a command. Every check that can refuse a reference runs before the
-/// DAG is touched.
+/// Applies a command and records it in the journal. Every check that can
+/// refuse a reference runs before the DAG is touched.
 pub fn apply(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldError> {
+    let recorded = cmd.clone();
+    let outcome = run(world, cmd)?;
+    world.journal_push(recorded);
+    Ok(outcome)
+}
+
+fn run(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldError> {
     match cmd {
         Command::SpawnRoot { tree, origin, op } => {
             let node = spawn_root(world, tree, origin, op)?;
@@ -104,22 +113,28 @@ pub fn apply(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldErr
                 target,
                 affordance: Affordance::Cuttable,
             })?;
-            let offer = world
-                .offer_at(target)
-                .ok_or(WorldError::UnknownTarget(target))?;
-            let (parent, _) = offer
-                .kind
-                .named_node()
-                .ok_or(WorldError::TargetHasNoNode(target))?;
-            let tree = world.tree_mut(tree).ok_or(WorldError::UnknownTree(tree))?;
-            let cutter = tree
-                .dag
-                .append(Op::Primitive(Primitive::Box { size: region.size }))?;
-            let cut = tree.dag.append(Op::Boolean {
-                op: BoolOp::Cut,
-                a: parent,
-                b: cutter,
-            })?;
+            let (parent, chunk) = {
+                let offer = world
+                    .offer_at(target)
+                    .ok_or(WorldError::UnknownTarget(target))?;
+                let (parent, _) = offer
+                    .kind
+                    .named_node()
+                    .ok_or(WorldError::TargetHasNoNode(target))?;
+                (parent, offer.chunk)
+            };
+            let cut = {
+                let tree = world.tree_mut(tree).ok_or(WorldError::UnknownTree(tree))?;
+                let cutter = tree
+                    .dag
+                    .append(Op::Primitive(Primitive::Box { size: region.size }))?;
+                tree.dag.append(Op::Boolean {
+                    op: BoolOp::Cut,
+                    a: parent,
+                    b: cutter,
+                })?
+            };
+            world.record(chunk, ChunkDelta { tree, node: cut });
             Ok(CommandOutcome::Cut(cut))
         }
         Command::Attach {
@@ -128,6 +143,7 @@ pub fn apply(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldErr
             target,
             anchor,
             transform,
+            strength,
         } => {
             world.check_reference(&Reference {
                 target,
@@ -137,25 +153,49 @@ pub fn apply(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldErr
             if item_tree.kind() != TreeKind::Item {
                 return Err(WorldError::NotAnItemTree(item));
             }
-            let tree = world.tree_mut(tree).ok_or(WorldError::UnknownTree(tree))?;
-            let node = tree.dag.append(Op::Instance(Instance {
-                blueprint: item.0,
-                anchor,
-                translation: transform.translation,
-                rotation: transform.rotation,
-            }))?;
+            let chunk = world
+                .offer_at(target)
+                .ok_or(WorldError::UnknownTarget(target))?
+                .chunk;
+            let node = {
+                let tree = world.tree_mut(tree).ok_or(WorldError::UnknownTree(tree))?;
+                tree.dag.append(Op::Instance(Instance {
+                    blueprint: item.0,
+                    anchor: anchor.clone(),
+                    translation: transform.translation,
+                    rotation: transform.rotation,
+                }))?
+            };
+            world.remember_placement(
+                tree,
+                node,
+                Placement {
+                    target,
+                    anchor,
+                    local: transform,
+                    current: transform,
+                    strength,
+                    chunk,
+                },
+            );
+            world.record(chunk, ChunkDelta { tree, node });
             Ok(CommandOutcome::Attached(node))
         }
         Command::Detach { tree, node } => {
-            let tree = world.tree_mut(tree).ok_or(WorldError::UnknownTree(tree))?;
-            match tree.dag.node(node) {
-                None => return Err(WorldError::Op(OpError::MissingNode(node))),
-                Some(existing) if !existing.op().is_instance() => {
-                    return Err(WorldError::NotAnInstance(node));
+            {
+                let tree_ref = world.tree_mut(tree).ok_or(WorldError::UnknownTree(tree))?;
+                match tree_ref.dag.node(node) {
+                    None => return Err(WorldError::Op(OpError::MissingNode(node))),
+                    Some(existing) if !existing.op().is_instance() => {
+                        return Err(WorldError::NotAnInstance(node));
+                    }
+                    Some(_) => {}
                 }
-                Some(_) => {}
+                tree_ref.dag.remove(node)?;
             }
-            tree.dag.remove(node)?;
+            if let Some(placement) = world.forget_placement(tree, node) {
+                world.record(placement.chunk, ChunkDelta { tree, node });
+            }
             Ok(CommandOutcome::Detached(node))
         }
         Command::Decorate {
@@ -168,18 +208,24 @@ pub fn apply(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldErr
                 target,
                 affordance: Affordance::Attachable,
             })?;
-            let offer = world
-                .offer_at(target)
-                .ok_or(WorldError::UnknownTarget(target))?;
-            let names_anchor = offer
-                .kind
-                .named_node()
-                .is_some_and(|(_, name)| name == anchor);
-            if !names_anchor {
-                return Err(WorldError::UnknownAnchor { target, anchor });
-            }
-            let tree = world.tree_mut(tree).ok_or(WorldError::UnknownTree(tree))?;
-            let node = tree.dag.append(Op::Decor(kind.into()))?;
+            let chunk = {
+                let offer = world
+                    .offer_at(target)
+                    .ok_or(WorldError::UnknownTarget(target))?;
+                let names_anchor = offer
+                    .kind
+                    .named_node()
+                    .is_some_and(|(_, name)| name == anchor);
+                if !names_anchor {
+                    return Err(WorldError::UnknownAnchor { target, anchor });
+                }
+                offer.chunk
+            };
+            let node = {
+                let tree = world.tree_mut(tree).ok_or(WorldError::UnknownTree(tree))?;
+                tree.dag.append(Op::Decor(kind.into()))?
+            };
+            world.record(chunk, ChunkDelta { tree, node });
             Ok(CommandOutcome::Decorated(node))
         }
     }
@@ -203,6 +249,7 @@ pub fn place_item(
             target: at,
             anchor,
             transform,
+            strength: ReferenceStrength::Strong,
         },
     )? {
         CommandOutcome::Attached(node) => Ok(node),

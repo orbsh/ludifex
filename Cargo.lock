@@ -1682,6 +1682,7 @@ dependencies = [
 name = "ludifex-world"
 version = "0.0.0"
 dependencies = [
+ "ludifex-kernel",
  "ludifex-op",
  "thiserror 2.0.27",
 ]

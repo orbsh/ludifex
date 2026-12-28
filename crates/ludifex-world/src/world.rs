@@ -1,14 +1,19 @@
 //! The world: the operator forest, the material inventory, the recipe table
 //! and the offers that references resolve against.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use ludifex_op::OpError;
+use ludifex_kernel::Mesh;
+use ludifex_op::{Instance, NodeId, Op, OpError};
 use thiserror::Error;
 
+use crate::chunk::{
+    ChunkDelta, ChunkId, ChunkState, ColliderSink, Placement, ReferenceStrength, Resolution,
+};
+use crate::command::Command;
 use crate::conduit::{Affordance, Offer, Reference, TargetId};
 use crate::root::{BlueprintId, MaterialId, Recipe, SpawnRefusal};
-use crate::tree::{Forest, Tree, TreeId, TreeKind, TreeMode};
+use crate::tree::{Forest, Transform, Tree, TreeId, TreeKind, TreeMode};
 
 /// Why a command was refused.
 #[derive(Debug, Error, PartialEq)]
@@ -47,6 +52,10 @@ pub struct World {
     materials: BTreeMap<MaterialId, f64>,
     world_tree: TreeId,
     next_tree: u64,
+    chunks: BTreeMap<ChunkId, ChunkState>,
+    dirty: BTreeSet<ChunkId>,
+    placements: BTreeMap<(TreeId, NodeId), Placement>,
+    journal: Vec<Command>,
 }
 
 impl World {
@@ -62,6 +71,10 @@ impl World {
             materials: BTreeMap::new(),
             world_tree,
             next_tree: 1,
+            chunks: BTreeMap::new(),
+            dirty: BTreeSet::new(),
+            placements: BTreeMap::new(),
+            journal: Vec::new(),
         }
     }
 
@@ -119,6 +132,121 @@ impl World {
 
     pub fn offer_at(&self, target: TargetId) -> Option<&Offer> {
         self.offers.get(&target)
+    }
+
+    /// The chunk state of a chunk, if anything ever touched it.
+    pub fn chunk_state(&self, chunk: ChunkId) -> Option<&ChunkState> {
+        self.chunks.get(&chunk)
+    }
+
+    /// Every command applied so far, in order. Folding a chunk never touches it.
+    pub fn journal(&self) -> &[Command] {
+        &self.journal
+    }
+
+    /// The reference record of a placed instance.
+    pub fn placement(&self, tree: TreeId, node: NodeId) -> Option<&Placement> {
+        self.placements.get(&(tree, node))
+    }
+
+    /// Records one delta in a chunk's list and marks the chunk dirty; the list
+    /// folds into the chunk's checkpoint at `FOLD_AFTER`.
+    pub(crate) fn record(&mut self, chunk: ChunkId, delta: ChunkDelta) {
+        self.chunks.entry(chunk).or_default().record(delta);
+        self.dirty.insert(chunk);
+    }
+
+    pub(crate) fn remember_placement(&mut self, tree: TreeId, node: NodeId, placement: Placement) {
+        self.placements.insert((tree, node), placement);
+    }
+
+    pub(crate) fn forget_placement(&mut self, tree: TreeId, node: NodeId) -> Option<Placement> {
+        self.placements.remove(&(tree, node))
+    }
+
+    pub(crate) fn journal_push(&mut self, command: Command) {
+        self.journal.push(command);
+    }
+
+    /// Rebuilds colliders for the chunks whose delta list changed since the
+    /// last call. Each dirty chunk asks `mesh_of` for its mesh once; clean
+    /// chunks never reach the sink.
+    pub fn rebuild_dirty(
+        &mut self,
+        sink: &mut impl ColliderSink,
+        mut mesh_of: impl FnMut(ChunkId) -> Mesh,
+    ) -> Vec<ChunkId> {
+        let dirty: Vec<ChunkId> = std::mem::take(&mut self.dirty).into_iter().collect();
+        for &chunk in &dirty {
+            let mesh = mesh_of(chunk);
+            sink.rebuild(chunk, &mesh);
+        }
+        dirty
+    }
+
+    /// Resolves every placement that references `target` after the target's
+    /// anchor moved to `anchor_position`. A weak reference resamples its
+    /// transform (anchor position plus the local offset) without touching the
+    /// DAG or the chunk; a strong reference rewrites the instance node (its
+    /// hash and its ancestors' hashes change) and records a chunk delta.
+    pub fn resolve_reference(
+        &mut self,
+        target: TargetId,
+        anchor_position: [f64; 3],
+    ) -> Result<Vec<(TreeId, NodeId, Resolution)>, WorldError> {
+        let affected: Vec<(TreeId, NodeId)> = self
+            .placements
+            .iter()
+            .filter(|(_, placement)| placement.target == target)
+            .map(|(key, _)| *key)
+            .collect();
+        let mut resolutions = Vec::new();
+        for (tree, node) in affected {
+            let Some(placement) = self.placements.get(&(tree, node)).cloned() else {
+                continue;
+            };
+            let translation = [
+                anchor_position[0] + placement.local.translation[0],
+                anchor_position[1] + placement.local.translation[1],
+                anchor_position[2] + placement.local.translation[2],
+            ];
+            let current = Transform {
+                translation,
+                rotation: placement.local.rotation,
+            };
+            match placement.strength {
+                ReferenceStrength::Weak => {
+                    if let Some(entry) = self.placements.get_mut(&(tree, node)) {
+                        entry.current = current;
+                    }
+                    resolutions.push((tree, node, Resolution::Resampled));
+                }
+                ReferenceStrength::Strong => {
+                    {
+                        let tree_ref = self.tree_mut(tree).ok_or(WorldError::UnknownTree(tree))?;
+                        let Some(existing) = tree_ref.dag.node(node) else {
+                            return Err(WorldError::Op(OpError::MissingNode(node)));
+                        };
+                        let Op::Instance(instance) = existing.op() else {
+                            return Err(WorldError::NotAnInstance(node));
+                        };
+                        let rewritten = Instance {
+                            blueprint: instance.blueprint,
+                            anchor: instance.anchor.clone(),
+                            translation,
+                            rotation: current.rotation,
+                        };
+                        tree_ref.dag.edit(node, Op::Instance(rewritten))?;
+                    }
+                    if let Some(entry) = self.placements.get_mut(&(tree, node)) {
+                        entry.current = current;
+                    }
+                    self.record(placement.chunk, ChunkDelta { tree, node });
+                    resolutions.push((tree, node, Resolution::Invalidated));
+                }
+            }
+        }
+        Ok(resolutions)
     }
 
     /// Refuses a reference whose target does not offer its affordance, before
