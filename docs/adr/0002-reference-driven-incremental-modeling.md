@@ -14,7 +14,7 @@ The question this record answers is what the mechanism is, once advanced tools (
 ## Decision
 
 1. **Every player-view modeling op is reference-driven.** Its input is (target, gesture, intent); parameters are inferred from the target. A world-tree leaf with no reference does not exist.
-2. **Two parameterization levels of one op.** God view (Blender side, author mode) writes explicit parameters — numbers and curves — on the same node. A gesture-made node can be opened in god view, edited numerically, and keeps its references. This is the half Tiny Glade lacks.
+2. **Two parameterization levels of one op.** Free build (Blender side, author mode) writes explicit parameters — numbers and curves — on the same node. A gesture-made node can be opened in free build, edited numerically, and keeps its references. This is the half Tiny Glade lacks.
 3. **Affordances belong to targets.** A target declares what it offers: ground (load-bearing, walkable, diggable), wall face (diggable, attachable), edge (loftable, chamferable via sweep). An op is legal iff its target offers the affordance; the result inherits the target's properties.
 4. **Advanced tools take reference form.**
    - Boolean: cut a region on a reference face. The region is defined by the stroke and the target face; the result is baked and monotonic.
