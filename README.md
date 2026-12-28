@@ -4,7 +4,7 @@
 
 A layered, extensible sandbox engine: an enhanced Minecraft-style block sandbox as the base, with pluggable gameplay modules — combat, barracks, building, magic, heavy firepower, vehicles — stacked on it to compose different games; a domain selects which modules and rules apply within it. The editor is part of the game. `world tree` in these documents names only the model's data structure (the world tree beside item trees of the forest), not the product.
 
-**Status: pre-alpha. Only the extension architecture has code (`crates/ludifex-ext`); P0 onward in PLAN.md has not started.** The order of work is [docs/PLAN.md](docs/PLAN.md); the rulings are [docs/adr/](docs/adr/README.md).
+**Status: pre-alpha. Phases 0a, 0, 1, 2, 2.5 and 3 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`); Phase 4 onward in PLAN.md has not started.** The order of work is [docs/PLAN.md](docs/PLAN.md); the rulings are [docs/adr/](docs/adr/README.md).
 
 ## Shape
 
@@ -18,7 +18,7 @@ world tree ── instance node ── item tree (workshop / author / import)
 
 Geometry is evaluated through an engine-owned op IR; kernels (B-rep, mesh, SDF) are backends behind a trait. The kernel op set keeps the sweep family, shell/offset, boolean, section and measure; it has no fillet or chamfer. Evaluation caches on (subtree hash × kernel version); appending a leaf is O(1), editing an old node invalidates its ancestors. Presentation is pluggable the same way: rendering style is a presentation module, and entities in one scene may use different styles.
 
-## Layout (planned)
+## Layout
 
 - `crates/ludifex-ext` — module extension contract: manifests, selection resolution, kernel schedule sets, command outbox and snapshot handles
 - `crates/ludifex-op` — op IR, operator DAG, subtree hashes, anchors

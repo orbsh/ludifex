@@ -4,7 +4,7 @@
 
 分层、可扩展的沙盒引擎：底子是增强版 Minecraft 式方块沙盒，上面叠加可插拔的玩法模块——格斗、军营、建造、魔法、重型火力、载具——组合成不同的游戏；领域选定其范围内启用的模块与规则。编辑器是游戏的一部分。这些文档里的 `world tree` 只指模型的数据结构（森林里物品树旁边的那棵世界树），不是产品。
 
-**状态：pre-alpha。只有扩展架构有代码（`crates/ludifex-ext`）；PLAN.md 的 P0 及之后尚未开始。** 实施顺序见 [docs/PLAN.md](docs/PLAN.zh-CN.md)；裁决见 [docs/adr/](docs/adr/README.zh-CN.md)。
+**状态：pre-alpha。Phase 0a、0、1、2、2.5、3 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`）；PLAN.md 的 Phase 4 及之后尚未开始。** 实施顺序见 [docs/PLAN.md](docs/PLAN.zh-CN.md)；裁决见 [docs/adr/](docs/adr/README.zh-CN.md)。
 
 ## 形态
 
@@ -18,7 +18,7 @@ world tree ── instance node ── item tree (workshop / author / import)
 
 几何通过引擎自己的 op IR 求值；内核（B-rep、网格、SDF）是 trait 后面的后端。内核 op 集合保留扫掠族、shell/offset、布尔、截面和测量；没有倒圆或倒角。求值按（子树哈希 × 内核版本）缓存；追加叶子是 O(1)，编辑旧节点使祖先失效。表现同样可插拔：渲染风格是表现模块，同一场景内的实体可以使用不同风格。
 
-## 布局（计划）
+## 布局
 
 - `crates/ludifex-ext` — 模块扩展契约：清单、选择解析、内核 schedule 集合、命令发件箱与快照句柄
 - `crates/ludifex-op` — op IR、算子 DAG、子树哈希、锚点
