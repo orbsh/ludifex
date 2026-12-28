@@ -49,12 +49,12 @@ Files: `Cargo.toml`, `crates/ludifex-{op,kernel,eval,store,world}/{Cargo.toml,sr
 Gate: `nu scripts/gate.nu` 退出码 0 并打印 `all gates passed`。
 Commit: `chore: workspace skeleton, five crates, gate script`。
 
-## Phase 1 — op IR 与算子 DAG（`crates/ludifex-op`）
+## Phase 1 — op IR 与算子 DAG（`crates/ludifex-op`）— 已落地 2026-12-28
 
 Files: `src/id.rs`, `src/op.rs`, `src/dag.rs`, `tests/dag.rs`。
 
-- [ ] 1.1 `NodeId(pub u64)`、`SubtreeHash(pub [u8; 32])`；规范哈希：blake3 依次覆盖 op 标签、参数的小端 `f64::to_bits`、按顺序的输入哈希。
-- [ ] 1.2 内核词汇的第一片 `Op`：
+- [x] 1.1 `NodeId(pub u64)`、`SubtreeHash(pub [u8; 32])`；规范哈希：blake3 依次覆盖 op 标签、参数的小端 `f64::to_bits`、按顺序的输入哈希。
+- [x] 1.2 内核词汇的第一片 `Op`：
 
 ```rust
 pub enum Primitive { Box { size: [f64; 3] }, Cylinder { radius: f64, height: f64 }, Sphere { radius: f64 } }
@@ -73,7 +73,7 @@ pub enum Op {
 }
 ```
 管与螺旋是 `Sweep` 上的路径构造器（螺旋由轴/螺距/圈数生成），不是新变体。倒圆、倒角、拔模不在这个 enum 里（ADR-0005）。
-- [ ] 1.3 `Dag`：
+- [x] 1.3 `Dag`：
 
 ```rust
 impl Dag {
@@ -86,15 +86,16 @@ impl Dag {
 }
 ```
 `Dag` 带反向索引（`child → parents`），在 append 与 edit 时更新。装饰节点绝不被接受为形状输入；任何点名不存在节点的 op 被拒绝。
-- [ ] 1.4 测试（`tests/dag.rs`）：
+- [x] 1.4 测试（`tests/dag.rs`）：
   - `an_op_that_names_a_missing_node_is_refused`
   - `a_hash_changes_when_any_parameter_in_the_subtree_changes`
   - `appending_a_leaf_leaves_every_existing_hash_unchanged`
   - `a_two_input_op_hashes_both_inputs_in_order`
   - `an_edit_reaches_each_ancestor_once_and_no_unrelated_node`
   - `a_decoration_is_not_a_shape_input`
+  - `an_edit_that_would_form_a_cycle_is_refused`（随实现补上；`edit` 拒绝输入为节点自身或其祖先）
 
-Gate: `cargo test -p ludifex-op`（6 passed）。
+Gate: `cargo test -p ludifex-op`（7 passed）。
 Commit: `feat(op): op IR and the operator DAG with subtree hashes`。
 
 ## Phase 2 — 内核缝、mock 后端、第一个网格后端（`crates/ludifex-kernel`）

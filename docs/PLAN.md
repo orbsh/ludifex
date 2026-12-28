@@ -49,12 +49,12 @@ Files: `Cargo.toml`, `crates/ludifex-{op,kernel,eval,store,world}/{Cargo.toml,sr
 Gate: `nu scripts/gate.nu` exits 0 with `all gates passed`.
 Commit: `chore: workspace skeleton, five crates, gate script`.
 
-## Phase 1 — op IR and the operator DAG (`crates/ludifex-op`)
+## Phase 1 — op IR and the operator DAG (`crates/ludifex-op`) — landed 2026-12-28
 
 Files: `src/id.rs`, `src/op.rs`, `src/dag.rs`, `tests/dag.rs`.
 
-- [ ] 1.1 `NodeId(pub u64)`, `SubtreeHash(pub [u8; 32])`; canonical hash: blake3 over op tag, parameters as little-endian `f64::to_bits`, then input hashes in order.
-- [ ] 1.2 `Op` with the first slice of the kernel vocabulary:
+- [x] 1.1 `NodeId(pub u64)`, `SubtreeHash(pub [u8; 32])`; canonical hash: blake3 over op tag, parameters as little-endian `f64::to_bits`, then input hashes in order.
+- [x] 1.2 `Op` with the first slice of the kernel vocabulary:
 
 ```rust
 pub enum Primitive { Box { size: [f64; 3] }, Cylinder { radius: f64, height: f64 }, Sphere { radius: f64 } }
@@ -73,7 +73,7 @@ pub enum Op {
 }
 ```
 Pipe and helix are path constructors on `Sweep` (helix generated from axis/pitch/turns), not new variants. Fillet, chamfer and draft do not exist in this enum (ADR-0005).
-- [ ] 1.3 `Dag`:
+- [x] 1.3 `Dag`:
 
 ```rust
 impl Dag {
@@ -86,15 +86,16 @@ impl Dag {
 }
 ```
 `Dag` carries a reverse index (`child → parents`) updated on append and edit. A decoration node is never accepted as a shape input; any op naming a missing node is refused.
-- [ ] 1.4 Tests (`tests/dag.rs`):
+- [x] 1.4 Tests (`tests/dag.rs`):
   - `an_op_that_names_a_missing_node_is_refused`
   - `a_hash_changes_when_any_parameter_in_the_subtree_changes`
   - `appending_a_leaf_leaves_every_existing_hash_unchanged`
   - `a_two_input_op_hashes_both_inputs_in_order`
   - `an_edit_reaches_each_ancestor_once_and_no_unrelated_node`
   - `a_decoration_is_not_a_shape_input`
+  - `an_edit_that_would_form_a_cycle_is_refused` (added with the implementation; `edit` refuses an input that is the node itself or one of its ancestors)
 
-Gate: `cargo test -p ludifex-op` (6 passed).
+Gate: `cargo test -p ludifex-op` (7 passed).
 Commit: `feat(op): op IR and the operator DAG with subtree hashes`.
 
 ## Phase 2 — kernel seam, mock backend, first mesh backend (`crates/ludifex-kernel`)

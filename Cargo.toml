@@ -22,4 +22,5 @@ all = "warn"
 
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["std"] }
+blake3 = "1"
 thiserror = "2"
