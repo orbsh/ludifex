@@ -11,4 +11,4 @@ mod op;
 
 pub use dag::{Dag, Node, OpError};
 pub use id::{NodeId, SubtreeHash};
-pub use op::{Axis, BoolOp, Decor, Op, Plane, Primitive};
+pub use op::{Axis, BoolOp, Decor, Instance, Op, Plane, Primitive};

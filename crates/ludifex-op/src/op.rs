@@ -81,6 +81,18 @@ pub enum Op {
         plane: Plane,
     },
     Decor(Decor),
+    Instance(Instance),
+}
+
+/// A placement of an item tree (a blueprint) inside this tree: the blueprint's
+/// tree id, the anchor it sits on and its transform relative to the anchor
+/// (translation in world units, rotation quaternion `[x, y, z, w]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Instance {
+    pub blueprint: u64,
+    pub anchor: String,
+    pub translation: [f64; 3],
+    pub rotation: [f64; 4],
 }
 
 impl Op {
@@ -89,10 +101,20 @@ impl Op {
         matches!(self, Op::Decor(_))
     }
 
+    /// Whether the node is a placement of another tree rather than a shape.
+    pub fn is_instance(&self) -> bool {
+        matches!(self, Op::Instance(_))
+    }
+
+    /// Whether the node is a shape op: neither a decoration nor an instance.
+    pub fn is_shape(&self) -> bool {
+        !self.is_decoration() && !self.is_instance()
+    }
+
     /// The shape inputs in declaration order; duplicates stay as written.
     pub fn shape_inputs(&self) -> Vec<NodeId> {
         match self {
-            Op::Primitive(_) | Op::Decor(_) => Vec::new(),
+            Op::Primitive(_) | Op::Decor(_) | Op::Instance(_) => Vec::new(),
             Op::Boolean { a, b, .. } => vec![*a, *b],
             Op::Extrude { base, .. } => vec![*base],
             Op::Revolve { profile, .. } => vec![*profile],
@@ -190,6 +212,17 @@ impl Op {
                     },
                 );
             }
+            Op::Instance(instance) => {
+                tag(&mut hasher, "instance");
+                u64_value(&mut hasher, instance.blueprint);
+                tag(&mut hasher, &instance.anchor);
+                for v in instance.translation {
+                    f64_value(&mut hasher, v);
+                }
+                for v in instance.rotation {
+                    f64_value(&mut hasher, v);
+                }
+            }
         }
         count(&mut hasher, input_hashes.len());
         for hash in input_hashes {
@@ -210,4 +243,8 @@ fn tag(hasher: &mut blake3::Hasher, name: &str) {
 
 fn f64_value(hasher: &mut blake3::Hasher, value: f64) {
     hasher.update(&value.to_bits().to_le_bytes());
+}
+
+fn u64_value(hasher: &mut blake3::Hasher, value: u64) {
+    hasher.update(&value.to_le_bytes());
 }

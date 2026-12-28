@@ -16,6 +16,10 @@ pub enum OpError {
     MissingInput(NodeId),
     #[error("decoration {0:?} is not a shape input")]
     DecorationInput(NodeId),
+    #[error("instance {0:?} is not a shape input")]
+    InstanceInput(NodeId),
+    #[error("node {0:?} is still read by another node")]
+    HasDependents(NodeId),
     #[error("input {input:?} would make node {node:?} depend on itself")]
     Cycle { node: NodeId, input: NodeId },
 }
@@ -88,6 +92,28 @@ impl Dag {
         self.nodes.get(&id)
     }
 
+    /// Removes a node that nothing else reads. Its inputs stay and the id is
+    /// not reused.
+    pub fn remove(&mut self, id: NodeId) -> Result<(), OpError> {
+        let inputs = self
+            .nodes
+            .get(&id)
+            .ok_or(OpError::MissingNode(id))?
+            .op
+            .shape_inputs();
+        if self
+            .parents
+            .get(&id)
+            .is_some_and(|parents| !parents.is_empty())
+        {
+            return Err(OpError::HasDependents(id));
+        }
+        self.unlink(id, &inputs);
+        self.parents.remove(&id);
+        self.nodes.remove(&id);
+        Ok(())
+    }
+
     /// The stored subtree hash of a node.
     ///
     /// # Panics
@@ -132,6 +158,9 @@ impl Dag {
             };
             if node.op.is_decoration() {
                 return Err(OpError::DecorationInput(input));
+            }
+            if node.op.is_instance() {
+                return Err(OpError::InstanceInput(input));
             }
             if let Some(node) = editing {
                 let closes_cycle =

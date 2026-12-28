@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。只有 workspace 清单、gate 脚本和 Phase 0a（`crates/ludifex-ext`）存在；P0 及之后尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–5 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`）；Phase 6 及之后尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -171,20 +171,20 @@ Files: `src/lib.rs`, `src/rows.rs`, `src/store.rs`, `tests/store.rs`。
 Gate: `cargo test -p ludifex-store`（4 passed）。
 Commit: `feat(store): forest, chunk delta and checkpoint rows in okm`。
 
-## Phase 5 — world：树、根、参考、命令总线（`crates/ludifex-world`）
+## Phase 5 — world：树、根、参考、命令总线（`crates/ludifex-world`）— 已落地 2026-12-28
 
 Files: `src/tree.rs`, `src/root.rs`, `src/conduit.rs`, `src/command.rs`, `src/world.rs`, `tests/world.rs`。
 
-- [ ] 5.1 `TreeId(u64)`、`TreeKind { World, Item }`、`Forest { trees: BTreeMap<TreeId, Tree> }`、`Tree { kind: TreeKind, dag: Dag, origin: RootOrigin }`。
-- [ ] 5.2 根起源与权限表：
+- [x] 5.1 `TreeId(u64)`、`TreeKind { World, Item }`、`Forest { trees: BTreeMap<TreeId, Tree> }`、`Tree { kind: TreeKind, dag: Dag, origin: RootOrigin }`。（为 5.2 的权限表给 `Tree` 加了 `TreeMode { Runtime, Author }`；`origin` 在根落地前是 `Option<RootOrigin>`；`Transform` 是本 crate 的普通结构（平移加四元数），crate 不依赖 Bevy。）
+- [x] 5.2 根起源与权限表：
 
 ```rust
 pub enum RootOrigin { WorldSeed, Recipe(BlueprintId), Author, Import }
 pub enum SpawnRefusal { AuthorRootInWorld, RecipeRequired, MissingMaterial { short: f64 } }
 pub fn spawn_root(world: &mut World, tree: TreeId, origin: RootOrigin, op: Op) -> Result<NodeId, SpawnRefusal>;
 ```
-世界树只接受 `WorldSeed`（种子由世界命名，例如地形区块 id 或采下的方块）；物品树接受 `Recipe`（从世界库存扣材料并要求蓝图），`Author` 与 `Import` 只在树处于作者模式时接受；运行中的世界里出现 `Author` 是 `SpawnRefusal::AuthorRootInWorld`。
-- [ ] 5.3 参考与 affordance：
+世界树只接受 `WorldSeed`（种子由世界命名，例如地形区块 id 或采下的方块）；物品树接受 `Recipe`（从世界库存扣材料并要求蓝图），`Author` 与 `Import` 只在树处于作者模式时接受；运行中的世界里出现 `Author` 是 `SpawnRefusal::AuthorRootInWorld`。（`SpawnRefusal` 另有 `SeedRequired`、`UnknownTree`、`InvalidOp(OpError)`；配方存在 `World` 的表 `BlueprintId → Recipe { material, cost }` 里，材料存在按 `MaterialId` 索引的 `World` 库存里。）
+- [x] 5.3 参考与 affordance：
 
 ```rust
 pub struct TargetId(pub u64);
@@ -193,23 +193,23 @@ pub struct Offer { pub target: TargetId, pub kind: TargetKind, pub affords: Affo
 pub enum TargetKind { TerrainChunk, WallSegment, Feature { node: NodeId, name: String }, Anchor { node: NodeId, name: String } }
 pub struct Reference { pub target: TargetId, pub affordance: Affordance }
 ```
-每个 op 声明它消费的 affordance；参考的目标不提供该 affordance 时，在求值前拒绝。
-- [ ] 5.4 摆放边：`place_item(world, item: TreeId, at: TargetId, anchor: String, transform: Transform) -> Result<NodeId, WorldError>` 向世界树追加一个实例节点；`detach` 移除它并保持物品树完整。
-- [ ] 5.5 命令总线——唯一的修改 API：
+每个 op 声明它消费的 affordance；参考的目标不提供该 affordance 时，在求值前拒绝。（`consumed_affordance(op)` 把 Cut 映到 Cuttable、Loft 到 Loftable、Sweep 到 Sweepable、Shell 到 Shellable；`Affordances` 是手写 bitflags newtype；`World::check_reference` 在动 DAG 之前拒绝。）
+- [x] 5.4 摆放边：`place_item(world, item: TreeId, at: TargetId, anchor: String, transform: Transform) -> Result<NodeId, WorldError>` 向世界树追加一个实例节点；`detach` 移除它并保持物品树完整。（`ludifex-op` 新增 `Op::Instance { blueprint, anchor, translation, rotation }`；`Dag::remove` 只移除无人引用的节点，被引用时拒绝；`place_item` 与 `detach` 走 `apply`。）
+- [x] 5.5 命令总线——唯一的修改 API：
 
 ```rust
 pub enum Command {
     SpawnRoot { tree: TreeId, origin: RootOrigin, op: Op },
     EditNode { tree: TreeId, node: NodeId, op: Op },
     CutRegion { tree: TreeId, target: TargetId, region: Region }, // appends a negative node
-    Attach { tree: TreeId, target: TargetId, anchor: String, transform: Transform },
+    Attach { tree: TreeId, item: TreeId, target: TargetId, anchor: String, transform: Transform },
     Detach { tree: TreeId, node: NodeId },
     Decorate { tree: TreeId, target: TargetId, anchor: String, kind: DecorationKind },
 }
 pub fn apply(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldError>;
 ```
-快照是 `&World`；没有别的函数修改森林。
-- [ ] 5.6 测试：
+快照是 `&World`；没有别的函数修改森林。（`Attach` 加了 `item: TreeId`；`Region` 是目标局部坐标系里的盒尺寸；`CutRegion` 追加一个切盒节点再加覆盖目标节点的 `Boolean Cut` 节点；`Decorate` 先核对目标锚点名再追加 `Op::Decor`。）
+- [x] 5.6 测试：
   - `a_world_tree_refuses_an_author_root`
   - `a_workshop_root_spends_a_recipe_and_materials`
   - `a_workshop_root_without_a_recipe_is_refused`
@@ -217,9 +217,9 @@ pub fn apply(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldErr
   - `detaching_removes_the_instance_and_keeps_the_item_tree`
   - `a_reference_without_the_affordance_is_refused_before_evaluation`
   - `a_cut_appends_a_negative_node_and_keeps_the_parent`
-  - `every_mutation_goes_through_apply`（模块私有字段；一个 compile-fail doctest 或断言只有 `apply` 碰 DAG 的单元测试）
+  - `every_mutation_goes_through_apply`（模块私有字段；一个 compile-fail doctest 或断言只有 `apply` 碰 DAG 的单元测试）（crate 根的 compile-fail doctest 加单元测试）
 
-Gate: `cargo test -p ludifex-world`。
+Gate: `cargo test -p ludifex-world`（8 passed + 1 compile-fail doctest）。
 Commit: `feat(world): trees, root origins, references and the command bus`。
 
 ## Phase 6 — 区块差量、折叠、参考强度、collider 钩子（`crates/ludifex-world/src/chunk.rs`）

@@ -1681,6 +1681,10 @@ dependencies = [
 [[package]]
 name = "ludifex-world"
 version = "0.0.0"
+dependencies = [
+ "ludifex-op",
+ "thiserror 2.0.27",
+]
 
 [[package]]
 name = "lz4_flex"

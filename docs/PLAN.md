@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Only the workspace manifest, the gate script and Phase 0a (`crates/ludifex-ext`) exist; P0 onward has not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–5 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`); phase 6 onward has not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -171,20 +171,20 @@ Files: `src/lib.rs`, `src/rows.rs`, `src/store.rs`, `tests/store.rs`.
 Gate: `cargo test -p ludifex-store` (4 passed).
 Commit: `feat(store): forest, chunk delta and checkpoint rows in okm`.
 
-## Phase 5 — world: trees, roots, references, command bus (`crates/ludifex-world`)
+## Phase 5 — world: trees, roots, references, command bus (`crates/ludifex-world`) — landed 2026-12-28
 
 Files: `src/tree.rs`, `src/root.rs`, `src/conduit.rs`, `src/command.rs`, `src/world.rs`, `tests/world.rs`.
 
-- [ ] 5.1 `TreeId(u64)`, `TreeKind { World, Item }`, `Forest { trees: BTreeMap<TreeId, Tree> }`, `Tree { kind: TreeKind, dag: Dag, origin: RootOrigin }`.
-- [ ] 5.2 Root origins and the permission table:
+- [x] 5.1 `TreeId(u64)`, `TreeKind { World, Item }`, `Forest { trees: BTreeMap<TreeId, Tree> }`, `Tree { kind: TreeKind, dag: Dag, origin: RootOrigin }`. (`TreeMode { Runtime, Author }` added to `Tree` for the 5.2 permission table; `origin` is `Option<RootOrigin>` until a root is spawned; `Transform` is a plain struct here — translation plus quaternion — so the crate stays free of Bevy.)
+- [x] 5.2 Root origins and the permission table:
 
 ```rust
 pub enum RootOrigin { WorldSeed, Recipe(BlueprintId), Author, Import }
 pub enum SpawnRefusal { AuthorRootInWorld, RecipeRequired, MissingMaterial { short: f64 } }
 pub fn spawn_root(world: &mut World, tree: TreeId, origin: RootOrigin, op: Op) -> Result<NodeId, SpawnRefusal>;
 ```
-World tree accepts only `WorldSeed` (a seed is named by the world, e.g. a terrain chunk id or a harvested block); an item tree accepts `Recipe` (spends materials from the world inventory and requires the blueprint), `Author` and `Import` only when the tree's mode is author; `Author` inside the running world is `SpawnRefusal::AuthorRootInWorld`.
-- [ ] 5.3 References and affordances:
+World tree accepts only `WorldSeed` (a seed is named by the world, e.g. a terrain chunk id or a harvested block); an item tree accepts `Recipe` (spends materials from the world inventory and requires the blueprint), `Author` and `Import` only when the tree's mode is author; `Author` inside the running world is `SpawnRefusal::AuthorRootInWorld`. (`SpawnRefusal` also carries `SeedRequired`, `UnknownTree` and `InvalidOp(OpError)`; recipes live in a `World` table `BlueprintId → Recipe { material, cost }`, materials in a `World` inventory keyed by `MaterialId`.)
+- [x] 5.3 References and affordances:
 
 ```rust
 pub struct TargetId(pub u64);
@@ -193,23 +193,23 @@ pub struct Offer { pub target: TargetId, pub kind: TargetKind, pub affords: Affo
 pub enum TargetKind { TerrainChunk, WallSegment, Feature { node: NodeId, name: String }, Anchor { node: NodeId, name: String } }
 pub struct Reference { pub target: TargetId, pub affordance: Affordance }
 ```
-Every op declares the affordances it consumes; a reference whose target does not offer the affordance is refused before evaluation.
-- [ ] 5.4 Placement edge: `place_item(world, item: TreeId, at: TargetId, anchor: String, transform: Transform) -> Result<NodeId, WorldError>` appends one instance node to the world tree; `detach` removes it and leaves the item tree intact.
-- [ ] 5.5 Command bus — the only mutation API:
+Every op declares the affordances it consumes; a reference whose target does not offer the affordance is refused before evaluation. (`consumed_affordance(op)` maps Cut → Cuttable, Loft → Loftable, Sweep → Sweepable, Shell → Shellable; `Affordances` is a hand bitflags newtype; `World::check_reference` refuses before any DAG call.)
+- [x] 5.4 Placement edge: `place_item(world, item: TreeId, at: TargetId, anchor: String, transform: Transform) -> Result<NodeId, WorldError>` appends one instance node to the world tree; `detach` removes it and leaves the item tree intact. (`Op::Instance { blueprint, anchor, translation, rotation }` added to `ludifex-op`; `Dag::remove` removes a node that nothing reads and refuses dependents; `place_item` and `detach` ride `apply`.)
+- [x] 5.5 Command bus — the only mutation API:
 
 ```rust
 pub enum Command {
     SpawnRoot { tree: TreeId, origin: RootOrigin, op: Op },
     EditNode { tree: TreeId, node: NodeId, op: Op },
     CutRegion { tree: TreeId, target: TargetId, region: Region }, // appends a negative node
-    Attach { tree: TreeId, target: TargetId, anchor: String, transform: Transform },
+    Attach { tree: TreeId, item: TreeId, target: TargetId, anchor: String, transform: Transform },
     Detach { tree: TreeId, node: NodeId },
     Decorate { tree: TreeId, target: TargetId, anchor: String, kind: DecorationKind },
 }
 pub fn apply(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldError>;
 ```
-A snapshot is `&World`; no other function mutates the forest.
-- [ ] 5.6 Tests:
+A snapshot is `&World`; no other function mutates the forest. (`Attach` gained `item: TreeId`; `Region` is a box size in the target's local frame; `CutRegion` appends a cutter box node plus the `Boolean Cut` node over the target's node; `Decorate` appends `Op::Decor` after checking the target's anchor name.)
+- [x] 5.6 Tests:
   - `a_world_tree_refuses_an_author_root`
   - `a_workshop_root_spends_a_recipe_and_materials`
   - `a_workshop_root_without_a_recipe_is_refused`
@@ -217,9 +217,9 @@ A snapshot is `&World`; no other function mutates the forest.
   - `detaching_removes_the_instance_and_keeps_the_item_tree`
   - `a_reference_without_the_affordance_is_refused_before_evaluation`
   - `a_cut_appends_a_negative_node_and_keeps_the_parent`
-  - `every_mutation_goes_through_apply` (module-private fields; a compile-fail doc test or a unit test asserting only `apply` touches the DAG)
+  - `every_mutation_goes_through_apply` (module-private fields; a compile-fail doc test or a unit test asserting only `apply` touches the DAG) (compile-fail doc test on the crate root plus the unit test)
 
-Gate: `cargo test -p ludifex-world`.
+Gate: `cargo test -p ludifex-world` (8 passed + 1 compile-fail doc test).
 Commit: `feat(world): trees, root origins, references and the command bus`.
 
 ## Phase 6 — chunk deltas, folding, reference strength, collider hook (`crates/ludifex-world/src/chunk.rs`)

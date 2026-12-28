@@ -1,6 +1,6 @@
 use ludifex_eval::{EvalOutput, Evaluator};
 use ludifex_kernel::{Call, KernelVersion, MockBackend, MockShape};
-use ludifex_op::{BoolOp, Dag, Decor, Op, Primitive};
+use ludifex_op::{BoolOp, Dag, Decor, Instance, Op, Primitive};
 
 fn cube() -> Op {
     Op::Primitive(Primitive::Box {
@@ -220,4 +220,23 @@ fn eviction_drops_records_without_changing_answers() {
     assert_eq!(evaluator.cache_len(), 2);
     assert_eq!(first, second);
     assert_eq!(shape_of(first).tag(), "offset");
+}
+
+#[test]
+fn an_instance_node_never_calls_the_backend() {
+    let backend = MockBackend::new();
+    let mut evaluator = Evaluator::new(backend.clone(), 16);
+    let mut dag = Dag::new();
+    let node = dag
+        .append(Op::Instance(Instance {
+            blueprint: 4,
+            anchor: "top".to_string(),
+            translation: [0.0, 1.0, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        }))
+        .unwrap();
+
+    let output = evaluator.eval(&dag, node).unwrap();
+    assert!(matches!(output, EvalOutput::Instance(_)));
+    assert_eq!(backend.call_count(), 0);
 }

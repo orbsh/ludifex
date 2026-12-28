@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use ludifex_op::{BoolOp, Dag, Decor, NodeId, Op, OpError, Primitive};
+use ludifex_op::{BoolOp, Dag, Decor, Instance, NodeId, Op, OpError, Primitive};
 
 fn cube() -> Op {
     Op::Primitive(Primitive::Box {
@@ -272,4 +272,40 @@ fn an_edit_that_would_form_a_cycle_is_refused() {
             input: leaf
         }
     );
+}
+
+#[test]
+fn removing_a_node_refuses_one_that_others_read_and_frees_a_leaf() {
+    let mut dag = Dag::new();
+    let base = dag.append(cube()).unwrap();
+    let extruded = dag
+        .append(Op::Extrude {
+            base,
+            distance: 1.0,
+        })
+        .unwrap();
+    assert_eq!(dag.remove(base), Err(OpError::HasDependents(base)));
+    dag.remove(extruded).unwrap();
+    assert!(dag.node(extruded).is_none());
+    dag.remove(base).unwrap();
+    assert!(dag.node(base).is_none());
+}
+
+#[test]
+fn an_instance_is_not_a_shape_input() {
+    let mut dag = Dag::new();
+    let instance = Instance {
+        blueprint: 1,
+        anchor: "top".to_string(),
+        translation: [0.0, 1.0, 0.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+    };
+    let id = dag.append(Op::Instance(instance)).unwrap();
+    let err = dag
+        .append(Op::Extrude {
+            base: id,
+            distance: 1.0,
+        })
+        .unwrap_err();
+    assert_eq!(err, OpError::InstanceInput(id));
 }

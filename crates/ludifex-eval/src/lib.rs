@@ -11,7 +11,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use ludifex_kernel::{GeometryBackend, KernelError, KernelVersion, Profile2D};
-use ludifex_op::{Dag, Decor, NodeId, Op, SubtreeHash};
+use ludifex_op::{Dag, Decor, Instance, NodeId, Op, SubtreeHash};
 use thiserror::Error;
 
 /// Cache identity: equal subtrees under the same backend build share a record.
@@ -37,12 +37,14 @@ pub enum EvalError {
 }
 
 /// What a node evaluates to. Shape nodes cache their backend handle by subtree
-/// hash; a section yields a 2D profile; a decoration is returned as-is.
+/// hash; a section yields a 2D profile; a decoration or an instance is returned
+/// as-is and never reaches the backend.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EvalOutput<S> {
     Shape(Arc<S>),
     Profile(Profile2D),
     Decor(Decor),
+    Instance(Instance),
 }
 
 /// The evaluator: a backend, a capacity-bounded cache and nothing else.
@@ -82,6 +84,9 @@ impl<B: GeometryBackend> Evaluator<B> {
         if let Op::Decor(decor) = op {
             return Ok(EvalOutput::Decor(*decor));
         }
+        if let Op::Instance(instance) = op {
+            return Ok(EvalOutput::Instance(instance.clone()));
+        }
 
         let key = CacheKey {
             subtree: node.hash(),
@@ -98,6 +103,9 @@ impl<B: GeometryBackend> Evaluator<B> {
                 EvalOutput::Profile(_) => return Err(EvalError::NotAShape { node: root, input }),
                 EvalOutput::Decor(_) => {
                     unreachable!("the DAG refuses a decoration as a shape input")
+                }
+                EvalOutput::Instance(_) => {
+                    unreachable!("the DAG refuses an instance as a shape input")
                 }
             }
         }
@@ -142,6 +150,7 @@ impl<B: GeometryBackend> Evaluator<B> {
                 ));
             }
             Op::Decor(decor) => return Ok(EvalOutput::Decor(*decor)),
+            Op::Instance(instance) => return Ok(EvalOutput::Instance(instance.clone())),
         };
         Ok(EvalOutput::Shape(Arc::new(shape)))
     }
