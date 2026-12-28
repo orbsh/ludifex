@@ -129,13 +129,13 @@ The associated `Shape` keeps backend handles opaque and keeps the IR free of bac
 Gate: `cargo test -p ludifex-kernel` (2 passed).
 Commit: `feat(kernel): GeometryBackend seam and mock backend`.
 
-## Phase 2.5 — boolmesh adapter (`crates/ludifex-kernel`, feature `mesh-backend`)
+## Phase 2.5 — boolmesh adapter (`crates/ludifex-kernel`, feature `mesh-backend`) — landed 2026-12-28
 
-- [ ] 2.5.1 `MeshBackend` behind `#[cfg(feature = "mesh-backend")]`; dependency `boolmesh` (MPL-2.0). Primitives tessellated; `boolean` maps Union/Cut/Intersect; non-manifold input returns `KernelError::NonManifoldInput` by name; `version()` is `"mesh-backend/boolmesh-<ver>"`.
-- [ ] 2.5.2 Tests: `a_box_cut_by_a_cylinder_reduces_volume_by_the_expected_fraction` (compare `measure().volume` against `a*b*c − π r² h` with a tolerance, on a through-cut), `a_non_manifold_input_is_refused_by_name`.
-- [ ] 2.5.3 Any unsupported op (loft, shell, revolve) answers `KernelError::BackendUnavailable` with its op name; that is the gate for adding a second backend.
+- [x] 2.5.1 `MeshBackend` behind `#[cfg(feature = "mesh-backend")]`; dependency `boolmesh` (MPL-2.0). Primitives tessellated; `boolean` maps Union/Cut/Intersect; non-manifold input returns `KernelError::NonManifoldInput` by name; `version()` is `"mesh-backend/boolmesh-<ver>"`.
+- [x] 2.5.2 Tests: `a_box_cut_by_a_cylinder_reduces_volume_by_the_expected_fraction` (compare `measure().volume` against `a*b*c − π r² h` with a tolerance, on a through-cut), `a_non_manifold_input_is_refused_by_name`.
+- [x] 2.5.3 Any unsupported op (loft, shell, revolve) answers `KernelError::BackendUnavailable` with its op name; that is the gate for adding a second backend. (Extrude, sweep, offset and section answer the same way; all seven are covered by `an_unsupported_op_is_refused_by_name`.)
 
-Gate: `cargo test -p ludifex-kernel --features mesh-backend`.
+Gate: `cargo test -p ludifex-kernel --features mesh-backend` (5 passed).
 Commit: `feat(kernel): boolmesh adapter behind the mesh-backend feature`.
 
 ## Phase 3 — evaluator (`crates/ludifex-eval`)

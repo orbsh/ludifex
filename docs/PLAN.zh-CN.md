@@ -129,13 +129,13 @@ pub trait GeometryBackend: Send + Sync {
 Gate: `cargo test -p ludifex-kernel`（2 passed）。
 Commit: `feat(kernel): GeometryBackend seam and mock backend`。
 
-## Phase 2.5 — boolmesh 适配器（`crates/ludifex-kernel`，feature `mesh-backend`）
+## Phase 2.5 — boolmesh 适配器（`crates/ludifex-kernel`，feature `mesh-backend`）— 已落地 2026-12-28
 
-- [ ] 2.5.1 `MeshBackend` 放在 `#[cfg(feature = "mesh-backend")]` 后面；依赖 `boolmesh`（MPL-2.0）。图元网格化；`boolean` 映射 Union/Cut/Intersect；非流形输入按名返回 `KernelError::NonManifoldInput`；`version()` 是 `"mesh-backend/boolmesh-<ver>"`。
-- [ ] 2.5.2 测试：`a_box_cut_by_a_cylinder_reduces_volume_by_the_expected_fraction`（对贯穿切口，用容差比较 `measure().volume` 与 `a*b*c − π r² h`）、`a_non_manifold_input_is_refused_by_name`。
-- [ ] 2.5.3 任何不支持的 op（放样、shell、旋转）带 op 名答 `KernelError::BackendUnavailable`；这是加第二个后端的门槛。
+- [x] 2.5.1 `MeshBackend` 放在 `#[cfg(feature = "mesh-backend")]` 后面；依赖 `boolmesh`（MPL-2.0）。图元网格化；`boolean` 映射 Union/Cut/Intersect；非流形输入按名返回 `KernelError::NonManifoldInput`；`version()` 是 `"mesh-backend/boolmesh-<ver>"`。
+- [x] 2.5.2 测试：`a_box_cut_by_a_cylinder_reduces_volume_by_the_expected_fraction`（对贯穿切口，用容差比较 `measure().volume` 与 `a*b*c − π r² h`）、`a_non_manifold_input_is_refused_by_name`。
+- [x] 2.5.3 任何不支持的 op（放样、shell、旋转）带 op 名答 `KernelError::BackendUnavailable`；这是加第二个后端的门槛。（extrude、sweep、offset、section 同样作答；七个都由 `an_unsupported_op_is_refused_by_name` 覆盖。）
 
-Gate: `cargo test -p ludifex-kernel --features mesh-backend`。
+Gate: `cargo test -p ludifex-kernel --features mesh-backend`（5 passed）。
 Commit: `feat(kernel): boolmesh adapter behind the mesh-backend feature`。
 
 ## Phase 3 — 求值器（`crates/ludifex-eval`）

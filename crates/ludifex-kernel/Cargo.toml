@@ -9,5 +9,9 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+boolmesh = { version = "0.2.3", optional = true }
 ludifex-op = { path = "../ludifex-op" }
 thiserror.workspace = true
+
+[features]
+mesh-backend = ["dep:boolmesh"]
