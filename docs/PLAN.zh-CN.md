@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a 已落地；9b–9f 尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a 与 9b 已落地；9c–9f 尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -272,15 +272,15 @@ Commit: `feat(blender): glTF import with anchors and publish migration`。
 Gate: `cargo test -p ludifex-world`（4 envelope + 14 world + 1 compile-fail；`ludifex-store` 改 `&[u8]` 后 4 passed）。
 Commit: `feat(world): versioned command envelope on the journal wire`。
 
-### Phase 9b — 场与标签查询、带作用域的规则源、反应表（`crates/ludifex-world/src/{scope.rs,reaction.rs}`）— 未开始
+### Phase 9b — 场与标签查询、带作用域的规则源、反应表（`crates/ludifex-world/src/{scope.rs,reaction.rs}`）— 已落地 2026-12-28
 
-- [ ] 9b.1 `Tag(String)`、`Tags`（集合）、`ScopeId(pub u64)`、`ScopeKind { Plot, Domain }`、`Scope { kind, volume: Aabb, tags: Tags, modules: Vec<ModuleName> }`、`Aabb { min: [f64; 3], max: [f64; 3] }`；world 里的 `ModuleName(pub String)`（ext 的 `ModuleId` 在边界转换）；命令 `AddScope { scope }` → `CommandOutcome::ScopeAdded(ScopeId)`、`MoveScope { scope, offset: [f64; 3] }`、`RemoveScope { scope }`。
-- [ ] 9b.2 场与标签查询服务：`World::scopes_at(point: [f64; 3]) -> Vec<ScopeId>`、`World::tags_at(point) -> Tags`（包含该点的作用域标签并集）、`World::scope(id)`。
-- [ ] 9b.3 反应表（数据，从内容包载入）：`Reaction { Allow, Deny, Modify { stat: String, delta: f64 }, Suppress { tag: Tag } }`、`EvaluationPoint { Actor, Target, Both }`、`Rule { action: Tag, source: Tag, at: EvaluationPoint, reaction: Reaction }`、`ReactionTable { rows: Vec<Rule> }`；反制写成显式 `Suppress` 行（被压制的 `source` 标签不再作为规则源——不用隐藏优先级数字）；数值修正按表序叠加。
-- [ ] 9b.4 判定点收在 `apply` 的 authority check：`Command::Act { at: [f64; 3], tags: Tags, module: ModuleName }`（玩法模块落地前作为模块命令的替身）先查该点各作用域的模块集（模块列表非空且不含该动作模块时拒绝：`WorldError::ModuleNotInScope { module }`），再对每个存活的作用域标签求反应——否决优先（任一 `Deny` 压过 `Allow`/`Modify`），否则 `CommandOutcome::Acted(Verdict { modifiers: Vec<Modifier> })`。
-- [ ] 9b.5 测试：`tags_at_is_the_union_of_scopes_at_the_point`；`an_anti_magic_scope_refuses_a_magic_action`；`veto_wins_over_a_granting_scope`；`a_suppress_rule_suppresses_the_denying_scope`；`modifiers_stack_in_table_order`；`a_scope_without_the_module_refuses_its_action`；`moving_a_scope_moves_its_refusal_boundary`；`a_plot_scope_uses_the_same_reaction_table`。
+- [x] 9b.1 `Tag(String)`、`Tags`（集合）、`ScopeId(pub u64)`、`ScopeKind { Plot, Domain }`、`Scope { kind, volume: Aabb, tags: Tags, modules: Vec<ModuleName> }`、`Aabb { min: [f64; 3], max: [f64; 3] }`；world 里的 `ModuleName(pub String)`（ext 的 `ModuleId` 在边界转换）；命令 `AddScope { scope }` → `CommandOutcome::ScopeAdded(ScopeId)`、`MoveScope { scope, offset: [f64; 3] }` → `ScopeMoved`、`RemoveScope { scope }` → `ScopeRemoved`（未知 id 报 `WorldError::UnknownScope`）；`CommandOutcome` 去掉 `Eq`（`Acted` 带 `f64` 修正）。
+- [x] 9b.2 场与标签查询服务：`World::scopes_at(point: [f64; 3]) -> Vec<ScopeId>`、`World::tags_at(point) -> Tags`（包含该点的作用域标签并集）、`World::scope(id)`，以及 `set_reaction_table` / `reaction_table`（内容数据，像 recipes 与 offers 一样载入）。
+- [x] 9b.3 反应表（数据，从内容包载入）：`Reaction { Allow, Deny, Modify { stat: String, delta: f64 }, Suppress { tag: Tag } }`、`EvaluationPoint { Actor, Target, Both }`、`Rule { action: Tag, source: Tag, at: EvaluationPoint, reaction: Reaction }`、`ReactionTable { rows: Vec<Rule> }`；反制写成显式 `Suppress` 行（被压制的 `source` 标签不再作为规则源——不用隐藏优先级数字）；数值修正按表序叠加。替身 `Act` 只采一个点，因此每个 `EvaluationPoint` 都落到该点；`Modify` 行产生 `Modifier { stat, delta }` 与 `Verdict { modifiers }`。
+- [x] 9b.4 判定点收在 `apply` 的 authority check：`Command::Act { at: [f64; 3], tags: Tags, module: ModuleName }`（玩法模块落地前作为模块命令的替身）先查该点各作用域的模块集（模块列表非空且不含该动作模块时拒绝：`WorldError::ModuleNotInScope { module }`），再对每个存活的作用域标签求反应——否决优先（任一 `Deny` 压过 `Allow`/`Modify`，拒绝为 `WorldError::ReactionDenied { action, scope_tag }`），否则 `CommandOutcome::Acted(Verdict { modifiers: Vec<Modifier> })`。先收集 `Suppress` 行，再对剩余标签求 `Deny`/`Modify`；作用域尚无锚点绑定（移动领域靠 `MoveScope`，内容技能可发此命令）。
+- [x] 9b.5 测试：`tags_at_is_the_union_of_scopes_at_the_point`；`an_anti_magic_scope_refuses_a_magic_action`；`veto_wins_over_a_granting_scope`；`a_suppress_rule_suppresses_the_denying_scope`；`modifiers_stack_in_table_order`；`a_scope_without_the_module_refuses_its_action`；`moving_a_scope_moves_its_refusal_boundary`；`a_plot_scope_uses_the_same_reaction_table`。
 
-Gate: `cargo test -p ludifex-world`。
+Gate: `cargo test -p ludifex-world`（8 rules + 4 envelope + 14 world + 1 compile-fail）。
 Commit: `feat(world): scoped rule sources, field queries and the reaction table`。
 
 ### Phase 9c — 逻辑扩展宿主（`crates/ludifex-logic`）与包契约（`crates/ludifex-ext/src/pack.rs`）— 未开始

@@ -6,7 +6,9 @@ use ludifex_op::{BoolOp, Decor, Instance, NodeId, Op, OpError, Primitive};
 
 use crate::chunk::{ChunkDelta, Placement, ReferenceStrength};
 use crate::conduit::{Affordance, Reference, TargetId};
+use crate::reaction::Verdict;
 use crate::root::{RootOrigin, spawn_root};
+use crate::scope::{ModuleName, Scope, ScopeId, Tags};
 use crate::tree::{Anchor, Transform, TreeId, TreeKind};
 use crate::world::{PublishReport, World, WorldError};
 
@@ -75,10 +77,27 @@ pub enum Command {
         tree: TreeId,
         anchors: Vec<Anchor>,
     },
+    AddScope {
+        scope: Scope,
+    },
+    MoveScope {
+        scope: ScopeId,
+        offset: [f64; 3],
+    },
+    RemoveScope {
+        scope: ScopeId,
+    },
+    /// A stand-in for module commands until gameplay modules land: checked by
+    /// the authority check at `at`, mutates nothing.
+    Act {
+        at: [f64; 3],
+        tags: Tags,
+        module: ModuleName,
+    },
 }
 
 /// What an applied command produced.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CommandOutcome {
     Root(NodeId),
     Edited(NodeId),
@@ -87,6 +106,10 @@ pub enum CommandOutcome {
     Detached(NodeId),
     Decorated(NodeId),
     Published(PublishReport),
+    ScopeAdded(ScopeId),
+    ScopeMoved(ScopeId),
+    ScopeRemoved(ScopeId),
+    Acted(Verdict),
 }
 
 /// Applies a command and records it in the journal. Every check that can
@@ -206,6 +229,22 @@ fn run(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldError> {
         Command::PublishAnchors { tree, anchors } => {
             let report = world.publish(tree, anchors)?;
             Ok(CommandOutcome::Published(report))
+        }
+        Command::AddScope { scope } => {
+            let id = world.add_scope(scope);
+            Ok(CommandOutcome::ScopeAdded(id))
+        }
+        Command::MoveScope { scope, offset } => {
+            world.move_scope(scope, offset)?;
+            Ok(CommandOutcome::ScopeMoved(scope))
+        }
+        Command::RemoveScope { scope } => {
+            world.remove_scope(scope)?;
+            Ok(CommandOutcome::ScopeRemoved(scope))
+        }
+        Command::Act { at, tags, module } => {
+            let verdict = world.authorize_action(at, &tags, &module)?;
+            Ok(CommandOutcome::Acted(verdict))
         }
         Command::Decorate {
             tree,

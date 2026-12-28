@@ -13,7 +13,9 @@ use crate::chunk::{
 use crate::command::Command;
 use crate::conduit::{Affordance, Offer, Reference, TargetId};
 use crate::envelope::{ClientId, Envelope};
+use crate::reaction::{Modifier, Reaction, ReactionTable, Verdict};
 use crate::root::{BlueprintId, MaterialId, Recipe, SpawnRefusal};
+use crate::scope::{ModuleName, Scope, ScopeId, Tag, Tags};
 use crate::tree::{Anchor, Forest, Transform, Tree, TreeId, TreeKind, TreeMode};
 
 /// Why a command was refused.
@@ -25,6 +27,12 @@ pub enum WorldError {
     NotAnItemTree(TreeId),
     #[error("tree {0:?} is not an author-mode tree")]
     NotAuthorMode(TreeId),
+    #[error("scope {0:?} does not exist")]
+    UnknownScope(ScopeId),
+    #[error("module {module} is not in scope at this point")]
+    ModuleNotInScope { module: ModuleName },
+    #[error("action {action} is denied by scope tag {scope_tag}")]
+    ReactionDenied { action: Tag, scope_tag: Tag },
     #[error("target {0:?} has no offer")]
     UnknownTarget(TargetId),
     #[error("target {target:?} does not offer {affordance:?}")]
@@ -78,6 +86,9 @@ pub struct World {
     dirty: BTreeSet<ChunkId>,
     placements: BTreeMap<(TreeId, NodeId), Placement>,
     journal: Vec<Envelope>,
+    scopes: BTreeMap<ScopeId, Scope>,
+    next_scope: u64,
+    reaction_table: ReactionTable,
 }
 
 impl World {
@@ -97,6 +108,9 @@ impl World {
             dirty: BTreeSet::new(),
             placements: BTreeMap::new(),
             journal: Vec::new(),
+            scopes: BTreeMap::new(),
+            next_scope: 0,
+            reaction_table: ReactionTable::default(),
         }
     }
 
@@ -157,6 +171,124 @@ impl World {
     }
 
     /// The chunk state of a chunk, if anything ever touched it.
+    /// One scope by id.
+    pub fn scope(&self, id: ScopeId) -> Option<&Scope> {
+        self.scopes.get(&id)
+    }
+
+    /// The scopes whose volume contains `point`, in scope-id order.
+    pub fn scopes_at(&self, point: [f64; 3]) -> Vec<ScopeId> {
+        self.scopes
+            .iter()
+            .filter(|(_, scope)| scope.volume.contains(point))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// The union of the tags of every scope covering `point`.
+    pub fn tags_at(&self, point: [f64; 3]) -> Tags {
+        let mut tags = Tags::new();
+        for id in self.scopes_at(point) {
+            if let Some(scope) = self.scopes.get(&id) {
+                tags.extend(scope.tags.iter().cloned());
+            }
+        }
+        tags
+    }
+
+    /// Loads the reaction table (content data, like recipes and offers).
+    pub fn set_reaction_table(&mut self, table: ReactionTable) {
+        self.reaction_table = table;
+    }
+
+    pub fn reaction_table(&self) -> &ReactionTable {
+        &self.reaction_table
+    }
+
+    pub(crate) fn add_scope(&mut self, scope: Scope) -> ScopeId {
+        let id = ScopeId(self.next_scope);
+        self.next_scope += 1;
+        self.scopes.insert(id, scope);
+        id
+    }
+
+    pub(crate) fn move_scope(&mut self, id: ScopeId, offset: [f64; 3]) -> Result<(), WorldError> {
+        let scope = self
+            .scopes
+            .get_mut(&id)
+            .ok_or(WorldError::UnknownScope(id))?;
+        scope.volume = scope.volume.translated(offset);
+        Ok(())
+    }
+
+    pub(crate) fn remove_scope(&mut self, id: ScopeId) -> Result<(), WorldError> {
+        self.scopes
+            .remove(&id)
+            .map(|_| ())
+            .ok_or(WorldError::UnknownScope(id))
+    }
+
+    /// The authority check for an action at a point: the module set of every
+    /// scope covering the point (a non-empty list must contain `module`), then
+    /// the reaction table over the surviving scope tags. Veto-first: any
+    /// matching `Deny` refuses; otherwise `Modify` rows stack in table order.
+    pub(crate) fn authorize_action(
+        &self,
+        at: [f64; 3],
+        action_tags: &Tags,
+        module: &ModuleName,
+    ) -> Result<Verdict, WorldError> {
+        let covering: Vec<&Scope> = self
+            .scopes_at(at)
+            .into_iter()
+            .filter_map(|id| self.scopes.get(&id))
+            .collect();
+        for scope in &covering {
+            if !scope.modules.is_empty() && !scope.modules.contains(module) {
+                return Err(WorldError::ModuleNotInScope {
+                    module: module.clone(),
+                });
+            }
+        }
+        let mut effective = Tags::new();
+        for scope in &covering {
+            effective.extend(scope.tags.iter().cloned());
+        }
+        let mut suppressed: Vec<Tag> = Vec::new();
+        for rule in &self.reaction_table.rows {
+            if let Reaction::Suppress { tag } = &rule.reaction
+                && action_tags.contains(&rule.action)
+                && effective.contains(&rule.source)
+            {
+                suppressed.push(tag.clone());
+            }
+        }
+        for tag in &suppressed {
+            effective.remove(tag);
+        }
+        let mut modifiers: Vec<Modifier> = Vec::new();
+        for rule in &self.reaction_table.rows {
+            if !action_tags.contains(&rule.action) || !effective.contains(&rule.source) {
+                continue;
+            }
+            match &rule.reaction {
+                Reaction::Allow => {}
+                Reaction::Deny => {
+                    return Err(WorldError::ReactionDenied {
+                        action: rule.action.clone(),
+                        scope_tag: rule.source.clone(),
+                    });
+                }
+                Reaction::Modify { stat, delta } => modifiers.push(Modifier {
+                    stat: stat.clone(),
+                    delta: *delta,
+                }),
+                Reaction::Suppress { .. } => {}
+            }
+        }
+        Ok(Verdict { modifiers })
+    }
+
     pub fn chunk_state(&self, chunk: ChunkId) -> Option<&ChunkState> {
         self.chunks.get(&chunk)
     }

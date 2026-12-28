@@ -15,7 +15,9 @@ mod chunk;
 mod command;
 mod conduit;
 mod envelope;
+mod reaction;
 mod root;
+mod scope;
 mod tree;
 mod world;
 
@@ -31,6 +33,8 @@ pub use envelope::{
     ClientId, ENVELOPE_MAGIC, ENVELOPE_VERSION, Envelope, EnvelopeError, decode_envelope,
     encode_envelope,
 };
+pub use reaction::{EvaluationPoint, Modifier, Reaction, ReactionTable, Rule, Verdict};
 pub use root::{BlueprintId, MaterialId, Recipe, RootOrigin, SpawnRefusal, spawn_root};
+pub use scope::{Aabb, ModuleName, Scope, ScopeId, ScopeKind, Tag, Tags};
 pub use tree::{Anchor, Forest, Transform, Tree, TreeId, TreeKind, TreeMode};
 pub use world::{Degradation, PublishReport, World, WorldError};
