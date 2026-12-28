@@ -76,7 +76,7 @@ impl Anchor {
 
 /// One tree: its kind and mode, its operator DAG, the origin of its root and
 /// its named anchors.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Tree {
     pub(crate) kind: TreeKind,
     pub(crate) mode: TreeMode,
@@ -122,7 +122,7 @@ impl Tree {
 }
 
 /// Every tree of a world, keyed by id.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Forest {
     pub(crate) trees: BTreeMap<TreeId, Tree>,
 }

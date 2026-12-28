@@ -1,4 +1,4 @@
-use ludifex_eval::{EvalOutput, Evaluator};
+use ludifex_eval::{EvalOutput, Evaluator, Tessellation};
 use ludifex_kernel::{Call, KernelVersion, MockBackend, MockShape};
 use ludifex_op::{BoolOp, Dag, Decor, Instance, Op, Primitive};
 
@@ -239,4 +239,15 @@ fn an_instance_node_never_calls_the_backend() {
     let output = evaluator.eval(&dag, node).unwrap();
     assert!(matches!(output, EvalOutput::Instance(_)));
     assert_eq!(backend.call_count(), 0);
+}
+
+#[test]
+fn draft_tessellation_uses_a_coarse_tolerance() {
+    let fine = Tessellation::Final(0.01);
+    assert_eq!(fine.tolerance(), 0.01);
+    assert_eq!(
+        Tessellation::Draft.tolerance(),
+        Tessellation::DRAFT_TOLERANCE
+    );
+    assert!(Tessellation::Draft.tolerance() > fine.tolerance());
 }

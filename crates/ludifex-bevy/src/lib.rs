@@ -6,6 +6,13 @@
 //! `MeshMaterial3d` on the matching [`LudifexNode`] entity, then rebuilds the
 //! trimesh collider of every chunk the edit dirtied. A decoration node spawns a
 //! child entity on its anchor transform and carries no collider.
+//!
+//! In `FixedUpdate` the plugin runs the authoritative kernel chain: `Emit`
+//! ticks the logic host against the last published snapshot, `Apply` runs the
+//! write-domain authority check and applies each emitted envelope, `Publish`
+//! replaces the read-only `Snapshot<LudifexSnapshot>` with the tick number. A
+//! `LudifexPreview` message evaluates a draft mesh against a discarded copy of
+//! the world (coarse `Tessellation::Draft`) and never writes the world.
 
 use std::sync::{Arc, Mutex};
 
@@ -16,12 +23,14 @@ use bevy::mesh::{Indices, Mesh as BevyMesh, Mesh3d, PrimitiveTopology, VertexAtt
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, block_on};
-use ludifex_eval::{EvalOutput, Evaluator};
+use ludifex_eval::{Evaluator, Tessellation};
 use ludifex_ext::{CommandOut, LudifexSet, Snapshot, Tick, configure_kernel_schedule};
 use ludifex_kernel::{GeometryBackend, Mesh as KernelMesh};
 use ludifex_logic::LogicHost;
 use ludifex_op::{NodeId, Op};
-use ludifex_world::{ChunkId, ColliderSink, Command, Envelope, TreeId, World, apply, apply_from};
+use ludifex_world::{
+    ChunkId, ColliderSink, Command, CommandOutcome, Envelope, TreeId, World, apply, apply_from,
+};
 
 /// A tree of the ludifex world attached to this entity.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +78,16 @@ pub struct LudifexEdit {
     pub node: NodeId,
 }
 
+/// A drag preview: evaluate `command` against a copy of the world and show
+/// the draft mesh on a preview entity. This message is also the component
+/// marking that entity; it never enters the world and writes no journal row.
+#[derive(Message, Component, Debug, Clone)]
+pub struct LudifexPreview {
+    pub tree: TreeId,
+    pub command: Command,
+    pub tolerance: Tessellation,
+}
+
 #[derive(Resource)]
 struct SharedEvaluator<B: GeometryBackend + Send + Sync + 'static> {
     evaluator: Arc<Mutex<Evaluator<B>>>,
@@ -111,6 +130,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
     fn build(&self, app: &mut App) {
         configure_kernel_schedule(app);
         app.add_message::<LudifexEdit>()
+            .add_message::<LudifexPreview>()
             .init_resource::<LudifexWorld>()
             .init_resource::<CommandOut<Envelope>>()
             .init_resource::<Assets<BevyMesh>>()
@@ -124,7 +144,10 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .add_systems(FixedUpdate, tick_logic.in_set(LudifexSet::Emit))
             .add_systems(FixedUpdate, apply_commands.in_set(LudifexSet::Apply))
             .add_systems(FixedUpdate, publish_snapshot.in_set(LudifexSet::Publish))
-            .add_systems(Update, (apply_edits::<B>, poll_evaluations).chain());
+            .add_systems(
+                Update,
+                (apply_edits::<B>, apply_previews::<B>, poll_evaluations).chain(),
+            );
     }
 }
 
@@ -179,12 +202,17 @@ fn apply_edits<B: GeometryBackend + Send + Sync + 'static>(
     mut world: ResMut<LudifexWorld>,
     shared: Res<SharedEvaluator<B>>,
     nodes: Query<(Entity, &LudifexNode)>,
+    previews: Query<Entity, With<LudifexPreview>>,
     mut commands: Commands,
 ) {
     for edit in edits.read() {
         if let Err(error) = apply(&mut world.0, edit.command.clone()) {
             warn!(%error, "ludifex edit refused");
             continue;
+        }
+        // A settled drag replaces its preview with the committed node's final mesh.
+        for entity in &previews {
+            commands.entity(entity).despawn();
         }
         let Some(tree) = world.0.tree(edit.tree) else {
             continue;
@@ -215,16 +243,10 @@ fn apply_edits<B: GeometryBackend + Send + Sync + 'static>(
         let root = edit.node;
         let task = AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(async move {
             let mut evaluator = evaluator.lock().expect("evaluator lock");
-            let output = evaluator.eval(&dag, root).map_err(|e| e.to_string())?;
-            match output {
-                EvalOutput::Shape(shape) => evaluator
-                    .backend()
-                    .tessellate(&shape, tolerance)
-                    .map_err(|e| e.to_string()),
-                EvalOutput::Profile(_) => Err("a section profile has no mesh".to_string()),
-                EvalOutput::Decor(_) => Err("a decoration has no mesh".to_string()),
-                EvalOutput::Instance(_) => Err("an instance has no mesh".to_string()),
-            }
+            evaluator
+                .mesh(&dag, root, Tessellation::Final(tolerance))
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "no mesh for this node".to_string())
         });
         let entity = existing.unwrap_or_else(|| {
             commands
@@ -237,6 +259,62 @@ fn apply_edits<B: GeometryBackend + Send + Sync + 'static>(
         commands
             .entity(entity)
             .insert(PendingEvaluation { task: Some(task) });
+    }
+}
+
+/// Drag preview: evaluate the command against a flushed copy of the world and
+/// spawn or replace the preview entity. The copy is discarded, so no command,
+/// chunk delta or journal row is written.
+fn apply_previews<B: GeometryBackend + Send + Sync + 'static>(
+    mut previews: MessageReader<LudifexPreview>,
+    world: Res<LudifexWorld>,
+    shared: Res<SharedEvaluator<B>>,
+    existing: Query<Entity, With<LudifexPreview>>,
+    mut meshes: ResMut<Assets<BevyMesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+) {
+    for preview in previews.read() {
+        for entity in &existing {
+            commands.entity(entity).despawn();
+        }
+        let mut draft = world.0.clone();
+        let node = match apply(&mut draft, preview.command.clone()) {
+            Ok(
+                CommandOutcome::Root(node)
+                | CommandOutcome::Edited(node)
+                | CommandOutcome::Cut(node)
+                | CommandOutcome::Attached(node)
+                | CommandOutcome::Decorated(node),
+            ) => node,
+            Ok(_) => continue,
+            Err(error) => {
+                warn!(%error, "ludifex preview refused");
+                continue;
+            }
+        };
+        let Some(tree) = draft.tree(preview.tree) else {
+            continue;
+        };
+        let dag = tree.dag().clone();
+        let mesh = {
+            let mut evaluator = shared.evaluator.lock().expect("evaluator lock");
+            evaluator.mesh(&dag, node, preview.tolerance)
+        };
+        match mesh {
+            Ok(Some(mesh)) => {
+                let handle = meshes.add(to_bevy_mesh(&mesh));
+                let material = materials.add(StandardMaterial::default());
+                commands.spawn((
+                    preview.clone(),
+                    Mesh3d(handle),
+                    MeshMaterial3d(material),
+                    Transform::default(),
+                ));
+            }
+            Ok(None) => {}
+            Err(error) => warn!(%error, "ludifex preview evaluation failed"),
+        }
     }
 }
 

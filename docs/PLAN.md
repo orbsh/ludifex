@@ -302,13 +302,13 @@ Commit: `feat(logic): wasm extension host on the command bus with a shared pack 
 Gate: `cargo test -p ludifex-world` (3 authority + 8 rules + 4 envelope + 14 world + 1 compile-fail), `cargo test -p ludifex-ext` (4 schedule + 7 modules + 4 pack), `cargo test -p ludifex-bevy` (3 passed). The plugin snapshot `LudifexSnapshot { trees, journal_len }` rides `Snapshot<LudifexSnapshot>` with the tick number and serializes through postcard as the logic-extensions snapshot bytes; `LudifexLogic` exposes the installed host (`with_logic`).
 Commit: `feat(world): tick loop and write-domain authority per issuer`.
 
-### Phase 9e — progressive preview resolution on drag (`crates/ludifex-eval`, `crates/ludifex-bevy`) — not started
+### Phase 9e — progressive preview resolution on drag (`crates/ludifex-eval`, `crates/ludifex-bevy`) — landed 2026-12-28
 
-- [ ] 9e.1 Evaluator preview policy: `Tessellation { Draft, Final(f64) }`; draft evaluates with a coarse tolerance and never writes a command, a chunk delta or a journal row.
-- [ ] 9e.2 Bevy: `LudifexPreview { tree, command, tolerance }` message spawns/replaces a preview entity (`LudifexPreview` component, `Mesh3d` only — no collider, not in the world); a settled drag sends one `LudifexEdit` committing the command, the preview entity is despawned and the final mesh swapped in on the node entity.
-- [ ] 9e.3 Tests: `a_preview_evaluates_and_writes_no_command_or_journal_row`; `a_settled_drag_commits_one_command_and_drops_the_preview`; `a_preview_entity_has_no_collider`.
+- [x] 9e.1 Evaluator preview policy: `Tessellation { Draft, Final(f64) }` (`Draft` uses `DRAFT_TOLERANCE = 0.25`; `Evaluator::mesh(dag, root, tessellation)` evaluates and tessellates in one call); draft evaluates against a cloned world and never writes a command, a chunk delta or a journal row. Final edit evaluation uses `Tessellation::Final(plugin tolerance)`.
+- [x] 9e.2 Bevy: `LudifexPreview { tree, command, tolerance: Tessellation }` is both the message and the preview entity component: it spawns/replaces a preview entity (Mesh3d + material, no collider, no `LudifexNode`, not in the world) from a discarded `World` clone; a settled drag sends one `LudifexEdit` committing the command, `apply_edits` despawns the preview entity and the final mesh is swapped in on the node entity.
+- [x] 9e.3 Tests: `a_preview_evaluates_and_writes_no_command_or_journal_row`; `a_settled_drag_commits_one_command_and_drops_the_preview`; `a_preview_entity_has_no_collider`.
 
-Gate: `cargo test -p ludifex-eval` and `cargo test -p ludifex-bevy`.
+Gate: `cargo test -p ludifex-eval` (8 passed) and `cargo test -p ludifex-bevy` (6 passed). `Tree`, `Forest` and `World` derive `Clone` for the preview copy; `LudifexPreview` is registered as a message and used as the preview component.
 Commit: `feat(eval): draft preview tolerance and settle-to-commit in the plugin`.
 
 ### Phase 9f — second authoring backend and reference resolution helpers (`crates/ludifex-kernel`, `crates/ludifex-world/src/sampling.rs`) — not started

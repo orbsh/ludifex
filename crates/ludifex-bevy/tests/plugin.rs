@@ -4,8 +4,10 @@ use bevy::mesh::{Mesh as BevyMesh, Mesh3d, PrimitiveTopology};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use ludifex_bevy::{
-    LudifexChunk, LudifexEdit, LudifexNode, LudifexPlugin, LudifexSnapshot, LudifexWorld,
+    LudifexChunk, LudifexEdit, LudifexNode, LudifexPlugin, LudifexPreview, LudifexSnapshot,
+    LudifexWorld,
 };
+use ludifex_eval::Tessellation;
 use ludifex_ext::{PackId, PackManifest, PackVersion, Snapshot, VersionRange};
 use ludifex_kernel::{
     Bounds, GeometryBackend, KernelError, KernelVersion, Measure, Mesh, Profile2D,
@@ -347,4 +349,182 @@ fn an_extension_command_emitted_in_tick_n_lands_in_the_same_chain() {
     assert!(world.scope(ScopeId(0)).is_some());
     assert_eq!(world.journal().len(), 1);
     assert_eq!(world.journal()[0].issuer, ClientId(5));
+}
+
+fn preview_entities(app: &mut App) -> Vec<Entity> {
+    app.world_mut()
+        .query_filtered::<Entity, With<LudifexPreview>>()
+        .iter(app.world())
+        .collect()
+}
+
+fn resized_cube() -> Op {
+    Op::Primitive(Primitive::Box {
+        size: [2.0, 2.0, 2.0],
+    })
+}
+
+#[test]
+fn a_preview_evaluates_and_writes_no_command_or_journal_row() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let world_tree = app.world().resource::<LudifexWorld>().0.world_tree();
+    {
+        let mut resource = app.world_mut().resource_mut::<LudifexWorld>();
+        spawn_root(&mut resource.0, world_tree, RootOrigin::WorldSeed, cube()).unwrap();
+    }
+    let before = app
+        .world()
+        .resource::<LudifexWorld>()
+        .0
+        .tree(world_tree)
+        .unwrap()
+        .dag()
+        .node(NodeId(0))
+        .unwrap()
+        .hash();
+
+    app.world_mut().write_message(LudifexPreview {
+        tree: world_tree,
+        command: Command::EditNode {
+            tree: world_tree,
+            node: NodeId(0),
+            op: resized_cube(),
+        },
+        tolerance: Tessellation::Draft,
+    });
+    app.update();
+
+    let previews = preview_entities(&mut app);
+    assert_eq!(previews.len(), 1);
+    assert!(app.world().get::<Mesh3d>(previews[0]).is_some());
+    {
+        let world = &app.world().resource::<LudifexWorld>().0;
+        assert!(world.journal().is_empty());
+        assert_eq!(
+            world
+                .tree(world_tree)
+                .unwrap()
+                .dag()
+                .node(NodeId(0))
+                .unwrap()
+                .hash(),
+            before
+        );
+    }
+}
+
+#[test]
+fn a_preview_entity_has_no_collider() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let world_tree = app.world().resource::<LudifexWorld>().0.world_tree();
+    {
+        let mut resource = app.world_mut().resource_mut::<LudifexWorld>();
+        spawn_root(&mut resource.0, world_tree, RootOrigin::WorldSeed, cube()).unwrap();
+    }
+
+    app.world_mut().write_message(LudifexPreview {
+        tree: world_tree,
+        command: Command::EditNode {
+            tree: world_tree,
+            node: NodeId(0),
+            op: resized_cube(),
+        },
+        tolerance: Tessellation::Draft,
+    });
+    app.update();
+
+    let previews = preview_entities(&mut app);
+    assert_eq!(previews.len(), 1);
+    assert!(app.world().get::<Mesh3d>(previews[0]).is_some());
+    assert!(app.world().get::<Collider>(previews[0]).is_none());
+    assert!(app.world().get::<LudifexNode>(previews[0]).is_none());
+}
+
+#[test]
+fn a_settled_drag_commits_one_command_and_drops_the_preview() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let world_tree = app.world().resource::<LudifexWorld>().0.world_tree();
+    {
+        let mut resource = app.world_mut().resource_mut::<LudifexWorld>();
+        spawn_root(&mut resource.0, world_tree, RootOrigin::WorldSeed, cube()).unwrap();
+    }
+    let old_mesh = app
+        .world_mut()
+        .resource_mut::<Assets<BevyMesh>>()
+        .add(BevyMesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        ));
+    let old_material = app
+        .world_mut()
+        .resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial::default());
+    let node_entity = app
+        .world_mut()
+        .spawn((
+            LudifexNode {
+                tree: world_tree,
+                node: NodeId(0),
+            },
+            Mesh3d(old_mesh.clone()),
+            MeshMaterial3d(old_material.clone()),
+        ))
+        .id();
+    let command = Command::EditNode {
+        tree: world_tree,
+        node: NodeId(0),
+        op: resized_cube(),
+    };
+
+    app.world_mut().write_message(LudifexPreview {
+        tree: world_tree,
+        command: command.clone(),
+        tolerance: Tessellation::Draft,
+    });
+    app.update();
+    assert_eq!(preview_entities(&mut app).len(), 1);
+    assert!(
+        app.world()
+            .resource::<LudifexWorld>()
+            .0
+            .journal()
+            .is_empty()
+    );
+
+    app.world_mut().write_message(LudifexEdit {
+        command,
+        tree: world_tree,
+        node: NodeId(0),
+    });
+    for _ in 0..2000 {
+        app.update();
+        if app
+            .world()
+            .get::<Mesh3d>(node_entity)
+            .is_some_and(|mesh| mesh.0 != old_mesh)
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+
+    assert!(preview_entities(&mut app).is_empty());
+    let world = &app.world().resource::<LudifexWorld>().0;
+    assert_eq!(world.journal().len(), 1);
+    assert_eq!(
+        world.journal()[0].command,
+        Command::EditNode {
+            tree: world_tree,
+            node: NodeId(0),
+            op: resized_cube(),
+        }
+    );
+    let swapped = app
+        .world()
+        .get::<Mesh3d>(node_entity)
+        .expect("final mesh swapped");
+    assert_ne!(swapped.0, old_mesh);
 }

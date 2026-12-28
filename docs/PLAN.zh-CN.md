@@ -302,13 +302,13 @@ Commit: `feat(logic): wasm extension host on the command bus with a shared pack 
 Gate: `cargo test -p ludifex-world`（3 authority + 8 rules + 4 envelope + 14 world + 1 compile-fail）、`cargo test -p ludifex-ext`（4 schedule + 7 modules + 4 pack）、`cargo test -p ludifex-bevy`（3 passed）。插件快照 `LudifexSnapshot { trees, journal_len }` 随 `Snapshot<LudifexSnapshot>` 携带 tick 号，经 postcard 序列化为逻辑扩展可读的快照字节；`LudifexLogic` 暴露已安装宿主（`with_logic`）。
 Commit: `feat(world): tick loop and write-domain authority per issuer`。
 
-### Phase 9e — 拖拽时的渐进预览精度（`crates/ludifex-eval`、`crates/ludifex-bevy`）— 未开始
+### Phase 9e — 拖拽时的渐进预览精度（`crates/ludifex-eval`、`crates/ludifex-bevy`）— 已落地 2026-12-28
 
-- [ ] 9e.1 求值器的预览策略：`Tessellation { Draft, Final(f64) }`；draft 用粗公差求值，绝不写命令、区块差量或日志行。
-- [ ] 9e.2 Bevy：`LudifexPreview { tree, command, tolerance }` 消息生成/替换预览实体（`LudifexPreview` 组件，只有 `Mesh3d`——不带 collider，不进世界）；拖拽结束发一条 `LudifexEdit` 提交命令，预览实体被 despawn，节点实体上换上最终网格。
-- [ ] 9e.3 测试：`a_preview_evaluates_and_writes_no_command_or_journal_row`；`a_settled_drag_commits_one_command_and_drops_the_preview`；`a_preview_entity_has_no_collider`。
+- [x] 9e.1 求值器的预览策略：`Tessellation { Draft, Final(f64) }`（`Draft` 用 `DRAFT_TOLERANCE = 0.25`；`Evaluator::mesh(dag, root, tessellation)` 一次完成求值与三角化）；draft 在克隆的世界上求值，绝不写命令、区块差量或日志行。最终编辑求值用 `Tessellation::Final(插件公差)`。
+- [x] 9e.2 Bevy：`LudifexPreview { tree, command, tolerance: Tessellation }` 同时是消息和预览实体组件：它从丢弃的 `World` 克隆生成/替换预览实体（Mesh3d 加材质，无 collider、无 `LudifexNode`、不进世界）；拖拽结束发一条 `LudifexEdit` 提交命令，`apply_edits` 把预览实体 despawn，节点实体上换上最终网格。
+- [x] 9e.3 测试：`a_preview_evaluates_and_writes_no_command_or_journal_row`；`a_settled_drag_commits_one_command_and_drops_the_preview`；`a_preview_entity_has_no_collider`。
 
-Gate: `cargo test -p ludifex-eval` 与 `cargo test -p ludifex-bevy`。
+Gate: `cargo test -p ludifex-eval`（8 passed）与 `cargo test -p ludifex-bevy`（6 passed）。`Tree`、`Forest`、`World` 派生 `Clone` 供预览拷贝；`LudifexPreview` 注册为消息并兼作预览组件。
 Commit: `feat(eval): draft preview tolerance and settle-to-commit in the plugin`。
 
 ### Phase 9f — 第二个作者后端与参考解析辅助（`crates/ludifex-kernel`、`crates/ludifex-world/src/sampling.rs`）— 未开始

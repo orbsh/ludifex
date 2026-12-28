@@ -77,7 +77,7 @@ pub struct PublishReport {
 /// The world: one forest, one material inventory, the recipe table and the
 /// offers. Fields stay private; snapshots are `&World` and `apply` is the only
 /// way to change a tree's DAG.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct World {
     forest: Forest,
     offers: BTreeMap<TargetId, Offer>,

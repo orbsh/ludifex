@@ -10,9 +10,29 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-use ludifex_kernel::{GeometryBackend, KernelError, KernelVersion, Profile2D};
+use ludifex_kernel::{GeometryBackend, KernelError, KernelVersion, Mesh, Profile2D};
 use ludifex_op::{Dag, Decor, Instance, NodeId, Op, SubtreeHash};
 use thiserror::Error;
+
+/// Tessellation policy: a draft preview uses a coarse tolerance and is never
+/// committed to the world; a final mesh uses the caller's tolerance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Tessellation {
+    Draft,
+    Final(f64),
+}
+
+impl Tessellation {
+    /// The coarse tolerance a draft preview tessellates with.
+    pub const DRAFT_TOLERANCE: f64 = 0.25;
+
+    pub fn tolerance(self) -> f64 {
+        match self {
+            Self::Draft => Self::DRAFT_TOLERANCE,
+            Self::Final(tolerance) => tolerance,
+        }
+    }
+}
 
 /// Cache identity: equal subtrees under the same backend build share a record.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -67,6 +87,24 @@ impl<B: GeometryBackend> Evaluator<B> {
 
     pub fn backend(&self) -> &B {
         &self.backend
+    }
+
+    /// Evaluates `root` and tessellates a shape with `tessellation`. Non-shape
+    /// outputs (profiles, decorations, instances) yield `None`.
+    pub fn mesh(
+        &mut self,
+        dag: &Dag,
+        root: NodeId,
+        tessellation: Tessellation,
+    ) -> Result<Option<Mesh>, EvalError> {
+        match self.eval(dag, root)? {
+            EvalOutput::Shape(shape) => self
+                .backend
+                .tessellate(&shape, tessellation.tolerance())
+                .map(Some)
+                .map_err(|source| EvalError::Backend { node: root, source }),
+            EvalOutput::Profile(_) | EvalOutput::Decor(_) | EvalOutput::Instance(_) => Ok(None),
+        }
     }
 
     pub fn cache_len(&self) -> usize {
