@@ -501,6 +501,7 @@ Commit: `fix(world): terrain winding; feat(app): procedural low-poly models`.
 - [x] 25.1 App `ChunkVisibility { radius_chunks: 16, max_distance: 1024 }` covers all 8×8 heightmap chunks (far mountains no longer hidden by default radius 2/128).
 - [x] 25.2 App disables GPU occlusion culling (`with_gpu_occlusion_culling(false)`) for the 64-chunk map / offscreen viewport; heightmap terrain material `cull_mode: None` (double-sided) as defense-in-depth; DistanceFog + render defaults 80..320.
 - [x] 25.3 Gate green (app 10, world heightmap 6, console 8, plugin 27).
+- [x] 25.4 Root cause: triangle pairs shared different diagonals (gap + overlap per cell) in terrain and water; pair them on one diagonal (`[p0,p2,p1]` + `[p0,p3,p2]`, water `[base,base+2,base+1]` + `[base,base+3,base+2]`), add `terrain_and_water_triangle_pairs_tile_each_cell`; gate green (heightmap 7).
 Gate: `nu scripts/gate.nu` all green.
 Commit: `fix(app): full-map terrain visibility, double-sided terrain and lighter fog`.
 

@@ -10,7 +10,7 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0004](0004-evaluation-cache-retention.md) | Evaluation, cache, invalidation, and retention | Accepted 2026-12-16 |
 | [0005](0005-kernel-op-set-and-backend-seam.md) | Kernel op set and the geometry backend seam | Accepted 2026-12-16 (amended 2026-12-28) |
 | [0006](0006-module-extension-architecture-on-bevy.md) | Module extension architecture on Bevy | Accepted 2026-12-19 (amended 2026-12-21) |
-| [0017](0017-terrain-visibility.md) | Terrain visibility: full-map visibility, double-sided sheet, fog range | Accepted 2026-12-29 |
+| [0017](0017-terrain-visibility.md) | Terrain visibility and triangle tiling: full-map visibility, paired diagonals, fog range | Accepted 2026-12-29 |
 | [0016](0016-terrain-normals-and-lowpoly-models.md) | Terrain winding fix and procedural low-poly models | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.md) | Movable, scalable, rotatable render-to-texture viewport frame | Accepted 2026-12-29 |
 | [0014](0014-zoom-free-viewport-and-hud-polish.md) | Wheel zoom, free-viewport manipulation and compact crosshair HUD | Accepted 2026-12-29 |

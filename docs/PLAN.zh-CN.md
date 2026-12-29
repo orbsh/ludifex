@@ -495,6 +495,7 @@ Commit: `fix(world): terrain winding; feat(app): procedural low-poly models`。
 - [x] 25.1 应用设 `ChunkVisibility { radius_chunks: 16, max_distance: 1024 }` 覆盖 8×8 高度场全部区块（远山不再被默认 radius 2/128 隐藏）。
 - [x] 25.2 应用关闭 GPU 遮挡剔除（`with_gpu_occlusion_culling(false)`），适合 64 区块/离屏视口；高度场材质 `cull_mode: None`（双面）兜底；DistanceFog 与渲染默认值 80..320。
 - [x] 25.3 gate 全绿（app 10、world heightmap 6、console 8、plugin 27）。
+- [x] 25.4 根因：三角形对用了不同对角线（每格有缺口且重叠）——地形与水都改成同一对角线配对（地形 `[p0,p2,p1]` + `[p0,p3,p2]`，水 `[base,base+2,base+1]` + `[base,base+3,base+2]`），新增 `terrain_and_water_triangle_pairs_tile_each_cell`；gate 全绿（heightmap 7）。
 Gate: `nu scripts/gate.nu` 全绿。
 Commit: `fix(app): full-map terrain visibility, double-sided terrain and lighter fog`。
 
