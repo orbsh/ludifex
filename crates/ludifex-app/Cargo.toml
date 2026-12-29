@@ -26,8 +26,10 @@ bevy = { workspace = true, features = [
     "keyboard",
     "mouse",
     "multi_threaded",
+    "wayland",
     "x11",
 ] }
 ludifex-bevy = { path = "../ludifex-bevy" }
 ludifex-kernel = { path = "../ludifex-kernel", features = ["mesh-backend"] }
 ludifex-world = { path = "../ludifex-world" }
+winit = { version = "0.30.13", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "rwh_06"] }
