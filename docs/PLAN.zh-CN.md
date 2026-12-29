@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）、Phase 23（可拖动/缩放/旋转视口框）与 Phase 24（地形绕序修复与程序化低多边体模型）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）、Phase 23（可拖动/缩放/旋转视口框）、Phase 24（程序化低多边体模型）与 Phase 25（地形可见性）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -488,6 +488,15 @@ Commit: `feat(app): movable render-to-texture viewport frame`。
 - [x] 24.5 测试：app 10（`plant_variants_are_nonempty_flat_shaded_meshes`、`flat_mesh_orients_faces_by_hint_and_parameters_change_shape`），world heightmap 6，bevy console 8，plugin 27；gate 全绿。
 Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
 Commit: `fix(world): terrain winding; feat(app): procedural low-poly models`。
+
+
+## Phase 25 —— 地形可见性修复 — 已落地 2026-12-29
+
+- [x] 25.1 应用设 `ChunkVisibility { radius_chunks: 16, max_distance: 1024 }` 覆盖 8×8 高度场全部区块（远山不再被默认 radius 2/128 隐藏）。
+- [x] 25.2 应用关闭 GPU 遮挡剔除（`with_gpu_occlusion_culling(false)`），适合 64 区块/离屏视口；高度场材质 `cull_mode: None`（双面）兜底；DistanceFog 与渲染默认值 80..320。
+- [x] 25.3 gate 全绿（app 10、world heightmap 6、console 8、plugin 27）。
+Gate: `nu scripts/gate.nu` 全绿。
+Commit: `fix(app): full-map terrain visibility, double-sided terrain and lighter fog`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (terrain winding fix and procedural low-poly models) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) and Phase 25 (terrain visibility) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -494,6 +494,15 @@ Commit: `feat(app): movable render-to-texture viewport frame`.
 - [x] 24.5 Tests: app 10 (`plant_variants_are_nonempty_flat_shaded_meshes`, `flat_mesh_orients_faces_by_hint_and_parameters_change_shape`), world heightmap 6, bevy console 8, plugin 27; gate green.
 Gate: `nu scripts/gate.nu` all green; `cargo build -p ludifex-app`.
 Commit: `fix(world): terrain winding; feat(app): procedural low-poly models`.
+
+
+## Phase 25 — terrain visibility fix — landed 2026-12-29
+
+- [x] 25.1 App `ChunkVisibility { radius_chunks: 16, max_distance: 1024 }` covers all 8×8 heightmap chunks (far mountains no longer hidden by default radius 2/128).
+- [x] 25.2 App disables GPU occlusion culling (`with_gpu_occlusion_culling(false)`) for the 64-chunk map / offscreen viewport; heightmap terrain material `cull_mode: None` (double-sided) as defense-in-depth; DistanceFog + render defaults 80..320.
+- [x] 25.3 Gate green (app 10, world heightmap 6, console 8, plugin 27).
+Gate: `nu scripts/gate.nu` all green.
+Commit: `fix(app): full-map terrain visibility, double-sided terrain and lighter fog`.
 
 ## Numbers to capture (no optimisation before these exist)
 
