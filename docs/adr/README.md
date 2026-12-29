@@ -10,6 +10,7 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0004](0004-evaluation-cache-retention.md) | Evaluation, cache, invalidation, and retention | Accepted 2026-12-16 |
 | [0005](0005-kernel-op-set-and-backend-seam.md) | Kernel op set and the geometry backend seam | Accepted 2026-12-16 (amended 2026-12-28) |
 | [0006](0006-module-extension-architecture-on-bevy.md) | Module extension architecture on Bevy | Accepted 2026-12-19 (amended 2026-12-21) |
+| [0011](0011-protagonist-and-camera-locks.md) | Protagonist model, RPG/RTS control modes and camera locks | Accepted 2026-12-29 |
 | [0010](0010-console-help-and-child-extensions.md) | Command console, help overlay and induction-shaped child logic extensions | Accepted 2026-12-29 |
 | [0009](0009-mesh-terrain-sculpt-and-roaming-camera.md) | Mesh heightfield terrain, object-scoped tools and roaming camera | Accepted 2026-12-28 |
 | [0008](0008-terrain-chunk-names.md) | Terrain chunk names | Accepted 2026-12-28 |

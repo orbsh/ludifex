@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）与 Phase 19（主角模型、RPG/RTS 模式与相机锁定）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -413,7 +413,7 @@ Commit: `feat(terrain): mesh heightfield dev map, sculpt tools and roaming camer
 - [x] 17.1 应用启用 Bevy UI（`bevy_ui`、`bevy_ui_render`、`bevy_ui_widgets`、`bevy_text`、`bevy_sprite`、`bevy_input_focus`、`bevy_picking`、`ui_picking`、`default_font`），3D 相机加 `IsDefaultUiCamera`。ADR-0010 记录 Bevy UI 0.20 有 `Node`/`BackgroundColor`/`BorderColor`/`BorderRadius`/`BoxShadow`/`Text`/`Button` 但没有 `backdrop-filter`；用半透明面板，真背景模糊留待后续 post-process/UiMaterial。
 - [x] 17.2 `?` 帮助浮层：半透明暗底 + 面板；标签栏 `Keys | Camera | Render | Sculpt | Extensions`；Keys 页用 Bevy UI 画 QWERTY 键盘（每个键标功能，另有鼠标键帽；复用 skiff 布局思路）；左右键/Tab 切标签；Esc/`?` 关闭；`LudifexInputCapture` 打开时阻断世界输入并释放鼠标。
 - [x] 17.3 `:` 命令控制台（`LudifexConsole`，`crates/ludifex-bevy/src/console.rs`）：`execute_console_line` 作用于 `World`、`LudifexCamera`、`SculptTool`、`LudifexRenderSettings`、`LudifexConsole`；命令 `help`、`select chunk/tree/node/clear`、`inspect`、`camera mode|eye`、`tool mode|radius|strength`、`sculpt ...`（写 journal 的 `Command::SculptTerrain`）、`sun`、`ambient`、`fog`、`journal [n]`、`dirty`、`ui help|tab|close`、`ext`、`clear`。配置标签按钮走同一套命令；`sync_render_settings` 把日照/环境光/雾资源同步到灯与相机。
-- [x] 17.4 测试：bevy console 3 个（选择/inspect 拒收、配置命令、雕刻命令 journal）；plugin 26 个（新增子进程扩展 tick 与输入捕获测试）。
+- [x] 17.4 测试：bevy console 3 个（选择/inspect 拒收、配置命令、雕刻命令 journal）；plugin 27 个（新增子进程扩展 tick、输入捕获与视角锁定测试）。
 Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
 Commit: `feat(ui): help overlay with config tabs and command console`。
 
@@ -425,6 +425,17 @@ Commit: `feat(ui): help overlay with config tabs and command console`。
 - [ ] 18.4 后续（未落地）：每 tick 超时/epoch 预算，以及把手写 JSON 行子集换成 async 的 `induction-host` crate。
 Gate: `nu scripts/gate.nu` 全绿（world heightmap 5 + 现有、bevy 26 + console 3、logic wasm + process 3、eval 9、kernel feature 9）。
 Commit: `feat(logic): induction-shaped resident child extension host`。
+
+
+## Phase 19 —— 主角模型、RPG/RTS 模式与相机锁定 — 已落地 2026-12-29
+
+- [x] 19.1 角色：四个低多边形角色（`Hero` 主角 id 0 + `Mira`、`Bran`、`Tess`），圆柱身体/手臂、球头、锥帽；`CharacterActor` 根实体、`SelectionRing` 高亮圆盘；`LudifexCharacters` 资源（`CharacterInfo { id, name, protagonist }`）；第一人称隐藏模型。
+- [x] 19.2 逻辑焦点与跟随相机分开：`LudifexPlayer` 驱动移动/地形夹取；`FollowCamera` 实体（Camera3d）在 PostUpdate 的 TransformSystems::Propagate 前放到 `focus - forward * view_distance`（默认 4.5，0 = 第一人称）。
+- [x] 19.3 `LudifexCamera.control: ControlMode { Rpg, Rts }` + `LudifexConsole.selected_characters`：`mode rpg` 固定主角并开 viewport_lock；`mode rts` 关 viewport_lock，`select character <ids...>` / `select all` / `select clear` 选任意子集（去重、校验）；`inspect` 输出选择；Camera 标签按钮同步这些命令。
+- [x] 19.4 可配置 `viewport_lock`（true 时主角锚点跟随逻辑焦点；false 时角色留原地、相机独立移动）与 `view_lock`（忽略鼠标转视角并把 yaw/pitch 钉在 `locked_yaw`/`locked_pitch`）；`camera lock yaw|pitch <度>` 与 `camera distance <d>` 命令 + Camera 标签按钮。
+- [x] 19.5 测试：app 2 个（`console_ui_systems_have_no_query_conflicts`、`rig_locks_camera_to_protagonist_and_switches_to_free_viewport`）；bevy console 5 个（新增 RPG/RTS 选择与锁定配置 2 个）；bevy plugin 27 个（新增 view_lock 测试）；gate 全绿。
+Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
+Commit: `feat(app): protagonist models, RPG/RTS selection modes and camera locks`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 
