@@ -1632,6 +1632,9 @@ fn sync_heightmap_streaming(
                 metallic: 0.0,
                 perceptual_roughness: 1.0,
                 reflectance: 0.0,
+                // Heightfield terrain is a single-sided sheet; keep both sides
+                // visible so steep/rotated viewing angles never punch holes.
+                cull_mode: None,
                 ..default()
             });
             assets.heightmap_assets.material = Some(material.clone());

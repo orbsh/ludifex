@@ -23,7 +23,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::window::WindowPlugin;
 use ludifex_bevy::{
-    CharacterInfo, LudifexCharacters, LudifexConsole, LudifexPlayer, LudifexPlugin, LudifexWorld,
+    CharacterInfo, ChunkVisibility, LudifexCharacters, LudifexConsole, LudifexPlayer,
+    LudifexPlugin, LudifexWorld,
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
@@ -92,7 +93,7 @@ fn main() {
         }))
         .add_plugins((
             LudifexPlugin::new(MeshBackend::new())
-                .with_gpu_occlusion_culling(true)
+                .with_gpu_occlusion_culling(false)
                 .with_process_logic(build_process_logic()),
             LudifexUiPlugin,
             selection::LudifexSelectionPlugin,
@@ -130,7 +131,12 @@ fn setup_scene(
     mut meshes: ResMut<Assets<BevyMesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut visibility: ResMut<ChunkVisibility>,
 ) {
+    // Heightfield showcase map is 8x8 chunks; cover the whole map so far
+    // mountains are never distance-culled into transparent sky.
+    visibility.radius_chunks = 16;
+    visibility.max_distance = 1024.0;
     let map = HeightMap::dev(seed.0);
     let spawn_x = 64.0f32;
     let spawn_z = 104.0f32;

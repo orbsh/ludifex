@@ -146,8 +146,8 @@ impl Default for LudifexRenderSettings {
         Self {
             sun_illuminance: 6_500.0,
             ambient_brightness: 120.0,
-            fog_start: 64.0,
-            fog_end: 160.0,
+            fog_start: 80.0,
+            fog_end: 320.0,
         }
     }
 }
