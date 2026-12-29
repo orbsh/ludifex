@@ -1,0 +1,77 @@
+//! Target sampling for player-view references: a point on a target surface,
+//! with the target's normal and tangent, and the plane offset used to resolve
+//! reference placements (ADR-0002, Phase 9f).
+//!
+//! `TerrainChunk` targets lie on the horizontal plane at the chunk's origin;
+//! `WallSegment` targets lie on the vertical wall plane there. A chunk id is
+//! decoded as two 32-bit grid coordinates (x in the low half, z in the high
+//! half) scaled by [`CHUNK_SIZE`].
+
+use crate::chunk::ChunkId;
+use crate::conduit::{TargetId, TargetKind};
+use crate::world::World;
+
+/// The world-space side length of one terrain chunk.
+pub const CHUNK_SIZE: f64 = 16.0;
+
+/// One sampled point on a target: the point and its local frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetSample {
+    pub point: [f64; 3],
+    pub normal: [f64; 3],
+    pub tangent: [f64; 3],
+}
+
+impl TargetSample {
+    /// The second in-plane axis, completing a right-handed frame.
+    pub fn bitangent(&self) -> [f64; 3] {
+        cross(self.normal, self.tangent)
+    }
+}
+
+/// Moves a sample by a 2D offset in the target's tangent plane. The result
+/// stays on the target plane (its displacement is perpendicular to the normal).
+pub fn offset_2d(sample: &TargetSample, offset: [f64; 2]) -> [f64; 3] {
+    let bitangent = sample.bitangent();
+    [
+        sample.point[0] + sample.tangent[0] * offset[0] + bitangent[0] * offset[1],
+        sample.point[1] + sample.tangent[1] * offset[0] + bitangent[1] * offset[1],
+        sample.point[2] + sample.tangent[2] * offset[0] + bitangent[2] * offset[1],
+    ]
+}
+
+fn chunk_origin(chunk: ChunkId) -> [f64; 3] {
+    let x = (chunk.0 & 0xffff_ffff) as u32 as f64;
+    let z = ((chunk.0 >> 32) & 0xffff_ffff) as u32 as f64;
+    [x * CHUNK_SIZE, 0.0, z * CHUNK_SIZE]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+impl World {
+    /// Samples `target` at a 2D plane coordinate. Only `TerrainChunk` and
+    /// `WallSegment` targets have a plane to sample; other targets return `None`.
+    pub fn sample_target(&self, target: TargetId, at: [f64; 2]) -> Option<TargetSample> {
+        let offer = self.offer_at(target)?;
+        let (normal, tangent) = match offer.kind {
+            TargetKind::TerrainChunk => ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+            TargetKind::WallSegment => ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+            TargetKind::Feature { .. } | TargetKind::Anchor { .. } => return None,
+        };
+        let base = TargetSample {
+            point: chunk_origin(offer.chunk),
+            normal,
+            tangent,
+        };
+        Some(TargetSample {
+            point: offset_2d(&base, at),
+            ..base
+        })
+    }
+}

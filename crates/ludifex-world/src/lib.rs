@@ -18,6 +18,7 @@ mod conduit;
 mod envelope;
 mod reaction;
 mod root;
+mod sampling;
 mod scope;
 mod tree;
 mod world;
@@ -37,6 +38,7 @@ pub use envelope::{
 };
 pub use reaction::{EvaluationPoint, Modifier, Reaction, ReactionTable, Rule, Verdict};
 pub use root::{BlueprintId, MaterialId, Recipe, RootOrigin, SpawnRefusal, spawn_root};
+pub use sampling::{CHUNK_SIZE, TargetSample, offset_2d};
 pub use scope::{Aabb, ModuleName, Scope, ScopeId, ScopeKind, Tag, Tags};
 pub use tree::{Anchor, Forest, Transform, Tree, TreeId, TreeKind, TreeMode};
 pub use world::{Degradation, PublishReport, World, WorldError};

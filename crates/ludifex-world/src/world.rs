@@ -45,6 +45,8 @@ pub enum WorldError {
     },
     #[error("target {0:?} names no node")]
     TargetHasNoNode(TargetId),
+    #[error("target {0:?} cannot be sampled")]
+    UnsampledTarget(TargetId),
     #[error("target {target:?} has no anchor named {anchor:?}")]
     UnknownAnchor { target: TargetId, anchor: String },
     #[error("node {0:?} is not an instance")]

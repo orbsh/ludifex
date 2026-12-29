@@ -4,7 +4,7 @@
 
 分层、可扩展的沙盒引擎：底子是增强版 Minecraft 式方块沙盒，上面叠加可插拔的玩法模块——格斗、军营、建造、魔法、重型火力、载具——组合成不同的游戏；领域选定其范围内启用的模块与规则。编辑器是游戏的一部分。这些文档里的 `world tree` 只指模型的数据结构（森林里物品树旁边的那棵世界树），不是产品。
 
-**状态：pre-alpha。Phase 0a、0、1、2、2.5、3、4、5、6、7、8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9e 已落地；9f（mesh authoring 后端）尚未开始；Phase 10（性能路线，ADR-0007）已记录但尚未开始。** 实施顺序见 [docs/PLAN.md](docs/PLAN.zh-CN.md)；裁决见 [docs/adr/](docs/adr/README.zh-CN.md)。
+**状态：pre-alpha。Phase 0a、0、1、2、2.5、3、4、5、6、7、8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f 已落地；Phase 10（性能路线，ADR-0007）已记录但尚未开始。** 实施顺序见 [docs/PLAN.md](docs/PLAN.zh-CN.md)；裁决见 [docs/adr/](docs/adr/README.zh-CN.md)。
 
 ## 形态
 
@@ -22,7 +22,7 @@ world tree ── instance node ── item tree (workshop / author / import)
 
 - `crates/ludifex-ext` — 模块扩展契约：清单、选择解析、内核 schedule 集合、命令发件箱与快照句柄
 - `crates/ludifex-op` — op IR、算子 DAG、子树哈希、锚点
-- `crates/ludifex-kernel` — 几何后端 trait 与适配器
+- `crates/ludifex-kernel` — 几何后端 trait 与适配器、boolmesh mesh authoring 后端
 - `crates/ludifex-eval` — 求值器、缓存、失效
 - `crates/ludifex-store` — okm 里的森林
 - `crates/ludifex-world` — 树、根起源、权限、参考、区块差量
