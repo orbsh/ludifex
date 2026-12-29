@@ -5,6 +5,7 @@
 //!
 //! Run with `cargo run -p ludifex-app -- [seed]`.
 
+mod lock_hud;
 mod selection;
 mod ui;
 
@@ -55,6 +56,7 @@ pub(crate) struct CharacterSpawn {
     pub body: [f32; 3],
     pub hat: [f32; 3],
     pub yaw: f32,
+    pub can_fly: bool,
 }
 
 fn main() {
@@ -81,6 +83,7 @@ fn main() {
                 .with_process_logic(build_process_logic()),
             LudifexUiPlugin,
             selection::LudifexSelectionPlugin,
+            lock_hud::LudifexLockHudPlugin,
         ))
         .add_systems(Startup, setup_scene)
         .add_systems(
@@ -131,6 +134,7 @@ fn setup_scene(
         body: [0.20, 0.45, 0.72],
         hat: [0.13, 0.18, 0.30],
         yaw: 0.0,
+        can_fly: true,
     }];
     for (index, (x, z, body, hat)) in companion_specs.into_iter().enumerate() {
         spawn_list.push(CharacterSpawn {
@@ -141,6 +145,7 @@ fn setup_scene(
             body,
             hat,
             yaw: index as f32 * 0.7,
+            can_fly: index == 2,
         });
     }
     world.0.set_heightmap(map);
@@ -151,6 +156,7 @@ fn setup_scene(
             id: spawn.id,
             name: spawn.name.to_string(),
             protagonist: spawn.protagonist,
+            can_fly: spawn.can_fly,
         })
         .collect();
     console.selected_characters = vec![0];

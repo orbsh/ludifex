@@ -1,6 +1,7 @@
 use ludifex_bevy::{
-    CharacterInfo, ConsoleContext, ControlMode, HelpTab, LudifexCamera, LudifexCharacters,
-    LudifexConsole, LudifexRenderSettings, SculptTool, Selection, execute_console_line,
+    CharacterInfo, ConsoleContext, ControlMode, HelpTab, LockKind, LudifexCamera,
+    LudifexCharacters, LudifexConsole, LudifexRenderSettings, SculptTool, Selection,
+    execute_console_line, set_character_lock, toggle_lock,
 };
 use ludifex_world::{HeightMap, World, chunk_from_coords};
 
@@ -107,6 +108,14 @@ fn config_commands_edit_camera_tool_and_render_settings() {
     let mut render = LudifexRenderSettings::default();
     let mut console = LudifexConsole::default();
 
+    run(
+        &mut world,
+        &mut camera,
+        &mut tool,
+        &mut render,
+        &mut console,
+        "mode god",
+    );
     run(
         &mut world,
         &mut camera,
@@ -244,16 +253,19 @@ fn rpg_fixes_the_protagonist_and_rts_selects_any_subset() {
                 id: 0,
                 name: "Hero".to_string(),
                 protagonist: true,
+                can_fly: true,
             },
             CharacterInfo {
                 id: 1,
                 name: "Mira".to_string(),
                 protagonist: false,
+                can_fly: false,
             },
             CharacterInfo {
                 id: 2,
                 name: "Bran".to_string(),
                 protagonist: false,
+                can_fly: false,
             },
         ],
     };
@@ -336,4 +348,139 @@ fn viewport_lock_and_view_lock_are_configurable() {
     assert!((camera.locked_pitch.to_degrees() + 30.0).abs() < 1e-3);
     run!("camera distance 7.5");
     assert!((camera.view_distance - 7.5).abs() < 1e-4);
+}
+
+fn rules_characters() -> LudifexCharacters {
+    LudifexCharacters {
+        characters: vec![
+            CharacterInfo {
+                id: 0,
+                name: "Hero".to_string(),
+                protagonist: true,
+                can_fly: true,
+            },
+            CharacterInfo {
+                id: 1,
+                name: "Mira".to_string(),
+                protagonist: false,
+                can_fly: false,
+            },
+            CharacterInfo {
+                id: 2,
+                name: "Bran".to_string(),
+                protagonist: false,
+                can_fly: false,
+            },
+        ],
+    }
+}
+
+#[test]
+fn lock_toggles_follow_god_rts_and_unit_flight_rules() {
+    let characters = rules_characters();
+    let mut camera = LudifexCamera::default();
+    let mut console = LudifexConsole {
+        selected_characters: vec![1, 2],
+        ..Default::default()
+    };
+
+    // RPG: character lock toggles; enabling it snaps selection to protagonist.
+    assert!(toggle_lock(LockKind::Character, &mut camera, &characters, &mut console).is_ok());
+    assert!(!camera.character_lock);
+    assert!(toggle_lock(LockKind::Character, &mut camera, &characters, &mut console).is_ok());
+    assert!(camera.character_lock);
+    assert_eq!(console.selected_characters, vec![0]);
+
+    assert!(toggle_lock(LockKind::View, &mut camera, &characters, &mut console).is_ok());
+    assert!(camera.view_lock);
+    assert!(toggle_lock(LockKind::Viewport, &mut camera, &characters, &mut console).is_ok());
+    assert!(!camera.viewport_lock);
+
+    // RPG flight follows the protagonist's ability (Hero can fly).
+    assert!(toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console).is_ok());
+    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Fly);
+    assert!(toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console).is_ok());
+    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Roam);
+
+    // Unlocked RPG selection: ground-only Mira cannot toggle flight.
+    camera.character_lock = false;
+    console.selected_characters = vec![1];
+    let refused = toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console)
+        .expect_err("ground-only unit cannot fly");
+    assert!(refused.contains("cannot fly"), "{refused}");
+    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Roam);
+
+    // RTS: character-lock toggles are refused; flight uses selected units.
+    camera.control = ControlMode::Rts;
+    camera.character_lock = false;
+    let refused = toggle_lock(LockKind::Character, &mut camera, &characters, &mut console)
+        .expect_err("rts refuses character lock");
+    assert!(refused.contains("rts does not allow"), "{refused}");
+    assert!(set_character_lock(&mut camera, &characters, &mut console, true).is_err());
+    assert!(!camera.character_lock);
+    let refused = toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console)
+        .expect_err("Mira is ground-only");
+    assert!(refused.contains("cannot fly"), "{refused}");
+    console.selected_characters = vec![0];
+    assert!(toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console).is_ok());
+    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Fly);
+    assert!(toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console).is_ok());
+    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Roam);
+
+    // God: everything toggles regardless of selection/ability.
+    camera.control = ControlMode::God;
+    console.selected_characters = vec![1];
+    assert!(toggle_lock(LockKind::Character, &mut camera, &characters, &mut console).is_ok());
+    assert!(camera.character_lock);
+    assert_eq!(console.selected_characters, vec![0]);
+    console.selected_characters = vec![1];
+    assert!(toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console).is_ok());
+    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Fly);
+}
+
+#[test]
+fn console_mode_god_and_lock_commands_follow_rules() {
+    let mut world = World::new();
+    let mut camera = LudifexCamera::default();
+    let mut tool = SculptTool::default();
+    let mut render = LudifexRenderSettings::default();
+    let mut console = LudifexConsole::default();
+    let characters = rules_characters();
+    macro_rules! run {
+        ($line:expr) => {{
+            let mut ctx = ConsoleContext {
+                world: &mut world,
+                camera: &mut camera,
+                tool: &mut tool,
+                render: &mut render,
+                characters: &characters,
+                console: &mut console,
+            };
+            execute_console_line(&mut ctx, $line)
+        }};
+    }
+    assert!(run!("camera character_lock off").contains("character_lock"));
+    assert!(!camera.character_lock);
+    assert!(run!("select character 2 1").contains("selected characters"));
+    assert_eq!(console.selected_characters, vec![2, 1]);
+    assert!(run!("camera character_lock on").contains("character_lock"));
+    assert_eq!(console.selected_characters, vec![0]);
+    let reply = run!("mode rts");
+    assert!(reply.contains("mode = rts"), "{reply}");
+    assert!(!camera.character_lock);
+    let reply = run!("camera character_lock on");
+    assert!(reply.contains("rts does not allow"), "{reply}");
+    assert!(run!("select character 1").contains("selected characters"));
+    let reply = run!("camera flight fly");
+    assert!(reply.contains("cannot fly"), "{reply}");
+    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Roam);
+    assert!(run!("select character 0").contains("selected characters"));
+    assert!(run!("camera flight fly").contains("camera mode = fly"));
+    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Fly);
+    let reply = run!("mode god");
+    assert!(reply.contains("mode = god"), "{reply}");
+    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Fly);
+    let reply = run!("camera character_lock on");
+    assert!(reply.contains("camera character_lock = true"), "{reply}");
+    assert!(camera.character_lock);
 }

@@ -275,6 +275,8 @@ pub enum CameraMode {
 pub enum ControlMode {
     Rpg,
     Rts,
+    /// Editor/observer mode: every lock and flight/ground state is toggleable.
+    God,
 }
 
 impl ControlMode {
@@ -282,6 +284,7 @@ impl ControlMode {
         match text.to_ascii_lowercase().as_str() {
             "rpg" | "adventure" | "single" => Some(ControlMode::Rpg),
             "rts" | "strategy" | "multi" => Some(ControlMode::Rts),
+            "god" | "edit" | "free" | "godmode" => Some(ControlMode::God),
             _ => None,
         }
     }
@@ -293,6 +296,8 @@ pub struct CharacterInfo {
     pub id: u32,
     pub name: String,
     pub protagonist: bool,
+    /// Whether the unit itself can enter the flight/ground mode.
+    pub can_fly: bool,
 }
 
 /// Characters registered for selection/debug commands (rendered by the app).
@@ -316,6 +321,10 @@ impl LudifexCharacters {
     pub fn get(&self, id: u32) -> Option<&CharacterInfo> {
         self.characters.iter().find(|character| character.id == id)
     }
+
+    pub fn can_fly(&self, id: u32) -> bool {
+        self.get(id).is_some_and(|character| character.can_fly)
+    }
 }
 
 /// Configurable camera rig: movement mode, framing anchor, view lock and the
@@ -327,6 +336,9 @@ pub struct LudifexCamera {
     /// Camera viewport/framing is anchored to the protagonist (true) or the
     /// camera focus moves independently of characters (false).
     pub viewport_lock: bool,
+    /// Selection is fixed to the protagonist (RPG default); RTS ignores this
+    /// lock and God mode may toggle it.
+    pub character_lock: bool,
     /// Camera orientation is pinned to `locked_yaw`/`locked_pitch`; mouse look
     /// is ignored while true.
     pub view_lock: bool,
@@ -343,6 +355,7 @@ impl Default for LudifexCamera {
             mode: CameraMode::Roam,
             eye_height: 1.7,
             viewport_lock: true,
+            character_lock: true,
             view_lock: false,
             locked_yaw: 0.0,
             locked_pitch: -0.35,
@@ -350,6 +363,102 @@ impl Default for LudifexCamera {
             control: ControlMode::Rpg,
         }
     }
+}
+
+/// The four lock/flight states toggled by F with modifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockKind {
+    View,
+    Viewport,
+    Character,
+    Flight,
+}
+
+/// Toggle one lock via the F hotkey family, applying game-mode rules.
+///
+/// God mode: every lock toggles freely. Game modes:
+/// - RTS refuses character-lock toggles (multi-select stays free).
+/// - RPG allows character lock to toggle (configurable single-protagonist).
+/// - Flight/ground switching requires every selected unit to have `can_fly`
+///   (or the locked protagonist when selection is empty); returning to ground
+///   is always allowed. View/viewport locks toggle freely.
+pub fn toggle_lock(
+    kind: LockKind,
+    camera: &mut LudifexCamera,
+    characters: &LudifexCharacters,
+    console: &mut LudifexConsole,
+) -> Result<String, String> {
+    match kind {
+        LockKind::View => {
+            camera.view_lock = !camera.view_lock;
+            Ok(format!("view_lock = {}", camera.view_lock))
+        }
+        LockKind::Viewport => {
+            camera.viewport_lock = !camera.viewport_lock;
+            Ok(format!("viewport_lock = {}", camera.viewport_lock))
+        }
+        LockKind::Character => {
+            if camera.control == ControlMode::Rts {
+                return Err("rts does not allow toggling character lock".to_string());
+            }
+            let value = !camera.character_lock;
+            set_character_lock(camera, characters, console, value)?;
+            Ok(format!("character_lock = {}", camera.character_lock))
+        }
+        LockKind::Flight => {
+            let target = match camera.mode {
+                CameraMode::Roam => CameraMode::Fly,
+                CameraMode::Fly => CameraMode::Roam,
+            };
+            set_flight_mode(camera, characters, console, target)?;
+            Ok(format!("flight mode = {:?}", camera.mode))
+        }
+    }
+}
+
+pub fn set_character_lock(
+    camera: &mut LudifexCamera,
+    characters: &LudifexCharacters,
+    console: &mut LudifexConsole,
+    value: bool,
+) -> Result<(), String> {
+    if camera.control == ControlMode::Rts && value != camera.character_lock {
+        return Err("rts does not allow toggling character lock".to_string());
+    }
+    camera.character_lock = value;
+    if value {
+        let protagonist = characters.protagonist().unwrap_or(0);
+        console.selected_characters = vec![protagonist];
+    }
+    Ok(())
+}
+
+pub fn set_flight_mode(
+    camera: &mut LudifexCamera,
+    characters: &LudifexCharacters,
+    console: &LudifexConsole,
+    target: CameraMode,
+) -> Result<(), String> {
+    if camera.control != ControlMode::God && target == CameraMode::Fly {
+        let selected: Vec<u32> = if console.selected_characters.is_empty() && camera.character_lock
+        {
+            characters.protagonist().into_iter().collect()
+        } else {
+            console.selected_characters.clone()
+        };
+        if selected.is_empty() {
+            return Err("no character selected; cannot toggle flight".to_string());
+        }
+        if let Some(id) = selected.iter().find(|id| !characters.can_fly(**id)) {
+            let name = characters
+                .get(*id)
+                .map(|character| character.name.as_str())
+                .unwrap_or("unknown");
+            return Err(format!("character {id} ({name}) cannot fly"));
+        }
+    }
+    camera.mode = target;
+    Ok(())
 }
 
 /// Active sculpt brush for heightfield terrain.

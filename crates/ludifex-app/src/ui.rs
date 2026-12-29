@@ -6,6 +6,7 @@
 //! needs a custom post-process or a UiMaterial sampling the view texture.
 
 use bevy::input::ButtonState;
+use bevy::input::InputSystems;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::picking::hover::Hovered;
@@ -13,8 +14,9 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 use bevy::window::{CursorGrabMode, CursorOptions};
 use ludifex_bevy::{
-    CameraMode, ConsoleContext, HelpTab, LudifexCamera, LudifexCharacters, LudifexConsole,
-    LudifexInputCapture, LudifexRenderSettings, LudifexWorld, SculptTool, execute_console_line,
+    ConsoleContext, ControlMode, HelpTab, LockKind, LudifexCamera, LudifexCharacters,
+    LudifexConsole, LudifexInputCapture, LudifexRenderSettings, LudifexWorld, SculptTool,
+    execute_console_line, toggle_lock,
 };
 
 #[derive(Component)]
@@ -41,7 +43,10 @@ impl Plugin for LudifexUiPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(CursorPreference { locked: true })
             .add_systems(Startup, spawn_console_ui)
-            .add_systems(PreUpdate, (handle_ui_keys, sync_input_capture).chain())
+            .add_systems(
+                PreUpdate,
+                (handle_ui_keys.after(InputSystems), sync_input_capture).chain(),
+            )
             .add_systems(
                 Update,
                 (
@@ -71,7 +76,7 @@ fn sync_cursor(
     if console.help_open || console.open {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
-    } else if camera_cfg.control == ludifex_bevy::ControlMode::Rts {
+    } else if camera_cfg.control == ControlMode::Rts {
         // RTS click/box selection needs a visible free pointer.
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
@@ -108,6 +113,7 @@ fn sync_render_settings(
 #[allow(clippy::too_many_arguments)]
 fn handle_ui_keys(
     mut keyboard: MessageReader<KeyboardInput>,
+    keys: Res<ButtonInput<KeyCode>>,
     mut console: ResMut<LudifexConsole>,
     mut cursor: ResMut<CursorPreference>,
     mut camera: ResMut<LudifexCamera>,
@@ -183,10 +189,23 @@ fn handle_ui_keys(
             console.help_open = false;
             console.revision = console.revision.wrapping_add(1);
         } else if event.key_code == KeyCode::KeyF {
-            camera.mode = match camera.mode {
-                CameraMode::Roam => CameraMode::Fly,
-                CameraMode::Fly => CameraMode::Roam,
+            let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+            let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+            let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
+            let kind = if ctrl && shift {
+                LockKind::Flight
+            } else if ctrl {
+                LockKind::Character
+            } else if alt {
+                LockKind::Viewport
+            } else {
+                LockKind::View
             };
+            let reply = match toggle_lock(kind, &mut camera, &characters, &mut console) {
+                Ok(reply) | Err(reply) => reply,
+            };
+            console.log(reply);
+            console.revision = console.revision.wrapping_add(1);
         } else if event.key_code == KeyCode::Escape {
             cursor.locked = !cursor.locked;
         }
@@ -333,7 +352,7 @@ fn keyboard_rows() -> Vec<Vec<KeyDef>> {
             key("A", MOVE, "left"),
             key("S", MOVE, "back"),
             key("D", MOVE, "right"),
-            key("F", CAMERA, "roam/fly"),
+            key("F", CAMERA, "locks"),
             key("G", NEUTRAL, ""),
             key("H", NEUTRAL, ""),
             key("J", NEUTRAL, ""),
@@ -645,7 +664,7 @@ fn spawn_keys_tab(parent: &mut ChildSpawnerCommands) {
                 });
             }
             body.spawn((
-                Text::new("WASD move · F roam/fly · 1-4 sculpt · ? help · : command line · Esc release cursor\nRPG: LMB sculpts terrain · RTS: click character / drag box to select (Shift adds), free pointer, view locked by default"),
+                Text::new("F lock view · Alt+F lock viewport · Ctrl+F lock character · Ctrl+Shift+F flight/ground\nWASD move · 1-4 sculpt · ? help · : command line · Esc release cursor\nRPG: LMB sculpts terrain · RTS: click character / drag box (Shift adds) · God: all locks toggleable"),
                 TextFont {
                     font_size: FontSize::Px(11.5),
                     ..default()
@@ -756,7 +775,7 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
     spawn_tab_heading(
         parent,
         "Camera",
-        "RPG fixes the protagonist (viewport locked); RTS keeps the camera viewport free and multi-selects characters",
+        "F view · Alt+F viewport · Ctrl+F character · Ctrl+Shift+F flight/ground · God toggles all; RTS refuses character lock; game flight follows unit ability",
     );
     parent
         .spawn(Node {
@@ -770,7 +789,20 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
                 body,
                 "control scheme",
                 format!("{:?}", camera.control),
-                &[("RPG", "mode rpg"), ("RTS", "mode rts")],
+                &[
+                    ("RPG", "mode rpg"),
+                    ("RTS", "mode rts"),
+                    ("God", "mode god"),
+                ],
+            );
+            spawn_config_row(
+                body,
+                "character lock",
+                format!("{}", camera.character_lock),
+                &[
+                    ("On", "camera character_lock on"),
+                    ("Off", "camera character_lock off"),
+                ],
             );
             spawn_config_row(
                 body,
@@ -817,10 +849,14 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
             );
             spawn_config_row(
                 body,
-                "move mode / eye",
-                format!("{:?} / {:.2}", camera.mode, camera.eye_height),
-                &[("Roam", "camera mode roam"), ("Fly", "camera mode fly")],
+                "flight / ground",
+                format!("{:?}", camera.mode),
+                &[
+                    ("Ground", "camera flight ground"),
+                    ("Fly", "camera flight fly"),
+                ],
             );
+            spawn_config_row(body, "eye height", format!("{:.2}", camera.eye_height), &[]);
         });
 }
 
