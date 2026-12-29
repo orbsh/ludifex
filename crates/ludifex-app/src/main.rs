@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+mod creature;
 mod humanoid;
 mod lock_hud;
 mod lowpoly;
@@ -73,6 +74,8 @@ pub(crate) enum CharacterModel {
     Humanoid,
     /// Algorithm-generated symmetric wooden artist's mannequin (comparison).
     WoodenMannequin,
+    /// Algorithm-generated quadruped deer (same spec generator as the models).
+    Deer,
 }
 
 pub(crate) struct CharacterSpawn {
@@ -200,6 +203,17 @@ fn setup_scene(
         model: CharacterModel::WoodenMannequin,
         position: [compare_x, map.height_at(compare_x, compare_z), compare_z],
         yaw: 0.25,
+        can_fly: false,
+    });
+    // Example animal built from the same data-driven spec generator.
+    let (deer_x, deer_z) = (63.0f32, 102.8f32);
+    spawn_list.push(CharacterSpawn {
+        id: 5,
+        name: "Doe",
+        protagonist: false,
+        model: CharacterModel::Deer,
+        position: [deer_x, map.height_at(deer_x, deer_z), deer_z],
+        yaw: 1.15,
         can_fly: false,
     });
     world.0.set_heightmap(map);
@@ -436,6 +450,15 @@ fn spawn_characters(
                 meshes,
                 materials,
                 wooden::generate_wooden_mannequin()
+                    .parts
+                    .into_iter()
+                    .map(|part| (part.mesh, part.color, part.roughness))
+                    .collect(),
+            ),
+            CharacterModel::Deer => register_parts(
+                meshes,
+                materials,
+                wooden::generate_deer()
                     .parts
                     .into_iter()
                     .map(|part| (part.mesh, part.color, part.roughness))

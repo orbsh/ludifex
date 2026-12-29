@@ -61,7 +61,7 @@ pub(crate) struct TreeParams {
     pub conifer_tiers: usize,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct FlatMesh {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
@@ -133,6 +133,23 @@ impl FlatMesh {
         }
         for normal in &mut self.normals {
             *normal = rotation.mul_vec3(Vec3::from_array(*normal)).to_array();
+        }
+    }
+
+    /// Mirrors the mesh across the X=0 plane, reversing triangle winding so
+    /// face normals keep pointing outward.
+    pub(crate) fn mirror_x(&mut self) {
+        for position in &mut self.positions {
+            position[0] = -position[0];
+        }
+        for normal in &mut self.normals {
+            normal[0] = -normal[0];
+        }
+        for triangle in self.positions.as_chunks_mut::<3>().0 {
+            triangle.swap(1, 2);
+        }
+        for triangle in self.normals.as_chunks_mut::<3>().0 {
+            triangle.swap(1, 2);
         }
     }
 

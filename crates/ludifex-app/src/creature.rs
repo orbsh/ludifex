@@ -1,0 +1,278 @@
+//! Data-driven low-poly creature generator.
+//!
+//! A `CreatureSpec` is plain data: bones with parent attachment, direction,
+//! length, a radius-profile curve, side count, band count and optional joint
+//! ball. The same builder makes humanoids, wooden mannequins and other animals
+//! by changing the spec, not the algorithm. Geometry is symmetric, flat-shaded
+//! and free of random jitter or random ring phase.
+
+use std::collections::HashMap;
+
+use bevy::mesh::Mesh as BevyMesh;
+use bevy::prelude::*;
+
+use crate::lowpoly::{self, FlatMesh};
+
+pub(crate) type Rgb = (f32, f32, f32);
+
+pub(crate) struct MaterialSpec {
+    pub rgb: Rgb,
+    pub roughness: f32,
+}
+
+pub(crate) struct JointSpec {
+    pub radius: f32,
+    pub material: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Side {
+    /// One bone on the center line.
+    Center,
+    /// Two mirrored bones generated from one entry.
+    Both,
+}
+
+pub(crate) struct BoneSpec {
+    pub name: &'static str,
+    pub parent: Option<&'static str>,
+    pub side: Side,
+    /// Start position of a root bone (ignored when `parent` is set).
+    pub origin: Vec3,
+    /// Where on the parent bone to attach: 0 = base, 1 = tip.
+    pub parent_attach: f32,
+    /// Offset from the attachment point (x is mirrored for `Side::Both`).
+    pub offset: Vec3,
+    /// Bone axis direction in creature space (x is mirrored for `Side::Both`).
+    pub direction: Vec3,
+    pub length: f32,
+    /// Radius control points along the bone from base to tip; interpolated
+    /// with a Catmull-Rom curve, so changing these values changes the shape.
+    pub radii: &'static [f32],
+    pub sides: usize,
+    pub bands: usize,
+    /// Cross-section scaling for local X and Z before orientation.
+    pub width_scale: f32,
+    pub depth_scale: f32,
+    pub material: usize,
+    /// Optional ball joint at the bone base.
+    pub joint: Option<JointSpec>,
+}
+
+pub(crate) struct CreatureSpec {
+    pub materials: &'static [MaterialSpec],
+    pub bones: &'static [BoneSpec],
+}
+
+pub(crate) struct ModelPart {
+    pub mesh: BevyMesh,
+    pub color: Color,
+    pub roughness: f32,
+}
+
+pub(crate) struct GeneratedModel {
+    pub parts: Vec<ModelPart>,
+}
+
+#[derive(Clone, Copy)]
+struct BoneInfo {
+    start: Vec3,
+    direction: Vec3,
+    length: f32,
+}
+
+fn sample_radius(radii: &[f32], t: f32) -> f32 {
+    if radii.is_empty() {
+        return 0.05;
+    }
+    if radii.len() == 1 {
+        return radii[0];
+    }
+    let pos = t.clamp(0.0, 1.0) * (radii.len() - 1) as f32;
+    let index = (pos.floor() as usize).min(radii.len() - 2);
+    let frac = pos - index as f32;
+    let p0 = radii[index.saturating_sub(1)];
+    let p1 = radii[index];
+    let p2 = radii[(index + 1).min(radii.len() - 1)];
+    let p3 = radii[(index + 2).min(radii.len() - 1)];
+    let value = 0.5
+        * ((2.0 * p1)
+            + (-p0 + p2) * frac
+            + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * frac * frac
+            + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * frac * frac * frac);
+    value.max(0.002)
+}
+
+/// Builds a closed, flat-shaded tube with a data-driven radius curve.
+fn build_tube(bone: &BoneSpec) -> FlatMesh {
+    let mut sides = bone.sides.max(4);
+    if sides % 2 == 1 {
+        sides += 1;
+    }
+    let bands = bone.bands.max(1);
+    let length = bone.length.max(0.001);
+    let mut rings: Vec<(Vec<Vec3>, Vec3)> = Vec::with_capacity(bands + 1);
+    for band in 0..=bands {
+        let t = band as f32 / bands as f32;
+        let radius = sample_radius(bone.radii, t);
+        let center = Vec3::new(0.0, length * t, 0.0);
+        let mut points = Vec::with_capacity(sides);
+        for side in 0..sides {
+            let angle = std::f32::consts::TAU * side as f32 / sides as f32;
+            points.push(
+                center
+                    + Vec3::new(
+                        angle.cos() * radius * bone.width_scale,
+                        0.0,
+                        angle.sin() * radius * bone.depth_scale,
+                    ),
+            );
+        }
+        rings.push((points, center));
+    }
+    let mut mesh = FlatMesh::default();
+    for pair in rings.windows(2) {
+        let (lower, lower_center) = &pair[0];
+        let (upper, upper_center) = &pair[1];
+        let axis_mid = (*lower_center + *upper_center) * 0.5;
+        for side in 0..sides {
+            let next = (side + 1) % sides;
+            let a = lower[side];
+            let b = lower[next];
+            let c = upper[next];
+            let d = upper[side];
+            let mut hint = (a + b + c + d) * 0.25 - axis_mid;
+            hint.y = 0.0;
+            if hint.length_squared() < 1e-8 {
+                hint = Vec3::X;
+            }
+            mesh.triangle(a, b, c, hint);
+            mesh.triangle(a, c, d, hint);
+        }
+    }
+    if let Some((top, center)) = rings.last() {
+        let apex = *center + Vec3::Y * (length * 0.015).max(0.001);
+        for side in 0..sides {
+            let next = (side + 1) % sides;
+            mesh.triangle(top[side], top[next], apex, Vec3::Y);
+        }
+    }
+    if let Some((bottom, center)) = rings.first() {
+        for side in 0..sides {
+            let next = (side + 1) % sides;
+            mesh.triangle(bottom[side], bottom[next], *center, Vec3::NEG_Y);
+        }
+    }
+    mesh
+}
+
+fn oriented_mesh(bone: &BoneSpec, start: Vec3, direction: Vec3) -> FlatMesh {
+    let mut mesh = build_tube(bone);
+    let rotation = Quat::from_rotation_arc(Vec3::Y, direction.normalize_or_zero());
+    mesh.rotate(rotation);
+    mesh.translate(start);
+    mesh
+}
+
+fn add_joint(mesh: &mut FlatMesh, center: Vec3, radius: f32) {
+    lowpoly::add_blob(mesh, center, Vec3::splat(radius), 0, 0, 0.0, 0.0);
+}
+
+fn placement(
+    bone: &BoneSpec,
+    sign: i8,
+    side_by_name: &HashMap<&'static str, Side>,
+    infos: &HashMap<(&'static str, i8), BoneInfo>,
+) -> (Vec3, Vec3) {
+    let start = if let Some(parent_name) = bone.parent {
+        let parent_side = side_by_name
+            .get(parent_name)
+            .copied()
+            .unwrap_or(Side::Center);
+        let parent_sign = if parent_side == Side::Both { sign } else { 0 };
+        let parent = infos
+            .get(&(parent_name, parent_sign))
+            .copied()
+            .expect("parent bone must be defined before child");
+        let attachment = parent.start + parent.direction * (parent.length * bone.parent_attach);
+        let offset = if bone.side == Side::Both {
+            Vec3::new(bone.offset.x * sign as f32, bone.offset.y, bone.offset.z)
+        } else {
+            bone.offset
+        };
+        attachment + offset
+    } else if bone.side == Side::Both {
+        Vec3::new(bone.origin.x * sign as f32, bone.origin.y, bone.origin.z)
+    } else {
+        bone.origin
+    };
+    let direction = if bone.side == Side::Both {
+        Vec3::new(
+            bone.direction.x * sign as f32,
+            bone.direction.y,
+            bone.direction.z,
+        )
+    } else {
+        bone.direction
+    };
+    (start, direction.normalize_or_zero())
+}
+
+/// Instantiates a `CreatureSpec`: every bone contributes a tube mesh to its
+/// material bucket; optional joints become low-poly balls. `Side::Both` bones
+/// build the positive-X version and append an exact X-mirrored copy.
+pub(crate) fn generate(spec: &CreatureSpec) -> GeneratedModel {
+    let side_by_name: HashMap<&'static str, Side> = spec
+        .bones
+        .iter()
+        .map(|bone| (bone.name, bone.side))
+        .collect();
+    let mut meshes: Vec<FlatMesh> = spec.materials.iter().map(|_| FlatMesh::default()).collect();
+    let mut infos: HashMap<(&'static str, i8), BoneInfo> = HashMap::new();
+
+    for bone in spec.bones {
+        let signs: &[i8] = match bone.side {
+            Side::Center => &[0],
+            Side::Both => &[1, -1],
+        };
+        for &sign in signs {
+            let (start, direction) = placement(bone, sign, &side_by_name, &infos);
+            infos.insert(
+                (bone.name, sign),
+                BoneInfo {
+                    start,
+                    direction,
+                    length: bone.length,
+                },
+            );
+            let mesh = if sign < 0 {
+                // Build the positive side directly and mirror it, so paired
+                // limbs are exact mirror images regardless of curve or basis.
+                let (positive_start, positive_direction) =
+                    placement(bone, 1, &side_by_name, &infos);
+                let mut mesh = oriented_mesh(bone, positive_start, positive_direction);
+                mesh.mirror_x();
+                mesh
+            } else {
+                oriented_mesh(bone, start, direction)
+            };
+            meshes[bone.material].append(mesh);
+            if let Some(joint) = &bone.joint {
+                add_joint(&mut meshes[joint.material], start, joint.radius);
+            }
+        }
+    }
+
+    GeneratedModel {
+        parts: spec
+            .materials
+            .iter()
+            .zip(meshes)
+            .map(|(material, mesh)| ModelPart {
+                mesh: mesh.into_bevy(),
+                color: Color::srgb(material.rgb.0, material.rgb.1, material.rgb.2),
+                roughness: material.roughness,
+            })
+            .collect(),
+    }
+}

@@ -1,187 +1,459 @@
-//! Algorithm-generated wooden artist's mannequin.
+//! Data-driven low-poly model specs.
 //!
-//! This is the procedural counterpart to the downloaded CC0 rigged mannequin
-//! GLB (used by the protagonist): symmetric low-poly pale-wood segments with
-//! dark walnut ball joints, 8-sided limbs in 4 horizontal bands, no jitter and
-//! no random phases. About 1,300 triangles total.
+//! Both the wooden artist's mannequin and an example animal (deer) are plain
+//! `CreatureSpec` data consumed by `creature::generate`. Adjusting a limb's
+//! `length`, its `radii` control curve, `width_scale`/`depth_scale`, side or
+//! band counts changes the model without touching the generator.
 
-use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
 
-use crate::lowpoly::{self, FlatMesh, LimbParams};
+use crate::creature::{
+    self, BoneSpec, CreatureSpec, GeneratedModel, JointSpec, MaterialSpec, Side,
+};
 
-pub(crate) struct WoodenPart {
-    pub mesh: BevyMesh,
-    pub color: Color,
-    pub roughness: f32,
-}
+pub(crate) type WoodenModel = GeneratedModel;
 
-pub(crate) struct WoodenModel {
-    pub parts: Vec<WoodenPart>,
-}
+const WOOD_MATERIALS: &[MaterialSpec] = &[
+    MaterialSpec {
+        rgb: (0.80, 0.67, 0.48),
+        roughness: 0.82,
+    },
+    MaterialSpec {
+        rgb: (0.27, 0.17, 0.10),
+        roughness: 0.66,
+    },
+];
 
-type Rgb = (f32, f32, f32);
-const WOOD: Rgb = (0.80, 0.67, 0.48);
-const WALNUT: Rgb = (0.27, 0.17, 0.10);
+/// Artist's wooden mannequin (~1.8 m): pale wood segments with a radius curve
+/// per bone and dark walnut ball joints at waist, neck, shoulders, elbows,
+/// wrists, hips, knees and ankles. Long limb segments use 8 sides × 4 bands.
+const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
+    materials: WOOD_MATERIALS,
+    bones: &[
+        // Pelvis root: y 0.88..1.06, narrow bottom, wide hips near the top.
+        BoneSpec {
+            name: "pelvis",
+            parent: None,
+            side: Side::Center,
+            origin: Vec3::new(0.0, 0.88, 0.0),
+            parent_attach: 0.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::Y,
+            length: 0.18,
+            radii: &[0.095, 0.135, 0.150, 0.115],
+            sides: 10,
+            bands: 3,
+            width_scale: 1.12,
+            depth_scale: 0.80,
+            material: 0,
+            joint: None,
+        },
+        // Waist ball sits visibly between pelvis and narrow torso base.
+        BoneSpec {
+            name: "torso",
+            parent: Some("pelvis"),
+            side: Side::Center,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::Y,
+            length: 0.38,
+            radii: &[0.082, 0.105, 0.158, 0.165, 0.120],
+            sides: 10,
+            bands: 4,
+            width_scale: 1.18,
+            depth_scale: 0.72,
+            material: 0,
+            joint: Some(JointSpec {
+                radius: 0.078,
+                material: 1,
+            }),
+        },
+        BoneSpec {
+            name: "neck",
+            parent: Some("torso"),
+            side: Side::Center,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::Y,
+            length: 0.06,
+            radii: &[0.043, 0.040],
+            sides: 8,
+            bands: 1,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            material: 0,
+            joint: Some(JointSpec {
+                radius: 0.048,
+                material: 1,
+            }),
+        },
+        // Faceless egg head with a smooth Catmull-Rom radius curve.
+        BoneSpec {
+            name: "head",
+            parent: Some("neck"),
+            side: Side::Center,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::Y,
+            length: 0.28,
+            radii: &[0.045, 0.080, 0.105, 0.098, 0.060],
+            sides: 10,
+            bands: 4,
+            width_scale: 1.0,
+            depth_scale: 0.95,
+            material: 0,
+            joint: None,
+        },
+        // Arms: shoulder, elbow and wrist balls stay larger than segment ends.
+        BoneSpec {
+            name: "upper_arm",
+            parent: Some("torso"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 0.90,
+            offset: Vec3::new(0.198, 0.0, 0.0),
+            direction: Vec3::new(0.07, -1.0, 0.0),
+            length: 0.27,
+            radii: &[0.052, 0.062, 0.060, 0.052],
+            sides: 8,
+            bands: 4,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            material: 0,
+            joint: Some(JointSpec {
+                radius: 0.064,
+                material: 1,
+            }),
+        },
+        BoneSpec {
+            name: "forearm",
+            parent: Some("upper_arm"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::new(0.006, 0.0, 0.0),
+            direction: Vec3::new(0.05, -1.0, 0.0),
+            length: 0.24,
+            radii: &[0.038, 0.048, 0.046, 0.040],
+            sides: 8,
+            bands: 4,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            material: 0,
+            joint: Some(JointSpec {
+                radius: 0.050,
+                material: 1,
+            }),
+        },
+        BoneSpec {
+            name: "hand",
+            parent: Some("forearm"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::new(0.02, -1.0, 0.0),
+            length: 0.115,
+            radii: &[0.026, 0.038, 0.044, 0.028],
+            sides: 6,
+            bands: 2,
+            width_scale: 1.0,
+            depth_scale: 0.55,
+            material: 0,
+            joint: Some(JointSpec {
+                radius: 0.036,
+                material: 1,
+            }),
+        },
+        // Legs: 8-sided thigh/calf with four bands; angled foot reaches ground.
+        BoneSpec {
+            name: "thigh",
+            parent: Some("pelvis"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 0.12,
+            offset: Vec3::new(0.098, 0.0, 0.0),
+            direction: Vec3::new(0.02, -1.0, 0.0),
+            length: 0.39,
+            radii: &[0.065, 0.080, 0.078, 0.062],
+            sides: 8,
+            bands: 4,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            material: 0,
+            joint: Some(JointSpec {
+                radius: 0.082,
+                material: 1,
+            }),
+        },
+        BoneSpec {
+            name: "calf",
+            parent: Some("thigh"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::new(0.0, -1.0, 0.0),
+            length: 0.37,
+            radii: &[0.040, 0.056, 0.064, 0.050],
+            sides: 8,
+            bands: 4,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            material: 0,
+            joint: Some(JointSpec {
+                radius: 0.062,
+                material: 1,
+            }),
+        },
+        BoneSpec {
+            name: "foot",
+            parent: Some("calf"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::new(0.0, -0.72, -0.69),
+            length: 0.18,
+            radii: &[0.040, 0.052, 0.048, 0.030],
+            sides: 6,
+            bands: 2,
+            width_scale: 1.05,
+            depth_scale: 0.90,
+            material: 0,
+            joint: Some(JointSpec {
+                radius: 0.044,
+                material: 1,
+            }),
+        },
+    ],
+};
 
-fn build_limb(
-    sides: usize,
-    height: f32,
-    base_radius: f32,
-    top_radius: f32,
-    bulge: f32,
-    rings: usize,
-    centered: bool,
-) -> FlatMesh {
-    lowpoly::limb_flat(&LimbParams {
-        seed: 0,
-        sides,
-        height,
-        base_radius,
-        top_radius,
-        bulge,
-        bend: [0.0, 0.0],
-        rings,
-        centered,
-        jitter: 0.0,
-        twist_phase: Some(0.0),
-    })
-}
+const DEER_MATERIALS: &[MaterialSpec] = &[
+    MaterialSpec {
+        rgb: (0.42, 0.28, 0.17),
+        roughness: 0.90,
+    },
+    MaterialSpec {
+        rgb: (0.76, 0.67, 0.52),
+        roughness: 0.90,
+    },
+    MaterialSpec {
+        rgb: (0.18, 0.14, 0.11),
+        roughness: 0.80,
+    },
+];
 
-fn blob(mesh: &mut FlatMesh, center: Vec3, scale: Vec3, lobe: u64) {
-    lowpoly::add_blob(mesh, center, scale, 0, lobe, 0.0, 0.0);
-}
+/// Example quadruped built with the exact same spec/generator as the mannequin:
+/// body forward -Z, head/neck/tail/ears and four jointed legs.
+const DEER: CreatureSpec = CreatureSpec {
+    materials: DEER_MATERIALS,
+    bones: &[
+        BoneSpec {
+            name: "torso",
+            parent: None,
+            side: Side::Center,
+            origin: Vec3::new(0.0, 0.86, -0.40),
+            parent_attach: 0.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::new(0.0, 0.0, 1.0),
+            length: 0.82,
+            radii: &[0.11, 0.18, 0.23, 0.22, 0.15],
+            sides: 10,
+            bands: 4,
+            width_scale: 0.84,
+            depth_scale: 1.0,
+            material: 0,
+            joint: None,
+        },
+        BoneSpec {
+            name: "neck",
+            parent: Some("torso"),
+            side: Side::Center,
+            origin: Vec3::ZERO,
+            parent_attach: 0.06,
+            offset: Vec3::new(0.0, 0.10, 0.0),
+            direction: Vec3::new(0.0, 0.45, -1.0),
+            length: 0.32,
+            radii: &[0.10, 0.085, 0.075, 0.070],
+            sides: 8,
+            bands: 3,
+            width_scale: 0.90,
+            depth_scale: 1.0,
+            material: 0,
+            joint: None,
+        },
+        BoneSpec {
+            name: "head",
+            parent: Some("neck"),
+            side: Side::Center,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::new(0.0, -0.15, -1.0),
+            length: 0.27,
+            radii: &[0.06, 0.09, 0.105, 0.085, 0.045],
+            sides: 10,
+            bands: 3,
+            width_scale: 0.90,
+            depth_scale: 1.0,
+            material: 0,
+            joint: None,
+        },
+        BoneSpec {
+            name: "ear",
+            parent: Some("head"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 0.25,
+            offset: Vec3::new(0.065, 0.055, 0.0),
+            direction: Vec3::new(0.55, 1.0, 0.1),
+            length: 0.14,
+            radii: &[0.022, 0.042, 0.030, 0.012],
+            sides: 6,
+            bands: 1,
+            width_scale: 0.70,
+            depth_scale: 1.0,
+            material: 0,
+            joint: None,
+        },
+        BoneSpec {
+            name: "tail",
+            parent: Some("torso"),
+            side: Side::Center,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::new(0.0, 0.04, 0.0),
+            direction: Vec3::new(0.0, 0.55, 1.0),
+            length: 0.20,
+            radii: &[0.025, 0.050, 0.045, 0.018],
+            sides: 6,
+            bands: 2,
+            width_scale: 0.90,
+            depth_scale: 1.0,
+            material: 1,
+            joint: None,
+        },
+        BoneSpec {
+            name: "front_upper",
+            parent: Some("torso"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 0.18,
+            offset: Vec3::new(0.11, -0.08, 0.0),
+            direction: Vec3::new(0.0, -1.0, 0.0),
+            length: 0.36,
+            radii: &[0.038, 0.055, 0.050, 0.042],
+            sides: 8,
+            bands: 2,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            material: 0,
+            joint: None,
+        },
+        BoneSpec {
+            name: "front_lower",
+            parent: Some("front_upper"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::new(0.0, -1.0, 0.0),
+            length: 0.33,
+            radii: &[0.028, 0.038, 0.032, 0.022],
+            sides: 8,
+            bands: 2,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            material: 0,
+            joint: None,
+        },
+        BoneSpec {
+            name: "front_hoof",
+            parent: Some("front_lower"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::new(0.0, -1.0, -0.15),
+            length: 0.07,
+            radii: &[0.030, 0.036, 0.028],
+            sides: 6,
+            bands: 1,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            material: 2,
+            joint: None,
+        },
+        BoneSpec {
+            name: "back_upper",
+            parent: Some("torso"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 0.82,
+            offset: Vec3::new(0.115, -0.08, 0.0),
+            direction: Vec3::new(0.0, -1.0, 0.0),
+            length: 0.38,
+            radii: &[0.045, 0.065, 0.060, 0.045],
+            sides: 8,
+            bands: 2,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            material: 0,
+            joint: None,
+        },
+        BoneSpec {
+            name: "back_lower",
+            parent: Some("back_upper"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::new(0.0, -1.0, 0.0),
+            length: 0.33,
+            radii: &[0.030, 0.042, 0.035, 0.022],
+            sides: 8,
+            bands: 2,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            material: 0,
+            joint: None,
+        },
+        BoneSpec {
+            name: "back_hoof",
+            parent: Some("back_lower"),
+            side: Side::Both,
+            origin: Vec3::ZERO,
+            parent_attach: 1.0,
+            offset: Vec3::ZERO,
+            direction: Vec3::new(0.0, -1.0, -0.15),
+            length: 0.07,
+            radii: &[0.032, 0.038, 0.030],
+            sides: 6,
+            bands: 1,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            material: 2,
+            joint: None,
+        },
+    ],
+};
 
-/// Builds one symmetric low-poly wooden artist's mannequin (~1.8 m).
 pub(crate) fn generate_wooden_mannequin() -> WoodenModel {
-    let mut wood = FlatMesh::default();
-    let mut walnut = FlatMesh::default();
+    creature::generate(&WOODEN_MANNEQUIN)
+}
 
-    // Head: faceted egg, no facial features.
-    let mut head = build_limb(8, 0.26, 0.082, 0.082, 0.18, 4, false);
-    head.scale(Vec3::new(1.10, 1.0, 1.0));
-    head.translate(Vec3::new(0.0, 1.53, 0.0));
-    wood.append(head);
-
-    // Chest/waist torso block.
-    let mut torso = build_limb(8, 0.34, 0.135, 0.190, 0.08, 4, false);
-    torso.scale(Vec3::new(1.32, 1.0, 0.78));
-    torso.translate(Vec3::new(0.0, 1.15, 0.0));
-    wood.append(torso);
-
-    // Pelvis block.
-    let mut pelvis = build_limb(8, 0.18, 0.135, 0.148, 0.03, 2, false);
-    pelvis.scale(Vec3::new(1.25, 1.0, 0.82));
-    pelvis.translate(Vec3::new(0.0, 0.94, 0.0));
-    wood.append(pelvis);
-
-    // Waist, neck and shoulder ball joints.
-    blob(
-        &mut walnut,
-        Vec3::new(0.0, 1.135, 0.0),
-        Vec3::new(0.086, 0.080, 0.078),
-        1,
-    );
-    blob(
-        &mut walnut,
-        Vec3::new(0.0, 1.500, 0.0),
-        Vec3::new(0.055, 0.055, 0.055),
-        2,
-    );
-    for side in [-1.0f32, 1.0] {
-        blob(
-            &mut walnut,
-            Vec3::new(side * 0.262, 1.435, 0.0),
-            Vec3::splat(0.074),
-            if side > 0.0 { 4 } else { 3 },
-        );
-    }
-
-    // Arms: upper arm, forearm, hand; four 8-sided bands per long segment.
-    for side in [-1.0f32, 1.0] {
-        let mut upper = build_limb(8, 0.26, 0.058, 0.070, 0.03, 4, false);
-        upper.translate(Vec3::new(side * 0.278, 1.14, 0.0));
-        wood.append(upper);
-
-        let mut forearm = build_limb(8, 0.23, 0.045, 0.058, 0.03, 4, false);
-        forearm.translate(Vec3::new(side * 0.286, 0.86, 0.0));
-        wood.append(forearm);
-
-        let mut hand = build_limb(6, 0.115, 0.030, 0.046, 0.10, 2, false);
-        hand.scale(Vec3::new(1.0, 1.0, 0.58));
-        hand.translate(Vec3::new(side * 0.290, 0.700, -0.005));
-        wood.append(hand);
-
-        blob(
-            &mut walnut,
-            Vec3::new(side * 0.280, 1.110, 0.0),
-            Vec3::splat(0.056),
-            if side > 0.0 { 6 } else { 5 },
-        );
-        blob(
-            &mut walnut,
-            Vec3::new(side * 0.287, 0.845, 0.0),
-            Vec3::splat(0.043),
-            if side > 0.0 { 8 } else { 7 },
-        );
-    }
-
-    // Legs: thigh, calf, foot; hips/knees/ankles are ball joints.
-    for side in [-1.0f32, 1.0] {
-        let mut thigh = build_limb(8, 0.37, 0.068, 0.092, 0.04, 4, false);
-        thigh.translate(Vec3::new(side * 0.105, 0.57, 0.0));
-        wood.append(thigh);
-
-        let mut calf = build_limb(8, 0.37, 0.050, 0.078, 0.04, 4, false);
-        calf.translate(Vec3::new(side * 0.105, 0.15, 0.0));
-        wood.append(calf);
-
-        blob(
-            &mut wood,
-            Vec3::new(side * 0.105, 0.045, -0.035),
-            Vec3::new(0.070, 0.045, 0.135),
-            if side > 0.0 { 10 } else { 9 },
-        );
-
-        blob(
-            &mut walnut,
-            Vec3::new(side * 0.105, 0.975, 0.0),
-            Vec3::splat(0.085),
-            if side > 0.0 { 12 } else { 11 },
-        );
-        blob(
-            &mut walnut,
-            Vec3::new(side * 0.105, 0.545, 0.0),
-            Vec3::splat(0.072),
-            if side > 0.0 { 14 } else { 13 },
-        );
-        blob(
-            &mut walnut,
-            Vec3::new(side * 0.105, 0.115, 0.0),
-            Vec3::splat(0.052),
-            if side > 0.0 { 16 } else { 15 },
-        );
-    }
-
-    WoodenModel {
-        parts: vec![
-            WoodenPart {
-                mesh: wood.into_bevy(),
-                color: Color::srgb(WOOD.0, WOOD.1, WOOD.2),
-                roughness: 0.82,
-            },
-            WoodenPart {
-                mesh: walnut.into_bevy(),
-                color: Color::srgb(WALNUT.0, WALNUT.1, WALNUT.2),
-                roughness: 0.66,
-            },
-        ],
-    }
+pub(crate) fn generate_deer() -> WoodenModel {
+    creature::generate(&DEER)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::mesh::Mesh as BevyMesh;
     use bevy::mesh::VertexAttributeValues;
 
     fn positions(mesh: &BevyMesh) -> Vec<Vec3> {
@@ -193,10 +465,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn wooden_mannequin_is_symmetric_lowpoly_with_joint_parts() {
-        let model = generate_wooden_mannequin();
-        assert_eq!(model.parts.len(), 2, "wood and walnut parts");
+    fn check_model(model: &GeneratedModel, min_tris: usize, max_tris: usize) -> (Vec3, Vec3) {
         let mut min = Vec3::splat(f32::MAX);
         let mut max = Vec3::splat(f32::MIN);
         let mut vertices = 0usize;
@@ -221,16 +490,39 @@ mod tests {
         }
         let triangles = vertices / 3;
         assert!(
-            (900..=1700).contains(&triangles),
-            "mannequin triangle budget ~1000: got {triangles}"
+            (min_tris..=max_tris).contains(&triangles),
+            "triangle budget {min_tris}..{max_tris}: got {triangles}"
         );
-        assert!((1.75..=1.85).contains(&max.y), "height: {}", max.y);
-        assert!(min.y.abs() < 0.03, "feet at ground: {}", min.y);
         assert!(
             (min.x + max.x).abs() < 0.002,
             "left-right symmetry: {} vs {}",
             min.x,
             max.x
+        );
+        (min, max)
+    }
+
+    #[test]
+    fn wooden_mannequin_is_data_driven_symmetric_lowpoly() {
+        let model = generate_wooden_mannequin();
+        assert_eq!(model.parts.len(), 2, "wood and walnut parts");
+        let (min, max) = check_model(&model, 900, 1400);
+        assert!((1.75..=1.85).contains(&max.y), "height: {}", max.y);
+        assert!(min.y.abs() < 0.03, "feet at ground: {}", min.y);
+    }
+
+    #[test]
+    fn deer_uses_the_same_generator_and_spec_data() {
+        let model = generate_deer();
+        assert_eq!(model.parts.len(), 3, "brown, cream tail and dark hooves");
+        let (min, max) = check_model(&model, 650, 1000);
+        assert!(min.y.abs() < 0.06, "hooves near ground: {}", min.y);
+        assert!((1.1..=1.5).contains(&max.y), "deer height: {}", max.y);
+        assert!(
+            max.z > 0.3 && min.z < -0.9,
+            "deer length: {}..{}",
+            min.z,
+            max.z
         );
     }
 }
