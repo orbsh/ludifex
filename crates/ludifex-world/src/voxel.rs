@@ -4,7 +4,7 @@
 use ludifex_kernel::Mesh;
 
 /// A dense regular grid of solid/empty voxels.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VoxelChunk {
     pub dims: [usize; 3],
     solid: Vec<bool>,
@@ -35,6 +35,18 @@ impl VoxelChunk {
 
     pub fn fill(&mut self, solid: bool) {
         self.solid.fill(solid);
+    }
+
+    /// Local bounds of the chunk's voxel box, scaled by `voxel_size`.
+    pub fn bounds(&self, voxel_size: f64) -> ([f64; 3], [f64; 3]) {
+        (
+            [0.0, 0.0, 0.0],
+            [
+                self.dims[0] as f64 * voxel_size,
+                self.dims[1] as f64 * voxel_size,
+                self.dims[2] as f64 * voxel_size,
+            ],
+        )
     }
 
     /// Greedy-meshes the exposed faces. Coplanar exposed faces of the same

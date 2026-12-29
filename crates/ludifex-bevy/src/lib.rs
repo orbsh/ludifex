@@ -14,7 +14,9 @@
 //! `LudifexPreview` message evaluates a draft mesh against a discarded copy of
 //! the world (coarse `Tessellation::Draft`) and never writes the world.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use avian3d::prelude::Collider;
@@ -33,8 +35,8 @@ use ludifex_kernel::{GeometryBackend, Mesh as KernelMesh};
 use ludifex_logic::LogicHost;
 use ludifex_op::{NodeId, Op, SubtreeHash};
 use ludifex_world::{
-    CHUNK_SIZE, ChunkId, ColliderSink, Command, CommandOutcome, Envelope, TreeId, World, apply,
-    apply_from, chunk_of_point, chunk_origin, visible_chunks,
+    CHUNK_SIZE, ChunkId, ColliderSink, Command, CommandOutcome, Envelope, TreeId, VoxelChunk,
+    World, apply, apply_from, chunk_of_point, chunk_origin, hlod_proxy_mesh, visible_chunks,
 };
 
 /// A tree of the ludifex world attached to this entity.
@@ -110,6 +112,73 @@ impl ChunkVisibility {
     pub fn is_visible(&self, chunk: ChunkId) -> bool {
         !self.culling_enabled() || self.visible.contains(&chunk)
     }
+}
+
+/// Chunk streaming configuration: which world voxel chunks are streamed as
+/// entities around the view origin, when they switch to the merged HLOD proxy
+/// box and when they are unloaded from the scene (world voxels stay intact).
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct ChunkStreaming {
+    pub load_radius_chunks: u32,
+    pub lod_distance: f64,
+    pub unload_distance: f64,
+    pub voxel_size: f64,
+}
+
+impl Default for ChunkStreaming {
+    fn default() -> Self {
+        Self {
+            load_radius_chunks: 4,
+            lod_distance: 64.0,
+            unload_distance: 128.0,
+            voxel_size: 1.0,
+        }
+    }
+}
+
+/// Which representation a streamed chunk entity currently carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChunkLodTier {
+    Full,
+    Proxy,
+}
+
+/// Marks a chunk entity spawned by the streaming system for a world voxel
+/// chunk; it also carries [`LudifexChunk`] so visibility/collider systems see it.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamedChunk {
+    pub chunk: ChunkId,
+    pub tier: ChunkLodTier,
+    pub version: u64,
+}
+
+#[derive(Resource, Default)]
+struct ChunkStreamAssets {
+    handles: HashMap<(ChunkId, u64, ChunkLodTier), Handle<BevyMesh>>,
+    material: Option<Handle<StandardMaterial>>,
+}
+
+#[derive(SystemParam)]
+struct StreamAssets<'w> {
+    chunk_assets: ResMut<'w, ChunkStreamAssets>,
+    meshes: ResMut<'w, Assets<BevyMesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+}
+
+fn chunk_version(voxels: &VoxelChunk) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    voxels.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn chunk_distance(origin: [f64; 3], chunk: ChunkId) -> f64 {
+    let base = chunk_origin(chunk);
+    let delta = [
+        base[0] + CHUNK_SIZE / 2.0 - origin[0],
+        base[1] + CHUNK_SIZE / 2.0 - origin[1],
+        base[2] + CHUNK_SIZE / 2.0 - origin[2],
+    ];
+    (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt()
 }
 
 /// Enables Bevy's GPU occlusion culling on every [`Camera3d`] when true
@@ -220,6 +289,8 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .insert_resource(Snapshot::new(LudifexSnapshot::default()))
             .insert_resource(LudifexLogic(Arc::clone(&self.logic)))
             .init_resource::<ChunkVisibility>()
+            .init_resource::<ChunkStreaming>()
+            .init_resource::<ChunkStreamAssets>()
             .init_resource::<SharedMeshCache>()
             .insert_resource(GpuOcclusionCulling(self.gpu_occlusion_culling))
             .insert_resource(LudifexLodPolicy(self.lod))
@@ -233,10 +304,12 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .add_systems(
                 Update,
                 (
+                    sync_chunk_streaming,
                     update_chunk_visibility,
                     apply_edits::<B>,
                     apply_previews::<B>,
                     poll_evaluations,
+                    sync_chunk_colliders,
                     install_gpu_occlusion_culling,
                 )
                     .chain(),
@@ -455,10 +528,12 @@ fn poll_evaluations(
                     .insert((Mesh3d(handle), MeshMaterial3d(material)));
                 let mut rebuilt = RebuiltChunks::default();
                 let mesh_for_chunks = mesh.clone();
+                let voxel_chunks: BTreeSet<ChunkId> =
+                    world.0.voxel_chunks().map(|(chunk, _)| chunk).collect();
                 world.0.rebuild_dirty_if(
                     &mut rebuilt,
                     |_| mesh_for_chunks.clone(),
-                    |chunk| visibility.is_visible(chunk),
+                    |chunk| visibility.is_visible(chunk) && !voxel_chunks.contains(&chunk),
                 );
                 for (chunk, chunk_mesh) in rebuilt.0 {
                     let Some(collider) = to_collider(&chunk_mesh) else {
@@ -504,14 +579,7 @@ fn update_chunk_visibility(
         let candidates = visible_chunks(origin_chunk, view.radius_chunks, &view.occluders);
         let mut visible = BTreeSet::new();
         for chunk in candidates {
-            let chunk_origin = chunk_origin(chunk);
-            let delta = [
-                chunk_origin[0] + CHUNK_SIZE / 2.0 - origin[0],
-                chunk_origin[1] + CHUNK_SIZE / 2.0 - origin[1],
-                chunk_origin[2] + CHUNK_SIZE / 2.0 - origin[2],
-            ];
-            let distance = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
-            if view.max_distance <= 0.0 || distance <= view.max_distance {
+            if view.max_distance <= 0.0 || chunk_distance(origin, chunk) <= view.max_distance {
                 visible.insert(chunk);
             }
         }
@@ -535,6 +603,146 @@ fn update_chunk_visibility(
         }
     }
     view.visible = visible;
+}
+
+/// Spawns, updates and unloads chunk entities for world voxel chunks around
+/// the view origin. Full chunks carry the greedy mesh; chunks beyond
+/// `lod_distance` carry the merged HLOD box proxy. Unload removes the scene
+/// entity only; the world's voxel content stays.
+fn sync_chunk_streaming(
+    mut commands: Commands,
+    world: Res<LudifexWorld>,
+    streaming: Res<ChunkStreaming>,
+    view: Res<ChunkVisibility>,
+    mut assets: StreamAssets,
+    existing: Query<(Entity, &StreamedChunk)>,
+) {
+    let mut desired: BTreeMap<ChunkId, (ChunkLodTier, u64)> = BTreeMap::new();
+    for (chunk, voxels) in world.0.voxel_chunks() {
+        let tier = if let Some(origin) = view.origin {
+            let origin_chunk = chunk_of_point(origin);
+            let in_radius =
+                visible_chunks(origin_chunk, streaming.load_radius_chunks, &BTreeSet::new())
+                    .contains(&chunk);
+            let distance = chunk_distance(origin, chunk);
+            if !in_radius || distance > streaming.unload_distance {
+                continue;
+            }
+            if distance > streaming.lod_distance {
+                ChunkLodTier::Proxy
+            } else {
+                ChunkLodTier::Full
+            }
+        } else {
+            ChunkLodTier::Full
+        };
+        desired.insert(chunk, (tier, chunk_version(voxels)));
+    }
+
+    for (entity, streamed) in &existing {
+        if !desired.contains_key(&streamed.chunk) {
+            commands.entity(entity).despawn();
+        }
+    }
+
+    for (chunk, (tier, version)) in desired {
+        let Some(voxels) = world.0.chunk_voxels(chunk) else {
+            continue;
+        };
+        let current = existing
+            .iter()
+            .find(|(_, streamed)| streamed.chunk == chunk);
+        if let Some((_, streamed)) = current
+            && streamed.tier == tier
+            && streamed.version == version
+        {
+            continue;
+        }
+        let key = (chunk, version, tier);
+        let handle = if let Some(handle) = assets.chunk_assets.handles.get(&key) {
+            handle.clone()
+        } else {
+            let mesh = match tier {
+                ChunkLodTier::Full => voxels.greedy_mesh(streaming.voxel_size),
+                ChunkLodTier::Proxy => {
+                    let bounds = voxels.bounds(streaming.voxel_size);
+                    hlod_proxy_mesh(&[bounds])
+                }
+            };
+            let handle = assets.meshes.add(to_bevy_mesh(&mesh));
+            assets.chunk_assets.handles.insert(key, handle.clone());
+            handle
+        };
+        let material = match &assets.chunk_assets.material {
+            Some(material) => material.clone(),
+            None => {
+                let material = assets.materials.add(StandardMaterial::default());
+                assets.chunk_assets.material = Some(material.clone());
+                material
+            }
+        };
+        let origin = chunk_origin(chunk);
+        let transform = Transform::from_xyz(origin[0] as f32, origin[1] as f32, origin[2] as f32);
+        let marker = StreamedChunk {
+            chunk,
+            tier,
+            version,
+        };
+        if let Some((entity, _)) = current {
+            commands.entity(entity).insert((
+                marker,
+                Mesh3d(handle),
+                MeshMaterial3d(material),
+                transform,
+            ));
+        } else {
+            commands.spawn((
+                LudifexChunk { chunk },
+                marker,
+                Mesh3d(handle),
+                MeshMaterial3d(material),
+                transform,
+                Visibility::Inherited,
+            ));
+        }
+    }
+}
+
+/// Rebuilds colliders for visible dirty voxel chunks from their greedy mesh;
+/// hidden chunks stay dirty (the world's `rebuild_dirty_if` re-queues them).
+fn sync_chunk_colliders(
+    mut commands: Commands,
+    mut world: ResMut<LudifexWorld>,
+    visibility: Res<ChunkVisibility>,
+    streaming: Res<ChunkStreaming>,
+    chunks: Query<(Entity, &LudifexChunk)>,
+) {
+    let meshes: BTreeMap<ChunkId, KernelMesh> = world
+        .0
+        .voxel_chunks()
+        .map(|(chunk, voxels)| (chunk, voxels.greedy_mesh(streaming.voxel_size)))
+        .collect();
+    let mut rebuilt = RebuiltChunks::default();
+    world.0.rebuild_dirty_if(
+        &mut rebuilt,
+        |chunk| {
+            meshes
+                .get(&chunk)
+                .cloned()
+                .expect("included chunk has a greedy mesh")
+        },
+        |chunk| visibility.is_visible(chunk) && meshes.contains_key(&chunk),
+    );
+    for (chunk, mesh) in rebuilt.0 {
+        let Some(collider) = to_collider(&mesh) else {
+            continue;
+        };
+        for (entity, marker) in &chunks {
+            if marker.chunk == chunk {
+                commands.entity(entity).insert(collider.clone());
+            }
+        }
+    }
 }
 
 fn install_gpu_occlusion_culling(

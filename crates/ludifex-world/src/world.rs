@@ -18,6 +18,7 @@ use crate::reaction::{Modifier, Reaction, ReactionTable, Verdict};
 use crate::root::{BlueprintId, MaterialId, Recipe, SpawnRefusal};
 use crate::scope::{ModuleName, Scope, ScopeId, Tag, Tags};
 use crate::tree::{Anchor, Forest, Transform, Tree, TreeId, TreeKind, TreeMode};
+use crate::voxel::VoxelChunk;
 
 /// Why a command was refused.
 #[derive(Debug, Error, PartialEq)]
@@ -88,6 +89,7 @@ pub struct World {
     world_tree: TreeId,
     next_tree: u64,
     chunks: BTreeMap<ChunkId, ChunkState>,
+    voxels: BTreeMap<ChunkId, VoxelChunk>,
     dirty: BTreeSet<ChunkId>,
     placements: BTreeMap<(TreeId, NodeId), Placement>,
     journal: Vec<Envelope>,
@@ -112,6 +114,7 @@ impl World {
             world_tree,
             next_tree: 1,
             chunks: BTreeMap::new(),
+            voxels: BTreeMap::new(),
             dirty: BTreeSet::new(),
             placements: BTreeMap::new(),
             journal: Vec::new(),
@@ -347,6 +350,28 @@ impl World {
 
     pub(crate) fn journal_push(&mut self, issuer: ClientId, command: Command) {
         self.journal.push(Envelope { issuer, command });
+    }
+
+    /// Stores a chunk's voxel content and marks the chunk dirty for mesh and
+    /// collider rebuilds. Does not write the journal.
+    pub fn set_chunk_voxels(&mut self, chunk: ChunkId, voxels: VoxelChunk) {
+        self.voxels.insert(chunk, voxels);
+        self.dirty.insert(chunk);
+    }
+
+    pub fn chunk_voxels(&self, chunk: ChunkId) -> Option<&VoxelChunk> {
+        self.voxels.get(&chunk)
+    }
+
+    /// All chunks with voxel content, in chunk-id order.
+    pub fn voxel_chunks(&self) -> impl Iterator<Item = (ChunkId, &VoxelChunk)> + '_ {
+        self.voxels.iter().map(|(id, voxels)| (*id, voxels))
+    }
+
+    /// Unloads a chunk's voxel content; chunk deltas and the journal remain.
+    pub fn unload_chunk(&mut self, chunk: ChunkId) -> bool {
+        self.dirty.remove(&chunk);
+        self.voxels.remove(&chunk).is_some()
     }
 
     /// Rebuilds colliders for the chunks whose delta list changed since the

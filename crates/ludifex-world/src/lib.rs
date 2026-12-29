@@ -16,6 +16,7 @@ mod chunk;
 mod command;
 mod conduit;
 mod envelope;
+mod naming;
 mod reaction;
 mod root;
 mod sampling;
@@ -38,6 +39,7 @@ pub use envelope::{
     ClientId, ENVELOPE_MAGIC, ENVELOPE_VERSION, Envelope, EnvelopeError, decode_envelope,
     encode_envelope,
 };
+pub use naming::{terrain_chunk_from_name, terrain_chunk_name};
 pub use reaction::{EvaluationPoint, Modifier, Reaction, ReactionTable, Rule, Verdict};
 pub use root::{BlueprintId, MaterialId, Recipe, RootOrigin, SpawnRefusal, spawn_root};
 pub use sampling::{CHUNK_SIZE, TargetSample, chunk_of_point, chunk_origin, offset_2d};

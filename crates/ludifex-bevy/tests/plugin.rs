@@ -4,8 +4,8 @@ use bevy::mesh::{Mesh as BevyMesh, Mesh3d, PrimitiveTopology};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use ludifex_bevy::{
-    ChunkVisibility, LudifexChunk, LudifexEdit, LudifexNode, LudifexPlugin, LudifexPreview,
-    LudifexSnapshot, LudifexWorld,
+    ChunkLodTier, ChunkStreaming, ChunkVisibility, LudifexChunk, LudifexEdit, LudifexNode,
+    LudifexPlugin, LudifexPreview, LudifexSnapshot, LudifexWorld, StreamedChunk,
 };
 use ludifex_eval::Tessellation;
 use ludifex_ext::{PackId, PackManifest, PackVersion, Snapshot, VersionRange};
@@ -17,7 +17,7 @@ use ludifex_op::{Axis, BoolOp, NodeId, Op, Plane, Primitive};
 use ludifex_world::{
     Aabb, Affordance, Affordances, ChunkId, ClientId, Command, DecorationKind, Envelope, Offer,
     Region, RootOrigin, Scope, ScopeId, ScopeKind, Tags, TargetId, TargetKind, TreeKind, TreeMode,
-    encode_envelope, spawn_root,
+    VoxelChunk, encode_envelope, spawn_root,
 };
 
 #[derive(Clone)]
@@ -718,4 +718,189 @@ fn equal_subtrees_share_one_mesh_handle() {
         1,
         "one mesh asset for the shared subtree"
     );
+}
+
+fn staircase_chunk() -> VoxelChunk {
+    let mut voxels = VoxelChunk::new([4, 4, 4]);
+    voxels.set(0, 0, 0, true);
+    voxels.set(1, 0, 0, true);
+    voxels.set(1, 1, 0, true);
+    voxels.set(2, 1, 0, true);
+    voxels.set(2, 2, 0, true);
+    voxels
+}
+
+fn triangle_count(mesh: &BevyMesh) -> usize {
+    mesh.indices().map_or(0, |indices| indices.len() / 3)
+}
+
+#[test]
+fn streaming_spawns_greedy_chunk_meshes_around_the_camera() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let chunk = ChunkId(0);
+    {
+        let mut world = app.world_mut().resource_mut::<LudifexWorld>();
+        let mut voxels = VoxelChunk::new([2, 2, 2]);
+        voxels.fill(true);
+        world.0.set_chunk_voxels(chunk, voxels);
+    }
+    {
+        let mut view = app.world_mut().resource_mut::<ChunkVisibility>();
+        view.origin = Some([0.0, 0.0, 0.0]);
+        view.radius_chunks = 4;
+        view.max_distance = 1024.0;
+    }
+    app.update();
+    app.update();
+
+    let mut query = app
+        .world_mut()
+        .query::<(&StreamedChunk, &Mesh3d, &LudifexChunk)>();
+    let entries: Vec<_> = query
+        .iter(app.world())
+        .map(|(streamed, mesh, marker)| (*streamed, mesh.0.clone(), *marker))
+        .collect();
+    assert_eq!(entries.len(), 1);
+    let (streamed, handle, marker) = &entries[0];
+    assert_eq!(streamed.chunk, chunk);
+    assert_eq!(marker.chunk, chunk);
+    assert_eq!(streamed.tier, ChunkLodTier::Full);
+    let meshes = app.world().resource::<Assets<BevyMesh>>();
+    let mesh = meshes.get(handle).expect("chunk mesh asset");
+    assert_eq!(triangle_count(mesh), 12, "a solid box merges to six quads");
+    let mut collider_query = app.world_mut().query::<(&StreamedChunk, &Collider)>();
+    assert!(
+        collider_query
+            .iter(app.world())
+            .any(|(s, _)| s.chunk == chunk),
+        "a visible streamed chunk gets a collider"
+    );
+}
+
+#[test]
+fn a_far_chunk_switches_to_its_hlod_proxy() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    for chunk in [ChunkId(0), ChunkId(1)] {
+        let mut world = app.world_mut().resource_mut::<LudifexWorld>();
+        world.0.set_chunk_voxels(chunk, staircase_chunk());
+    }
+    {
+        let mut streaming = app.world_mut().resource_mut::<ChunkStreaming>();
+        streaming.load_radius_chunks = 4;
+        streaming.lod_distance = 20.0;
+        streaming.unload_distance = 100.0;
+    }
+    {
+        let mut view = app.world_mut().resource_mut::<ChunkVisibility>();
+        view.origin = Some([0.0, 0.0, 0.0]);
+        view.radius_chunks = 4;
+        view.max_distance = 1024.0;
+    }
+    app.update();
+    app.update();
+
+    let mut tiers = std::collections::BTreeMap::new();
+    let mut full_triangles = 0;
+    let mut proxy_triangles = 0;
+    {
+        let mut query = app.world_mut().query::<(&StreamedChunk, &Mesh3d)>();
+        let entries: Vec<_> = query
+            .iter(app.world())
+            .map(|(streamed, mesh)| (streamed.chunk, streamed.tier, mesh.0.clone()))
+            .collect();
+        let meshes = app.world().resource::<Assets<BevyMesh>>();
+        for (chunk, tier, handle) in entries {
+            tiers.insert(chunk, tier);
+            let count = triangle_count(meshes.get(&handle).expect("mesh asset"));
+            match tier {
+                ChunkLodTier::Full => full_triangles = count,
+                ChunkLodTier::Proxy => proxy_triangles = count,
+            }
+        }
+    }
+    assert_eq!(tiers.get(&ChunkId(0)), Some(&ChunkLodTier::Full));
+    assert_eq!(tiers.get(&ChunkId(1)), Some(&ChunkLodTier::Proxy));
+    assert!(
+        full_triangles > 12,
+        "full staircase has more than a box: {full_triangles}"
+    );
+    assert_eq!(proxy_triangles, 12, "the HLOD proxy is one merged box");
+}
+
+#[test]
+fn streaming_unloads_entities_outside_the_view_distance() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let chunk = ChunkId(0);
+    {
+        let mut world = app.world_mut().resource_mut::<LudifexWorld>();
+        world.0.set_chunk_voxels(chunk, staircase_chunk());
+    }
+    {
+        let mut view = app.world_mut().resource_mut::<ChunkVisibility>();
+        view.origin = Some([0.0, 0.0, 0.0]);
+        view.radius_chunks = 4;
+        view.max_distance = 1024.0;
+    }
+    app.update();
+    app.update();
+    {
+        let mut query = app.world_mut().query::<&StreamedChunk>();
+        assert_eq!(query.iter(app.world()).count(), 1);
+    }
+    app.world_mut()
+        .resource_mut::<ChunkStreaming>()
+        .unload_distance = 1.0;
+    app.update();
+    {
+        let mut query = app.world_mut().query::<&StreamedChunk>();
+        assert_eq!(
+            query.iter(app.world()).count(),
+            0,
+            "distant chunk entity unloaded"
+        );
+    }
+    assert!(
+        app.world()
+            .resource::<LudifexWorld>()
+            .0
+            .chunk_voxels(chunk)
+            .is_some(),
+        "streaming unload keeps the world's voxels"
+    );
+}
+
+#[test]
+fn a_hidden_voxel_chunk_skips_its_collider_rebuild() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let chunk = ChunkId(0);
+    {
+        let mut world = app.world_mut().resource_mut::<LudifexWorld>();
+        let mut voxels = VoxelChunk::new([2, 2, 2]);
+        voxels.fill(true);
+        world.0.set_chunk_voxels(chunk, voxels);
+    }
+    app.world_mut()
+        .resource_mut::<ChunkStreaming>()
+        .unload_distance = 1024.0;
+    {
+        let mut view = app.world_mut().resource_mut::<ChunkVisibility>();
+        view.origin = Some([0.0, 0.0, 0.0]);
+        view.radius_chunks = 4;
+        view.max_distance = 1.0;
+    }
+    app.update();
+    app.update();
+    let mut visibility_query = app.world_mut().query::<(&StreamedChunk, &Visibility)>();
+    let hidden: Vec<_> = visibility_query
+        .iter(app.world())
+        .filter(|(streamed, _)| streamed.chunk == chunk)
+        .map(|(_, visibility)| *visibility)
+        .collect();
+    assert_eq!(hidden, vec![Visibility::Hidden]);
+    let mut collider_query = app.world_mut().query::<(&StreamedChunk, &Collider)>();
+    assert_eq!(collider_query.iter(app.world()).count(), 0);
 }
