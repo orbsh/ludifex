@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）、Phase 23（可拖动/缩放/旋转视口框）、Phase 24（程序化低多边体模型）、Phase 25（地形可见性）、Phase 26（CC0 木质人偶 glTF 角色）、Phase 27（算法生成的对称低多边体人形同伴）与 Phase 28（算法生成木质人偶对比模型）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）、Phase 23（可拖动/缩放/旋转视口框）、Phase 24（程序化低多边体模型）、Phase 25（地形可见性）、Phase 26（CC0 木质人偶 glTF 角色）、Phase 27（算法生成的对称低多边体人形同伴）、Phase 28（算法生成木质人偶对比模型）与 Phase 29（数据驱动生物规格生成器：人偶 + 鹿）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -528,6 +528,15 @@ Commit: `feat(app): algorithm-generated symmetric low-poly humanoid companions`�
 - [x] 28.4 Gate 全绿（app 12 个测试；wooden 对称、法线、落地、身高、900–1700 三角形预算）。
 Gate: `nu scripts/gate.nu` 全绿。
 Commit: `feat(app): algorithm-generated wooden mannequin comparison model`。
+
+
+## Phase 29 —— 数据驱动生物规格生成器（人偶 + 鹿）— 已落地 2026-12-29
+
+- [x] 29.1 新增 `creature.rs`：通用 `CreatureSpec` -> 平面着色对称网格；骨骼携带 parent/attach/offset/direction/length/Catmull-Rom radii/sides/bands/缩放/材质/可选 joint/side Both；成对肢体精确 X 镜像。
+- [x] 29.2 `wooden.rs` 改为数据：改进的人偶（蛋形头、腰/颈/肩/肘/腕/髋/膝/踝关节可见、8 边 4 段肢体、1,376 三角形）；新增 DEER 规格（躯干/颈/头/耳/尾/四条两段腿/蹄，808 三角形）作为 id 5 `Doe` 生成；Ash 对比角色与 GLB Hero 不变。
+- [x] 29.3 Gate 全绿（app 13 个测试；人偶/鹿对称、单位平面法线、900–1400 / 650–1000 三角形预算、鹿长度/高度）。
+Gate: `nu scripts/gate.nu` 全绿。
+Commit: `feat(app): data-driven creature spec generator for mannequin and deer`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

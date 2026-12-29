@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) Phase 25 (terrain visibility) Phase 26 (CC0 wooden mannequin glTF characters) Phase 27 (algorithm-generated symmetric humanoid companions) and Phase 28 (algorithm-generated wooden mannequin comparison) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) Phase 25 (terrain visibility) Phase 26 (CC0 wooden mannequin glTF characters) Phase 27 (algorithm-generated symmetric humanoid companions) Phase 28 (algorithm-generated wooden mannequin comparison) and Phase 29 (data-driven creature spec generator: mannequin + deer) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -534,6 +534,15 @@ Commit: `feat(app): algorithm-generated symmetric low-poly humanoid companions`.
 - [x] 28.4 Gate green (app 12 tests; wooden symmetry, normals, grounding, height, 900–1700 triangle budget).
 Gate: `nu scripts/gate.nu` all green.
 Commit: `feat(app): algorithm-generated wooden mannequin comparison model`.
+
+
+## Phase 29 — data-driven creature spec generator (mannequin + deer) — landed 2026-12-29
+
+- [x] 29.1 Add `creature.rs`: generic `CreatureSpec` -> flat-shaded symmetric meshes; bones carry parent/attach/offset/direction/length/Catmull-Rom radii/sides/bands/scales/material/optional joint/side Both; exact X-mirror copy for paired limbs.
+- [x] 29.2 Rewrite `wooden.rs` as data: improved mannequin (egg head, visible waist/neck/shoulder/elbow/wrist/hip/knee/ankle joints, 8-sided 4-band limbs, 1,376 triangles); add DEER spec (torso/neck/head/ears/tail/4 two-segment legs/hooves, 808 triangles) spawned as id 5 `Doe`; Ash comparison and GLB Hero unchanged.
+- [x] 29.3 Gate green (app 13 tests; mannequin/deer symmetry, unit flat normals, budgets 900–1400 / 650–1000 triangles, deer length/height).
+Gate: `nu scripts/gate.nu` all green.
+Commit: `feat(app): data-driven creature spec generator for mannequin and deer`.
 
 ## Numbers to capture (no optimisation before these exist)
 
