@@ -4,7 +4,7 @@
 
 分层、可扩展的沙盒引擎：底子是增强版 Minecraft 式方块沙盒，上面叠加可插拔的玩法模块——格斗、军营、建造、魔法、重型火力、载具——组合成不同的游戏；领域选定其范围内启用的模块与规则。编辑器是游戏的一部分。这些文档里的 `world tree` 只指模型的数据结构（森林里物品树旁边的那棵世界树），不是产品。
 
-**状态：pre-alpha。Phase 0a、0、1、2、2.5、3、4、5、6、7、8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）与 Phase 13（地形生成）已落地。** 实施顺序见 [docs/PLAN.md](docs/PLAN.zh-CN.md)；裁决见 [docs/adr/](docs/adr/README.zh-CN.md)。
+**状态：pre-alpha。Phase 0a、0、1、2、2.5、3、4、5、6、7、8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）与 Phase 14（键鼠输入与体素拾取）已落地。** 实施顺序见 [docs/PLAN.md](docs/PLAN.zh-CN.md)；裁决见 [docs/adr/](docs/adr/README.zh-CN.md)。
 
 ## 形态
 

@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice) and Phase 13 (terrain generation) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation) and Phase 14 (keyboard/mouse input and voxel picking) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -375,6 +375,17 @@ Commit: `feat(bevy): player controller, gameplay tools and journal replay`.
 
 Gate: `cargo test -p ludifex-world` (chunk_content 4 + voxel 3 + sampling 2 + authority 3 + rules 8 + envelope 4 + terrain 2 + world 14 + compile-fail 1); `cargo test -p ludifex-bevy` (19 passed: 18 prior + terrain streaming); `cargo test -p ludifex-eval` (9 passed); `cargo test -p ludifex-kernel --features mesh-backend` (9 passed); `scripts/gate.nu` all green.
 Commit: `feat(terrain): deterministic seeded heightmap generation and streaming`.
+
+
+## Phase 14 — keyboard/mouse input and voxel picking — landed 2026-12-28
+
+- [x] 14.1 World picking: `VoxelHit { chunk, at, world, point, normal }`, `World::voxel_location(world_cell)` and `World::raycast_voxel(origin, direction, max_distance)` in `ludifex-world/src/pick.rs`; DDA traversal crosses chunk boundaries using `CHUNK_SIZE`, reports local voxel coordinates and the hit face normal, and stops at `max_distance`.
+- [x] 14.2 Bevy input: `ludifex-bevy` enables Bevy `keyboard`/`mouse` features; `LudifexInputMap` binds WASD + Space/Shift + mouse sensitivity/reach and left/right buttons; `read_keyboard_mouse` fills `PlayerInput` from `ButtonInput<KeyCode>` and `MouseMotion` messages (direct `PlayerInput` still works when no input resources exist); `MouseMotion` is registered by the plugin.
+- [x] 14.3 Voxel picking system: `apply_voxel_picking` casts from the player `Transform` along -Z; left click digs the hit voxel (`SetVoxel solid=false`), right click places on the adjacent face (`SetVoxel solid=true`); both go through `apply` and the journal; dig and place refresh the streamed chunk through the dirty pipeline.
+- [x] 14.4 Tests: world `a_ray_finds_the_first_solid_voxel_and_its_face`, `picking_crosses_chunk_boundaries`; bevy `keyboard_and_mouse_drive_the_player`, `mouse_click_digs_and_places_voxels`.
+
+Gate: `cargo test -p ludifex-world` (chunk_content 4 + voxel 3 + sampling 2 + pick 2 + authority 3 + rules 8 + envelope 4 + terrain 2 + world 14 + compile-fail 1); `cargo test -p ludifex-bevy` (21 passed: 19 prior + input + picking); `cargo test -p ludifex-eval` (9 passed); `cargo test -p ludifex-kernel --features mesh-backend` (9 passed); `scripts/gate.nu` all green.
+Commit: `feat(input): keyboard/mouse player input and voxel picking`.
 
 ## Numbers to capture (no optimisation before these exist)
 
