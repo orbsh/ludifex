@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) Phase 25 (terrain visibility) and Phase 26 (CC0 wooden mannequin glTF characters) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) Phase 25 (terrain visibility) Phase 26 (CC0 wooden mannequin glTF characters) and Phase 27 (algorithm-generated symmetric humanoid companions) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -514,6 +514,16 @@ Commit: `fix(app): full-map terrain visibility, double-sided terrain and lighter
 - [x] 26.4 Asset source/license note in `assets/wooden-mannequin/README.md`; ADR-0018; gate green (app 10, heightmap 7, console 8, plugin 27); visual check of loaded model and animation.
 Gate: `nu scripts/gate.nu` all green.
 Commit: `feat(app): replace procedural characters with rigged CC0 wooden mannequin GLB`.
+
+
+## Phase 27 — algorithm-generated symmetric humanoid companions — landed 2026-12-29
+
+- [x] 27.1 Add `humanoid.rs`: canonical ~1.75 m symmetric low-poly person from shared flat-mesh primitives (8-sided torso/hem, 6-sided limbs, blob head/hair/hands/feet/eyes), zero jitter and fixed ring phase; four colour-only palettes selected by character id.
+- [x] 27.2 Keep vegetation randomness: `LimbParams.twist_phase: Option<f32>` (`None` for plants, `Some(0.0)` for the humanoid).
+- [x] 27.3 Protagonist (`CharacterSpawn.protagonist`) spawns the CC0 wooden mannequin glTF; other characters spawn humanoid part meshes; selection ring shared in `main.rs`.
+- [x] 27.4 Gate green (app 11 tests: symmetric bounds, unit flat normals, height/grounding, humanoid vertex cap <= 2,600).
+Gate: `nu scripts/gate.nu` all green.
+Commit: `feat(app): algorithm-generated symmetric low-poly humanoid companions`.
 
 ## Numbers to capture (no optimisation before these exist)
 
