@@ -1,6 +1,6 @@
 use ludifex_bevy::{
-    ConsoleContext, HelpTab, LudifexCamera, LudifexConsole, LudifexRenderSettings, SculptTool,
-    Selection, execute_console_line,
+    CharacterInfo, ConsoleContext, ControlMode, HelpTab, LudifexCamera, LudifexCharacters,
+    LudifexConsole, LudifexRenderSettings, SculptTool, Selection, execute_console_line,
 };
 use ludifex_world::{HeightMap, World, chunk_from_coords};
 
@@ -12,11 +12,33 @@ fn run(
     console: &mut LudifexConsole,
     line: &str,
 ) -> String {
+    let characters = LudifexCharacters::default();
     let mut ctx = ConsoleContext {
         world,
         camera,
         tool,
         render,
+        characters: &characters,
+        console,
+    };
+    execute_console_line(&mut ctx, line)
+}
+
+fn run_with(
+    world: &mut World,
+    camera: &mut LudifexCamera,
+    tool: &mut SculptTool,
+    render: &mut LudifexRenderSettings,
+    characters: &LudifexCharacters,
+    console: &mut LudifexConsole,
+    line: &str,
+) -> String {
+    let mut ctx = ConsoleContext {
+        world,
+        camera,
+        tool,
+        render,
+        characters,
         console,
     };
     execute_console_line(&mut ctx, line)
@@ -212,4 +234,106 @@ fn sculpt_command_from_console_edits_heightfield_and_journals() {
         "journal 1",
     );
     assert!(journal.contains("SculptTerrain"), "{journal}");
+}
+
+#[test]
+fn rpg_fixes_the_protagonist_and_rts_selects_any_subset() {
+    let characters = LudifexCharacters {
+        characters: vec![
+            CharacterInfo {
+                id: 0,
+                name: "Hero".to_string(),
+                protagonist: true,
+            },
+            CharacterInfo {
+                id: 1,
+                name: "Mira".to_string(),
+                protagonist: false,
+            },
+            CharacterInfo {
+                id: 2,
+                name: "Bran".to_string(),
+                protagonist: false,
+            },
+        ],
+    };
+    let mut world = World::new();
+    let mut camera = LudifexCamera::default();
+    let mut tool = SculptTool::default();
+    let mut render = LudifexRenderSettings::default();
+    let mut console = LudifexConsole::default();
+    macro_rules! run {
+        ($line:expr) => {
+            run_with(
+                &mut world,
+                &mut camera,
+                &mut tool,
+                &mut render,
+                &characters,
+                &mut console,
+                $line,
+            )
+        };
+    }
+    assert_eq!(camera.control, ControlMode::Rpg);
+    assert!(camera.viewport_lock);
+    let reply = run!("select character 1 2");
+    assert!(reply.contains("rpg fixes"), "{reply}");
+    assert_eq!(console.selected_characters, vec![0]);
+    let reply = run!("inspect");
+    assert!(reply.contains("protagonist 0 (Hero)"), "{reply}");
+
+    let reply = run!("mode rts");
+    assert!(reply.contains("mode = rts"), "{reply}");
+    assert!(!camera.viewport_lock);
+    let reply = run!("select character 2 1 2");
+    assert!(reply.contains("selected characters"), "{reply}");
+    assert_eq!(console.selected_characters, vec![2, 1]);
+    let reply = run!("inspect");
+    assert!(reply.contains("2 (Bran)"), "{reply}");
+    assert!(reply.contains("1 (Mira)"), "{reply}");
+    let reply = run!("select all");
+    assert!(reply.contains("selected characters"), "{reply}");
+    assert_eq!(console.selected_characters, vec![0, 1, 2]);
+    let reply = run!("select character 9");
+    assert!(reply.contains("does not exist"), "{reply}");
+    run!("select clear");
+    assert!(console.selected_characters.is_empty());
+    let reply = run!("mode rpg");
+    assert!(reply.contains("mode = rpg"), "{reply}");
+    assert!(camera.viewport_lock);
+    assert_eq!(console.selected_characters, vec![0]);
+}
+
+#[test]
+fn viewport_lock_and_view_lock_are_configurable() {
+    let mut world = World::new();
+    let mut camera = LudifexCamera::default();
+    let mut tool = SculptTool::default();
+    let mut render = LudifexRenderSettings::default();
+    let mut console = LudifexConsole::default();
+    let characters = LudifexCharacters::default();
+    macro_rules! run {
+        ($line:expr) => {
+            run_with(
+                &mut world,
+                &mut camera,
+                &mut tool,
+                &mut render,
+                &characters,
+                &mut console,
+                $line,
+            )
+        };
+    }
+    run!("camera viewport_lock off");
+    assert!(!camera.viewport_lock);
+    run!("camera view_lock on");
+    assert!(camera.view_lock);
+    run!("camera lock yaw 45");
+    assert!((camera.locked_yaw.to_degrees() - 45.0).abs() < 1e-3);
+    run!("camera lock pitch -30");
+    assert!((camera.locked_pitch.to_degrees() + 30.0).abs() < 1e-3);
+    run!("camera distance 7.5");
+    assert!((camera.view_distance - 7.5).abs() < 1e-4);
 }

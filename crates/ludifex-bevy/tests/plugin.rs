@@ -1440,3 +1440,32 @@ fn captured_input_zeroes_player_movement() {
     let transform = app.world().get::<Transform>(player).unwrap();
     assert!(transform.translation.length() < 1e-6);
 }
+
+#[test]
+fn view_lock_pins_camera_orientation_and_ignores_mouse_look() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    {
+        let mut camera = app.world_mut().resource_mut::<LudifexCamera>();
+        camera.view_lock = true;
+        camera.locked_yaw = 0.5;
+        camera.locked_pitch = -0.4;
+    }
+    let player = app
+        .world_mut()
+        .spawn((Transform::default(), LudifexPlayer::default()))
+        .id();
+    {
+        let mut input = app.world_mut().resource_mut::<PlayerInput>();
+        input.look_delta = [2.0, 2.0];
+    }
+    app.update();
+    let transform = app.world().get::<Transform>(player).unwrap();
+    let player_state = app.world().get::<LudifexPlayer>(player).unwrap();
+    assert!((player_state.yaw - 0.5).abs() < 1e-4);
+    assert!((player_state.pitch + 0.4).abs() < 1e-4);
+    assert_eq!(
+        transform.rotation,
+        Quat::from_euler(EulerRot::YXZ, 0.5, -0.4, 0.0)
+    );
+}

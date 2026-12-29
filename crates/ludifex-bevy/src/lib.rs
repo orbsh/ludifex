@@ -269,10 +269,72 @@ pub enum CameraMode {
 
 /// Configurable camera behaviour; roaming clamps the eye height above the
 /// heightfield surface, flying moves freely in 3D.
+/// Who the player controls/selects: RPG fixes one protagonist, RTS can select
+/// any number of any characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlMode {
+    Rpg,
+    Rts,
+}
+
+impl ControlMode {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.to_ascii_lowercase().as_str() {
+            "rpg" | "adventure" | "single" => Some(ControlMode::Rpg),
+            "rts" | "strategy" | "multi" => Some(ControlMode::Rts),
+            _ => None,
+        }
+    }
+}
+
+/// One character known to the command/config layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterInfo {
+    pub id: u32,
+    pub name: String,
+    pub protagonist: bool,
+}
+
+/// Characters registered for selection/debug commands (rendered by the app).
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct LudifexCharacters {
+    pub characters: Vec<CharacterInfo>,
+}
+
+impl LudifexCharacters {
+    pub fn protagonist(&self) -> Option<u32> {
+        self.characters
+            .iter()
+            .find(|character| character.protagonist)
+            .map(|character| character.id)
+    }
+
+    pub fn contains(&self, id: u32) -> bool {
+        self.characters.iter().any(|character| character.id == id)
+    }
+
+    pub fn get(&self, id: u32) -> Option<&CharacterInfo> {
+        self.characters.iter().find(|character| character.id == id)
+    }
+}
+
+/// Configurable camera rig: movement mode, framing anchor, view lock and the
+/// RPG/RTS control scheme.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct LudifexCamera {
     pub mode: CameraMode,
     pub eye_height: f32,
+    /// Camera viewport/framing is anchored to the protagonist (true) or the
+    /// camera focus moves independently of characters (false).
+    pub viewport_lock: bool,
+    /// Camera orientation is pinned to `locked_yaw`/`locked_pitch`; mouse look
+    /// is ignored while true.
+    pub view_lock: bool,
+    pub locked_yaw: f32,
+    pub locked_pitch: f32,
+    /// Third-person distance from the focus/character; 0 = first person.
+    pub view_distance: f32,
+    pub control: ControlMode,
 }
 
 impl Default for LudifexCamera {
@@ -280,6 +342,12 @@ impl Default for LudifexCamera {
         Self {
             mode: CameraMode::Roam,
             eye_height: 1.7,
+            viewport_lock: true,
+            view_lock: false,
+            locked_yaw: 0.0,
+            locked_pitch: -0.35,
+            view_distance: 4.5,
+            control: ControlMode::Rpg,
         }
     }
 }
@@ -485,6 +553,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<PlayerInput>()
             .init_resource::<LudifexInputMap>()
             .init_resource::<LudifexCamera>()
+            .init_resource::<LudifexCharacters>()
             .init_resource::<SculptTool>()
             .init_resource::<LudifexConsole>()
             .init_resource::<LudifexRenderSettings>()
@@ -989,8 +1058,13 @@ fn drive_player(
 ) {
     let dt = time.map_or(input.delta_seconds, |time| time.delta_secs());
     for (mut transform, mut player) in &mut players {
-        player.yaw += input.look_delta[0];
-        player.pitch = (player.pitch + input.look_delta[1]).clamp(-MAX_PITCH, MAX_PITCH);
+        if camera.view_lock {
+            player.yaw = camera.locked_yaw;
+            player.pitch = camera.locked_pitch;
+        } else {
+            player.yaw += input.look_delta[0];
+            player.pitch = (player.pitch + input.look_delta[1]).clamp(-MAX_PITCH, MAX_PITCH);
+        }
         transform.rotation = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0);
         if camera.mode == CameraMode::Roam
             && let Some(map) = world.0.heightmap()

@@ -13,8 +13,8 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 use bevy::window::{CursorGrabMode, CursorOptions};
 use ludifex_bevy::{
-    CameraMode, ConsoleContext, HelpTab, LudifexCamera, LudifexConsole, LudifexInputCapture,
-    LudifexRenderSettings, LudifexWorld, SculptTool, execute_console_line,
+    CameraMode, ConsoleContext, HelpTab, LudifexCamera, LudifexCharacters, LudifexConsole,
+    LudifexInputCapture, LudifexRenderSettings, LudifexWorld, SculptTool, execute_console_line,
 };
 
 #[derive(Component)]
@@ -100,6 +100,7 @@ fn sync_render_settings(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_ui_keys(
     mut keyboard: MessageReader<KeyboardInput>,
     mut console: ResMut<LudifexConsole>,
@@ -107,6 +108,7 @@ fn handle_ui_keys(
     mut camera: ResMut<LudifexCamera>,
     mut tool: ResMut<SculptTool>,
     mut render: ResMut<LudifexRenderSettings>,
+    characters: Res<LudifexCharacters>,
     mut world: ResMut<LudifexWorld>,
 ) {
     for event in keyboard.read() {
@@ -127,6 +129,7 @@ fn handle_ui_keys(
                         camera: &mut camera,
                         tool: &mut tool,
                         render: &mut render,
+                        characters: &characters,
                         console: &mut console,
                     };
                     execute_console_line(&mut ctx, &line);
@@ -366,10 +369,13 @@ fn spawn_help_overlay(
     tool: &SculptTool,
     render: &LudifexRenderSettings,
 ) {
-    let selected = console
-        .selected
-        .map(|selection| selection.label())
-        .unwrap_or_else(|| "none".to_string());
+    let selected = match console.selected {
+        Some(selection) => selection.label(),
+        None if !console.selected_characters.is_empty() => {
+            format!("characters {:?}", console.selected_characters)
+        }
+        None => "none".to_string(),
+    };
     commands
         .spawn((
             HelpRoot,
@@ -503,6 +509,7 @@ fn run_command(
     camera: &mut LudifexCamera,
     tool: &mut SculptTool,
     render: &mut LudifexRenderSettings,
+    characters: &LudifexCharacters,
     console: &mut LudifexConsole,
     line: &str,
 ) {
@@ -511,6 +518,7 @@ fn run_command(
         camera,
         tool,
         render,
+        characters,
         console,
     };
     execute_console_line(&mut ctx, line);
@@ -548,12 +556,14 @@ fn spawn_command_button(
                   mut camera: ResMut<LudifexCamera>,
                   mut tool: ResMut<SculptTool>,
                   mut render: ResMut<LudifexRenderSettings>,
+                  characters: Res<LudifexCharacters>,
                   mut console: ResMut<LudifexConsole>| {
                 run_command(
                     &mut world,
                     &mut camera,
                     &mut tool,
                     &mut render,
+                    &characters,
                     &mut console,
                     command,
                 );
@@ -741,7 +751,7 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
     spawn_tab_heading(
         parent,
         "Camera",
-        "roam walks on the heightfield; fly moves freely; eye height is clamped to the surface",
+        "RPG fixes the protagonist (viewport locked); RTS keeps the camera viewport free and multi-selects characters",
     );
     parent
         .spawn(Node {
@@ -753,15 +763,58 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
         .with_children(|body| {
             spawn_config_row(
                 body,
-                "mode",
-                format!("{:?}", camera.mode),
-                &[("Roam", "camera mode roam"), ("Fly", "camera mode fly")],
+                "control scheme",
+                format!("{:?}", camera.control),
+                &[("RPG", "mode rpg"), ("RTS", "mode rts")],
             );
             spawn_config_row(
                 body,
-                "eye height",
-                format!("{:.2}", camera.eye_height),
-                &[("- 0.2", "camera eye 1.5"), ("+ 0.2", "camera eye 1.9")],
+                "viewport lock",
+                format!("{}", camera.viewport_lock),
+                &[
+                    ("On", "camera viewport_lock on"),
+                    ("Off", "camera viewport_lock off"),
+                ],
+            );
+            spawn_config_row(
+                body,
+                "view lock",
+                format!("{}", camera.view_lock),
+                &[
+                    ("On", "camera view_lock on"),
+                    ("Off", "camera view_lock off"),
+                ],
+            );
+            spawn_config_row(
+                body,
+                "locked yaw / pitch",
+                format!(
+                    "{:.0}° / {:.0}°",
+                    camera.locked_yaw.to_degrees(),
+                    camera.locked_pitch.to_degrees()
+                ),
+                &[
+                    ("-45°", "camera lock yaw -45"),
+                    ("45°", "camera lock yaw 45"),
+                    ("-30°", "camera lock pitch -30"),
+                    ("-55°", "camera lock pitch -55"),
+                ],
+            );
+            spawn_config_row(
+                body,
+                "view distance",
+                format!("{:.1}", camera.view_distance),
+                &[
+                    ("First", "camera distance 0"),
+                    ("Third", "camera distance 4.5"),
+                    ("Far", "camera distance 8"),
+                ],
+            );
+            spawn_config_row(
+                body,
+                "move mode / eye",
+                format!("{:?} / {:.2}", camera.mode, camera.eye_height),
+                &[("Roam", "camera mode roam"), ("Fly", "camera mode fly")],
             );
         });
 }
