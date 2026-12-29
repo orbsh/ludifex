@@ -29,6 +29,8 @@ const WOOD_MATERIALS: &[MaterialSpec] = &[
 /// wrists, hips, knees and ankles. Long limb segments use 8 sides × 4 bands.
 const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
     materials: WOOD_MATERIALS,
+    blobs: &[],
+    triangle_budget: None,
     bones: &[
         // Pelvis root: y 0.88..1.06, narrow bottom, wide hips near the top.
         BoneSpec {
@@ -251,6 +253,8 @@ const DEER_MATERIALS: &[MaterialSpec] = &[
 /// body forward -Z, head/neck/tail/ears and four jointed legs.
 const DEER: CreatureSpec = CreatureSpec {
     materials: DEER_MATERIALS,
+    blobs: &[],
+    triangle_budget: None,
     bones: &[
         BoneSpec {
             name: "torso",

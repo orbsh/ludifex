@@ -59,9 +59,26 @@ pub(crate) struct BoneSpec {
     pub joint: Option<JointSpec>,
 }
 
+pub(crate) struct BlobSpec {
+    pub parent: &'static str,
+    pub side: Side,
+    /// Attachment point on the parent bone (0 = base, 1 = tip).
+    pub parent_attach: f32,
+    /// Offset from the attachment point (x is mirrored for `Side::Both`).
+    pub offset: Vec3,
+    pub scale: Vec3,
+    pub material: usize,
+}
+
 pub(crate) struct CreatureSpec {
     pub materials: &'static [MaterialSpec],
     pub bones: &'static [BoneSpec],
+    /// Non-bone decorations (hair, eyes, noses, hands, feet, ears...).
+    pub blobs: &'static [BlobSpec],
+    /// Target triangle count; `None` keeps the exact `sides`/`bands` data.
+    /// When set, the generator scales subdivisions up (never below the base
+    /// data) to approximate the budget.
+    pub triangle_budget: Option<usize>,
 }
 
 pub(crate) struct ModelPart {
@@ -104,12 +121,12 @@ fn sample_radius(radii: &[f32], t: f32) -> f32 {
 }
 
 /// Builds a closed, flat-shaded tube with a data-driven radius curve.
-fn build_tube(bone: &BoneSpec) -> FlatMesh {
-    let mut sides = bone.sides.max(4);
+fn build_tube(bone: &BoneSpec, sides: usize, bands: usize) -> FlatMesh {
+    let mut sides = sides.max(4);
     if sides % 2 == 1 {
         sides += 1;
     }
-    let bands = bone.bands.max(1);
+    let bands = bands.max(1);
     let length = bone.length.max(0.001);
     let mut rings: Vec<(Vec<Vec3>, Vec3)> = Vec::with_capacity(bands + 1);
     for band in 0..=bands {
@@ -166,8 +183,14 @@ fn build_tube(bone: &BoneSpec) -> FlatMesh {
     mesh
 }
 
-fn oriented_mesh(bone: &BoneSpec, start: Vec3, direction: Vec3) -> FlatMesh {
-    let mut mesh = build_tube(bone);
+fn oriented_mesh(
+    bone: &BoneSpec,
+    start: Vec3,
+    direction: Vec3,
+    sides: usize,
+    bands: usize,
+) -> FlatMesh {
+    let mut mesh = build_tube(bone, sides, bands);
     let rotation = Quat::from_rotation_arc(Vec3::Y, direction.normalize_or_zero());
     mesh.rotate(rotation);
     mesh.translate(start);
@@ -218,10 +241,119 @@ fn placement(
     (start, direction.normalize_or_zero())
 }
 
+fn even_sides(value: f32, minimum: usize) -> usize {
+    let mut sides = (value.round() as usize).max(minimum).max(4);
+    if sides % 2 == 1 {
+        sides += 1;
+    }
+    sides
+}
+
+fn divisions(bone: &BoneSpec, detail: f32) -> (usize, usize) {
+    let sides = even_sides(bone.sides as f32 * detail, bone.sides);
+    let bands = ((bone.bands as f32 * detail).round() as usize).max(bone.bands.max(1));
+    (sides, bands)
+}
+
+fn bone_triangles(bone: &BoneSpec, detail: f32) -> usize {
+    let (sides, bands) = divisions(bone, detail);
+    let faces = sides * bands * 2 + sides * 2;
+    if bone.side == Side::Both {
+        faces * 2
+    } else {
+        faces
+    }
+}
+
+fn fixed_triangles(spec: &CreatureSpec) -> usize {
+    let blobs = spec
+        .blobs
+        .iter()
+        .filter(|blob| blob.side == Side::Center)
+        .count()
+        * 20
+        + spec
+            .blobs
+            .iter()
+            .filter(|blob| blob.side == Side::Both)
+            .count()
+            * 40;
+    let joints = spec
+        .bones
+        .iter()
+        .map(|bone| {
+            if bone.joint.is_some() {
+                if bone.side == Side::Both { 40 } else { 20 }
+            } else {
+                0
+            }
+        })
+        .sum::<usize>();
+    blobs + joints
+}
+
+fn total_triangles(spec: &CreatureSpec, detail: f32) -> usize {
+    fixed_triangles(spec)
+        + spec
+            .bones
+            .iter()
+            .map(|bone| bone_triangles(bone, detail))
+            .sum::<usize>()
+}
+
+/// Finds the subdivision factor whose triangle count is closest to `target`.
+/// Subdivisions never drop below the base `sides`/`bands` data.
+fn detail_for_budget(spec: &CreatureSpec, target: usize) -> f32 {
+    let base = total_triangles(spec, 1.0);
+    if target <= base {
+        return 1.0;
+    }
+    let mut low = 1.0f32;
+    let mut high = 1.0f32;
+    while total_triangles(spec, high) < target && high < 64.0 {
+        high *= 1.5;
+    }
+    let mut best = 1.0f32;
+    let mut best_error = usize::MAX;
+    for _ in 0..24 {
+        let mid = 0.5 * (low + high);
+        let count = total_triangles(spec, mid);
+        let error = count.abs_diff(target);
+        if error < best_error {
+            best_error = error;
+            best = mid;
+        }
+        if count < target {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    // Sample the integer plateau around the bracketing factors as rounding can
+    // make the count staircase-shaped.
+    for step in 0..=20 {
+        let candidate = low + (high - low) * step as f32 / 20.0;
+        let error = total_triangles(spec, candidate).abs_diff(target);
+        if error < best_error {
+            best_error = error;
+            best = candidate;
+        }
+    }
+    best
+}
+
 /// Instantiates a `CreatureSpec`: every bone contributes a tube mesh to its
 /// material bucket; optional joints become low-poly balls. `Side::Both` bones
 /// build the positive-X version and append an exact X-mirrored copy.
 pub(crate) fn generate(spec: &CreatureSpec) -> GeneratedModel {
+    generate_with_budget(spec, None)
+}
+
+/// Instantiates a `CreatureSpec` with an optional triangle budget override
+/// (`None` falls back to `spec.triangle_budget`).
+pub(crate) fn generate_with_budget(spec: &CreatureSpec, budget: Option<usize>) -> GeneratedModel {
+    let target = budget.or(spec.triangle_budget);
+    let detail = target.map_or(1.0, |target| detail_for_budget(spec, target));
     let side_by_name: HashMap<&'static str, Side> = spec
         .bones
         .iter()
@@ -235,6 +367,7 @@ pub(crate) fn generate(spec: &CreatureSpec) -> GeneratedModel {
             Side::Center => &[0],
             Side::Both => &[1, -1],
         };
+        let (sides, bands) = divisions(bone, detail);
         for &sign in signs {
             let (start, direction) = placement(bone, sign, &side_by_name, &infos);
             infos.insert(
@@ -246,20 +379,44 @@ pub(crate) fn generate(spec: &CreatureSpec) -> GeneratedModel {
                 },
             );
             let mesh = if sign < 0 {
-                // Build the positive side directly and mirror it, so paired
-                // limbs are exact mirror images regardless of curve or basis.
                 let (positive_start, positive_direction) =
                     placement(bone, 1, &side_by_name, &infos);
-                let mut mesh = oriented_mesh(bone, positive_start, positive_direction);
+                let mut mesh =
+                    oriented_mesh(bone, positive_start, positive_direction, sides, bands);
                 mesh.mirror_x();
                 mesh
             } else {
-                oriented_mesh(bone, start, direction)
+                oriented_mesh(bone, start, direction, sides, bands)
             };
             meshes[bone.material].append(mesh);
             if let Some(joint) = &bone.joint {
                 add_joint(&mut meshes[joint.material], start, joint.radius);
             }
+        }
+    }
+
+    for blob in spec.blobs {
+        let signs: &[i8] = match blob.side {
+            Side::Center => &[0],
+            Side::Both => &[1, -1],
+        };
+        let parent_side = side_by_name
+            .get(blob.parent)
+            .copied()
+            .unwrap_or(Side::Center);
+        for &sign in signs {
+            let parent_sign = if parent_side == Side::Both { sign } else { 0 };
+            let parent = infos
+                .get(&(blob.parent, parent_sign))
+                .copied()
+                .expect("blob parent bone must be defined before blobs");
+            let attachment = parent.start + parent.direction * (parent.length * blob.parent_attach);
+            let offset = if blob.side == Side::Both {
+                Vec3::new(blob.offset.x * sign as f32, blob.offset.y, blob.offset.z)
+            } else {
+                blob.offset
+            };
+            add_blob(&mut meshes[blob.material], attachment + offset, blob.scale);
         }
     }
 
@@ -275,4 +432,8 @@ pub(crate) fn generate(spec: &CreatureSpec) -> GeneratedModel {
             })
             .collect(),
     }
+}
+
+fn add_blob(mesh: &mut FlatMesh, center: Vec3, scale: Vec3) {
+    lowpoly::add_blob(mesh, center, scale, 0, 0, 0.0, 0.0);
 }

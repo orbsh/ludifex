@@ -385,12 +385,16 @@ fn setup_scene(
 
     let mannequin_assets = mannequin::MannequinAssets::load(&asset_server, &mut animation_graphs);
     commands.insert_resource(mannequin_assets.clone());
+    let face_budget = std::env::var("LUDIFEX_FACE_BUDGET")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok());
     spawn_characters(
         &mut commands,
         &mut meshes,
         &mut materials,
         &mannequin_assets,
         &spawn_list,
+        face_budget,
     );
 }
 
@@ -424,6 +428,7 @@ fn spawn_characters(
     materials: &mut Assets<StandardMaterial>,
     mannequin_assets: &mannequin::MannequinAssets,
     spawns: &[CharacterSpawn],
+    face_budget: Option<usize>,
 ) {
     let ring_mesh = meshes.add(Cylinder::new(0.62, 0.04));
     let ring_material = materials.add(StandardMaterial {
@@ -440,7 +445,7 @@ fn spawn_characters(
             CharacterModel::Humanoid => register_parts(
                 meshes,
                 materials,
-                humanoid::generate_humanoid(spawn.id as u64)
+                humanoid::generate_humanoid(spawn.id as u64, face_budget)
                     .parts
                     .into_iter()
                     .map(|part| (part.mesh, part.color, part.roughness))

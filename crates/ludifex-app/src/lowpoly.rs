@@ -117,16 +117,6 @@ impl FlatMesh {
         }
     }
 
-    pub(crate) fn scale(&mut self, scale: Vec3) {
-        for position in &mut self.positions {
-            *position = (Vec3::from_array(*position) * scale).to_array();
-        }
-        for normal in &mut self.normals {
-            let n = Vec3::from_array(*normal) / scale;
-            *normal = n.normalize().to_array();
-        }
-    }
-
     pub(crate) fn rotate(&mut self, rotation: Quat) {
         for position in &mut self.positions {
             *position = rotation.mul_vec3(Vec3::from_array(*position)).to_array();
