@@ -1,0 +1,33 @@
+[package]
+name = "ludifex-app"
+description = "The ludifex window application: terrain, player controller and voxel tools."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "ludifex"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = [
+    "bevy_asset",
+    "bevy_core_pipeline",
+    "bevy_log",
+    "bevy_mesh",
+    "bevy_pbr",
+    "bevy_render",
+    "bevy_window",
+    "bevy_winit",
+    "keyboard",
+    "mouse",
+    "multi_threaded",
+    "x11",
+] }
+ludifex-bevy = { path = "../ludifex-bevy" }
+ludifex-kernel = { path = "../ludifex-kernel", features = ["mesh-backend"] }
+ludifex-world = { path = "../ludifex-world" }

@@ -10,6 +10,7 @@ members = [
     "crates/ludifex-bevy",
     "crates/ludifex-blender",
     "crates/ludifex-logic",
+    "crates/ludifex-app",
 ]
 
 [workspace.package]

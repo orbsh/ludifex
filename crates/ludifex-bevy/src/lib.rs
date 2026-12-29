@@ -1029,7 +1029,11 @@ fn sync_chunk_streaming(
         let material = match &assets.chunk_assets.material {
             Some(material) => material.clone(),
             None => {
-                let material = assets.materials.add(StandardMaterial::default());
+                let material = assets.materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.36, 0.52, 0.30),
+                    perceptual_roughness: 0.95,
+                    ..default()
+                });
                 assets.chunk_assets.material = Some(material.clone());
                 material
             }
