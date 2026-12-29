@@ -1022,7 +1022,7 @@ fn sync_chunk_streaming(
                     hlod_proxy_mesh(&[bounds])
                 }
             };
-            let handle = assets.meshes.add(to_bevy_mesh(&mesh));
+            let handle = assets.meshes.add(to_bevy_mesh_stylized(&mesh));
             assets.chunk_assets.handles.insert(key, handle.clone());
             handle
         };
@@ -1030,8 +1030,10 @@ fn sync_chunk_streaming(
             Some(material) => material.clone(),
             None => {
                 let material = assets.materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.36, 0.52, 0.30),
-                    perceptual_roughness: 0.95,
+                    base_color: Color::WHITE,
+                    metallic: 0.0,
+                    perceptual_roughness: 1.0,
+                    reflectance: 0.0,
                     ..default()
                 });
                 assets.chunk_assets.material = Some(material.clone());
@@ -1141,9 +1143,99 @@ fn to_bevy_mesh(mesh: &KernelMesh) -> BevyMesh {
             BevyMesh::ATTRIBUTE_POSITION,
             VertexAttributeValues::Float32x3(mesh.positions.clone()),
         );
+        let normals = compute_normals(&mesh.positions, &mesh.indices);
+        bevy.insert_attribute(
+            BevyMesh::ATTRIBUTE_NORMAL,
+            VertexAttributeValues::Float32x3(normals),
+        );
+        bevy.insert_attribute(
+            BevyMesh::ATTRIBUTE_UV_0,
+            VertexAttributeValues::Float32x2(vec![[0.0, 0.0]; mesh.positions.len()]),
+        );
         bevy.insert_indices(Indices::U32(
             mesh.indices.iter().flatten().copied().collect(),
         ));
+    }
+    bevy
+}
+
+fn compute_normals(positions: &[[f32; 3]], indices: &[[u32; 3]]) -> Vec<[f32; 3]> {
+    let mut normals = vec![[0.0f32; 3]; positions.len()];
+    for triangle in indices {
+        let p0 = Vec3::from_array(positions[triangle[0] as usize]);
+        let p1 = Vec3::from_array(positions[triangle[1] as usize]);
+        let p2 = Vec3::from_array(positions[triangle[2] as usize]);
+        let face = (p1 - p0).cross(p2 - p0);
+        for vertex in triangle {
+            let index = *vertex as usize;
+            if let Some(normal) = normals.get_mut(index) {
+                let sum = Vec3::from_array(*normal) + face;
+                *normal = sum.to_array();
+            }
+        }
+    }
+    for normal in &mut normals {
+        let vector = Vec3::from_array(*normal);
+        let length = vector.length();
+        *normal = if length > 1e-12 {
+            (vector / length).to_array()
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+    }
+    normals
+}
+
+/// Stylized terrain colour: vertex-coloured grass tops, earth and rock cliffs,
+/// with a little height variation for a hand-painted look.
+fn terrain_vertex_color(position: [f32; 3], normal: [f32; 3]) -> [f32; 4] {
+    let y = position[1];
+    let jitter = {
+        let h = (position[0].floor() as i32).wrapping_mul(374_761_393)
+            ^ (position[2].floor() as i32).wrapping_mul(668_265_263)
+            ^ (position[1].floor() as i32).wrapping_mul(2_147_483_647);
+        (h.unsigned_abs() % 1000) as f32 / 1000.0 * 0.08 - 0.04
+    };
+    let return_color = |r: f32, g: f32, b: f32| -> [f32; 4] {
+        [
+            (r + jitter).clamp(0.0, 1.0),
+            (g + jitter).clamp(0.0, 1.0),
+            (b + jitter).clamp(0.0, 1.0),
+            1.0,
+        ]
+    };
+    if normal[1] > 0.5 {
+        if y < 5.0 {
+            return_color(0.84, 0.74, 0.48)
+        } else if y > 13.0 {
+            let t = ((y - 13.0) / 4.0).clamp(0.0, 1.0);
+            return_color(0.36 + 0.26 * t, 0.56 + 0.08 * t, 0.30 + 0.28 * t)
+        } else {
+            let t = ((y - 5.0) / 8.0).clamp(0.0, 1.0);
+            return_color(0.46 - 0.16 * t, 0.68 - 0.14 * t, 0.28 - 0.04 * t)
+        }
+    } else if normal[1] < -0.5 {
+        return_color(0.24, 0.19, 0.14)
+    } else {
+        let t = (y / 11.0).clamp(0.0, 1.0);
+        return_color(0.44 + 0.10 * t, 0.34 + 0.14 * t, 0.23 + 0.18 * t)
+    }
+}
+
+fn to_bevy_mesh_stylized(mesh: &KernelMesh) -> BevyMesh {
+    let mut bevy = to_bevy_mesh(mesh);
+    if !mesh.positions.is_empty() {
+        let normals = compute_normals(&mesh.positions, &mesh.indices);
+        let colors: Vec<[f32; 4]> = mesh
+            .positions
+            .iter()
+            .zip(normals)
+            .map(|(position, normal)| terrain_vertex_color(*position, normal))
+            .collect();
+        bevy.insert_attribute(
+            BevyMesh::ATTRIBUTE_COLOR,
+            VertexAttributeValues::Float32x4(colors),
+        );
     }
     bevy
 }

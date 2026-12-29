@@ -395,6 +395,8 @@ Commit: `feat(input): keyboard/mouse player input and voxel picking`.
 - [x] 15.3 Seed from the first CLI argument (default 2026); chunk material is a matte terrain green; run with `cargo run -p ludifex-app --release -- [seed]`. Bevy features enable `bevy_winit`, `bevy_window`, `bevy_render`, `bevy_core_pipeline`, `wayland`, `x11`, and a direct `winit` dependency turns on `wayland-dlopen` so no `wayland-client` pkg-config is needed; `crates/ludifex-app/build.rs` adds Nix store library directories (wayland, libxkbcommon, libx11, vulkan-loader, `/run/opengl-driver/lib`) as RUNPATH entries for the dlopened libraries, with `WAYLAND_LIB_DIR`/`X11_LIB_DIR`/`XKBCOMMON_LIB_DIR`/`VULKAN_LIB_DIR` overrides.
 - [x] 15.4 Builds: `cargo build -p ludifex-app` green; `scripts/gate.nu` still green (world 35 + bevy 21 + eval 9 + kernel feature 9). No window smoke test in headless CI (no display server in the agent shell).
 
+- [x] 15.5 Stylised rendering and mesh attributes: every Bevy mesh carries NORMAL (area-weighted triangle normals) and UV_0 (the missing NORMAL caused the PBR error red/black slabs); terrain chunks use `to_bevy_mesh_stylized` with per-vertex colours by height and face direction (sand / grass / rock-top / earth-rock sides / dark bottom), a matte white StandardMaterial (vertex colours replace base colour), linear `DistanceFog` 48..140, sky-blue `ClearColor`, warm directional sun and sky-tinted ambient 450 (BOTW-like stylised palette, not MC pixel textures).
+
 Gate: `cargo build -p ludifex-app`; `scripts/gate.nu` all green.
 Commit: `feat(app): runnable window application over terrain`.
 

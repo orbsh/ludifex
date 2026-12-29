@@ -3,6 +3,7 @@
 //!
 //! Run with `cargo run -p ludifex-app --release -- [seed]`.
 
+use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, WindowPlugin};
 use ludifex_bevy::{LudifexPlayer, LudifexPlugin};
@@ -65,18 +66,29 @@ fn setup_scene(spawn_height: f32) -> impl Fn(Commands) {
                 pitch: -0.35,
                 speed: 12.0,
             },
+            DistanceFog {
+                color: Color::srgb(0.66, 0.80, 0.92),
+                falloff: FogFalloff::Linear {
+                    start: 48.0,
+                    end: 140.0,
+                },
+                ..default()
+            },
         ));
         commands.spawn((
             DirectionalLight {
-                illuminance: 12_000.0,
+                color: Color::srgb(1.0, 0.95, 0.84),
+                illuminance: 9_000.0,
                 shadow_maps_enabled: true,
                 ..default()
             },
             Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.9, 0.6, 0.0)),
         ));
         commands.insert_resource(GlobalAmbientLight {
-            brightness: 250.0,
+            color: Color::srgb(0.78, 0.86, 1.0),
+            brightness: 450.0,
             ..default()
         });
+        commands.insert_resource(ClearColor(Color::srgb(0.50, 0.74, 0.94)));
     }
 }

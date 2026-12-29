@@ -258,7 +258,7 @@ Commit: `feat(bevy): plugin, async evaluation, chunk collider rebuild`。
 Gate: `cargo test -p ludifex-blender`（4 passed）。
 Commit: `feat(blender): glTF import with anchors and publish migration`。
 
-## Phase 9 — 规则源、逻辑宿主、tick 权限、预览、第二后端（未开始）
+## Phase 9 — 规则源、逻辑宿主、tick 权限、预览、第二后端（9a–9f 已于 2026-12-28 落地）
 
 顺序：9a → 9b → 9c → 9d → 9e；9f 受许可裁决约束，9b 之后可独立做。每个子阶段有自己的 gate 与 commit。
 
@@ -341,6 +341,58 @@ Phase 10 实测数字（2026-12-28，无头测试；GPU 帧耗时与 draw call �
 - 共享网格：两棵相同子树 → 1 个 `BevyMesh` 资产、相同句柄。
 - 被剔除 collider：切割弄脏的隐藏 chunk → 0 次 collider 重建；原有可见 chunk 测试仍重建 1 个 collider。
 - LOD 策略：距离 10 <= near 32 → Final(0.01)；距离 64 > 32 → Draft 公差 0.25。
+
+## Phase 11 —— 地形区块命名、区块体素内容与流式渲染管线 — 已落地 2026-12-28
+
+- [x] 11.1 ADR-0008 地形区块名称：规范名 `terrain/<x>/<z>`（有符号 32 位网格坐标，区块是柱故省略 y）；`ludifex-world` 的 `terrain_chunk_name` / `terrain_chunk_from_name`，正数/负数/边界 chunk id 往返测试。
+- [x] 11.2 World 区块体素内容：`World::set_chunk_voxels`（标脏、不写 journal）、`chunk_voxels`、`voxel_chunks`、`unload_chunk`（移除体素，保留 delta/journal）、`VoxelChunk::bounds`。
+- [x] 11.3 Bevy 流式：`ChunkStreaming { load_radius_chunks, lod_distance, unload_distance, voxel_size }`、`StreamedChunk { chunk, tier, version }`、`ChunkLodTier { Full, Proxy }`；流式区块实体带 `LudifexChunk` + 贪心 `Mesh3d`，超过 `lod_distance` 换成合并 `hlod_proxy_mesh` 盒，超出 `unload_distance`/加载半径则 despawn 而保留世界体素；`sync_chunk_colliders` 只为可见且脏的体素区块重建 collider；节点求值不再抢占体素区块的脏标记。
+- [x] 11.4 测试：world `a_terrain_chunk_name_round_trips`、`chunk_voxels_are_world_content_and_unload_keeps_the_journal`；bevy `streaming_spawns_greedy_chunk_meshes_around_the_camera`、`a_far_chunk_switches_to_its_hlod_proxy`、`streaming_unloads_entities_outside_the_view_distance`、`a_hidden_voxel_chunk_skips_its_collider_rebuild`。
+
+Gate: ADR-0008 已接受；`scripts/gate.nu` 全绿。
+Commit: `feat(bevy): stream chunk voxel content and name terrain chunks`。
+
+## Phase 12 —— 垂直切片：玩家控制器、玩法工具与日志回放 — 已落地 2026-12-28
+
+- [x] 12.1 玩家控制器：`LudifexPlayer { yaw, pitch, speed }`、`PlayerInput { move_axis, look_delta, delta_seconds }`、`drive_player` 系统更新 Bevy `Transform`（俯仰限制在 89 度内，前方为局部 -Z），并让 `ChunkVisibility.origin` 跟随玩家。
+- [x] 12.2 玩法工具：`LudifexTool { Place, Cut, Voxel }` 消息 + `apply_tools` 系统转换为 world 命令；Cut 走异步求值路径并在提交时清除预览；Place 写放置记录与 journal；Voxel 标脏区块使流式网格与 collider 更新。
+- [x] 12.3 体素编辑命令：`Command::SetVoxel { chunk, at, solid }` 追加到命令枚举 → `CommandOutcome::VoxelSet(ChunkId)`；`WorldError::UnknownVoxelChunk` 与 `VoxelOutOfBounds`；`ChunkId` 增加 serde 派生。
+- [x] 12.4 持久化：`World::replay(envelopes)` 通过 `apply_from` 应用已存信封；okm store journal 往返 `encode_envelope` 字节，解码后回放到用同样区块体素播种的新世界。
+- [x] 12.5 测试：bevy 4 个（玩家输入、体素挖掘刷新、切割工具、放置工具）；world 2 个（体素编辑命令、journal 回放）。
+
+Gate: `scripts/gate.nu` 全绿。
+Commit: `feat(bevy): player controller, gameplay tools and journal replay`。
+
+## Phase 13 —— 确定性地形生成与流式接入 — 已落地 2026-12-28
+
+- [x] 13.1 `ludifex-world/src/terrain.rs` 的 `TerrainGenerator { seed, height, base_height, amplitude }`：按世界方块坐标采样带种子的 2D value noise（整数哈希格点 + smoothstep 双线性插值，特征尺度 16 格）；`height_at` 跨区块连续；`chunk` 生成 `[16, height, 16]` 的实心列。
+- [x] 13.2 `ensure_chunk` 只生成不存在的区块（挖/放不被覆盖）；`ensure_around` 补齐 Chebyshev 半径；生成不写 journal。
+- [x] 13.3 Bevy 接线：`WorldTerrain` + `LudifexPlugin::with_terrain` + 流式前的 `generate_terrain_around_view`；`sync_chunk_colliders` 只对脏体素区块重建网格。
+- [x] 13.4 测试：world 2 个地形测试；bevy `terrain_generation_streams_chunks_around_the_camera`。
+
+Gate: `scripts/gate.nu` 全绿。
+Commit: `feat(terrain): deterministic seeded heightmap generation and streaming`。
+
+## Phase 14 —— 键盘鼠标输入与体素拾取 — 已落地 2026-12-28
+
+- [x] 14.1 world 拾取：`pick.rs` 的 `VoxelHit`、`World::voxel_location`、`World::raycast_voxel`（DDA 跨区块、面法线、max_distance）。
+- [x] 14.2 Bevy 输入：`LudifexInputMap`、`read_keyboard_mouse`（`ButtonInput<KeyCode>` + `MouseMotion` → `PlayerInput`；无输入资源时不覆盖手写输入）。
+- [x] 14.3 拾取系统：`apply_voxel_picking` 从玩家 `Transform` 沿 -Z 发射，左键挖、右键相邻面放置，经 `SetVoxel` 写 journal 并刷新流式网格。
+- [x] 14.4 测试：world pick 2；bevy `keyboard_and_mouse_drive_the_player`、`mouse_click_digs_and_places_voxels`。
+
+Gate: `scripts/gate.nu` 全绿。
+Commit: `feat(input): keyboard/mouse player input and voxel picking`。
+
+## Phase 15 —— 窗口应用 — 已落地 2026-12-28
+
+- [x] 15.1 新增二进制 crate `crates/ludifex-app`（`ludifex` 可执行文件）：`DefaultPlugins` 1280×720 窗口，标题显示 seed 与按键说明。
+- [x] 15.2 启动场景：`Camera3d` + `LudifexPlayer`、带阴影贴图的平行日光、`GlobalAmbientLight`；启动锁定鼠标，Esc 切换。
+- [x] 15.3 第一个参数作 seed（默认 2026）；Bevy feature 启用 `wayland` + `x11`，直接依赖 `winit` 打开 `wayland-dlopen`；`build.rs` 把 Nix store 库目录写为 RUNPATH，可用 `*_LIB_DIR` 覆盖。
+- [x] 15.4 构建：`cargo build -p ludifex-app` 与 `scripts/gate.nu` 全绿；无头环境不做窗口冒烟测试。
+- [x] 15.5 风格化渲染与网格属性：所有 Bevy 网格带 NORMAL（面积加权三角形法线）和 UV_0（缺 NORMAL 导致 PBR 错误材质红/黑色块）；地形区块改用 `to_bevy_mesh_stylized` 按高度与面朝向给顶点色（沙 / 草 / 高处岩石 / 侧面土岩渐变 / 暗底），哑光白 StandardMaterial（顶点色替代 base_color），线性 `DistanceFog` 48..140、天蓝 `ClearColor`、暖色平行日光与天光 ambient 450（旷野之息式风格化配色，不是 MC 像素贴图）。
+
+Gate: `cargo build -p ludifex-app`；`scripts/gate.nu` 全绿。
+Commit: `feat(app): runnable window application over terrain`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

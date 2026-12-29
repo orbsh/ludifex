@@ -774,6 +774,14 @@ fn streaming_spawns_greedy_chunk_meshes_around_the_camera() {
     let meshes = app.world().resource::<Assets<BevyMesh>>();
     let mesh = meshes.get(handle).expect("chunk mesh asset");
     assert_eq!(triangle_count(mesh), 12, "a solid box merges to six quads");
+    assert!(
+        mesh.attribute(BevyMesh::ATTRIBUTE_NORMAL).is_some(),
+        "normals are present"
+    );
+    assert!(
+        mesh.attribute(BevyMesh::ATTRIBUTE_COLOR).is_some(),
+        "terrain vertex colours are present"
+    );
     let mut collider_query = app.world_mut().query::<(&StreamedChunk, &Collider)>();
     assert!(
         collider_query
