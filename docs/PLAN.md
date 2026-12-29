@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f and Phase 10 (performance route, ADR-0007) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007) and Phase 11 (chunk content and streaming) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -258,7 +258,7 @@ Commit: `feat(bevy): plugin, async evaluation, chunk collider rebuild`.
 Gate: `cargo test -p ludifex-blender` (4 passed).
 Commit: `feat(blender): glTF import with anchors and publish migration`.
 
-## Phase 9 — rules, logic host, tick authority, preview, second backend (not started)
+## Phase 9 — rules, logic host, tick authority, preview, second backend (landed 9a–9f 2026-12-28)
 
 Order: 9a → 9b → 9c → 9d → 9e; 9f is licence-gated and independent after 9b. Each sub-phase has its own gate and commit.
 
@@ -342,6 +342,17 @@ Phase 10 measured numbers (2026-12-28, headless tests; GPU frame timings and dra
 - Culled collider: hidden chunk dirty after a cut -> 0 collider rebuilds; existing visible-chunk test still rebuilds one collider.
 - LOD policy: distance 10 <= near 32 -> Final(0.01); distance 64 > 32 -> Draft tolerance 0.25.
 
+
+## Phase 11 — terrain chunk names, chunk voxel content and streaming render pipeline — landed 2026-12-28
+
+- [x] 11.1 ADR-0008 terrain chunk names: canonical `terrain/<x>/<z>` (signed 32-bit grid coordinates, no y because chunks are columns); `terrain_chunk_name` / `terrain_chunk_from_name` in `ludifex-world`, round-trip for positive/negative/edge chunk ids.
+- [x] 11.2 World chunk voxel content: `World::set_chunk_voxels` (marks the chunk dirty, no journal write), `chunk_voxels`, `voxel_chunks`, `unload_chunk` (removes voxels, keeps deltas/journal), `VoxelChunk::bounds`.
+- [x] 11.3 Bevy streaming: `ChunkStreaming { load_radius_chunks, lod_distance, unload_distance, voxel_size }`, `StreamedChunk { chunk, tier, version }`, `ChunkLodTier { Full, Proxy }`; streamed chunk entities carry `LudifexChunk` + greedy `Mesh3d`, swap to the merged `hlod_proxy_mesh` box beyond `lod_distance`, and despawn beyond `unload_distance`/load radius while world voxels stay; `sync_chunk_colliders` rebuilds colliders only for visible dirty voxel chunks; node evaluations do not steal voxel-chunk dirty flags.
+- [x] 11.4 Tests: world `a_terrain_chunk_name_round_trips`, `chunk_voxels_are_world_content_and_unload_keeps_the_journal`; bevy `streaming_spawns_greedy_chunk_meshes_around_the_camera`, `a_far_chunk_switches_to_its_hlod_proxy`, `streaming_unloads_entities_outside_the_view_distance`, `a_hidden_voxel_chunk_skips_its_collider_rebuild`.
+
+Gate: ADR-0008 accepted; `cargo test -p ludifex-world` (chunk_content 2 + voxel 3 + sampling 2 + authority 3 + rules 8 + envelope 4 + world 14 + compile-fail 1); `cargo test -p ludifex-bevy` (14 passed: 10 prior + 4 streaming); `cargo test -p ludifex-eval` (9 passed); `cargo test -p ludifex-kernel --features mesh-backend` (9 passed); `scripts/gate.nu` all green.
+Commit: `feat(bevy): stream chunk voxel content and name terrain chunks`.
+
 ## Numbers to capture (no optimisation before these exist)
 
 | Where | What | Check |
@@ -356,4 +367,4 @@ Phase 10 measured numbers (2026-12-28, headless tests; GPU frame timings and dra
 ## Open items
 
 - B-rep kernels are deferred: brepkit (AGPL-3.0-only or commercial) and monstertruck (Apache-2.0, no solid shell/offset in 0.4.3) are revisited only when exact curved surfaces or CAD import become a requirement; 9f uses the mesh backend.
-- Reference naming scheme: anchor names are the stable ids across republish (P8, glTF extras); terrain chunk naming still open.
+- Reference naming scheme: anchor names are the stable ids across republish (P8, glTF extras); terrain chunk names are fixed as `terrain/<x>/<z>` (ADR-0008).
