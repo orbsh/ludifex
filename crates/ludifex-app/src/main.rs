@@ -14,6 +14,7 @@ mod mannequin;
 mod selection;
 mod ui;
 mod viewport_frame;
+mod wooden;
 
 use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -64,10 +65,21 @@ struct PlantAsset {
     crown_material: Handle<StandardMaterial>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CharacterModel {
+    /// Downloaded CC0 rigged wooden mannequin GLB (protagonist during dev).
+    MannequinGlb,
+    /// Algorithm-generated symmetric ordinary human.
+    Humanoid,
+    /// Algorithm-generated symmetric wooden artist's mannequin (comparison).
+    WoodenMannequin,
+}
+
 pub(crate) struct CharacterSpawn {
     pub id: u32,
     pub name: &'static str,
     pub protagonist: bool,
+    pub model: CharacterModel,
     pub position: [f32; 3],
     pub yaw: f32,
     pub can_fly: bool,
@@ -163,6 +175,7 @@ fn setup_scene(
         id: 0,
         name: "Hero",
         protagonist: true,
+        model: CharacterModel::MannequinGlb,
         position: [spawn_x, map.height_at(spawn_x, spawn_z), spawn_z],
         yaw: 0.0,
         can_fly: true,
@@ -172,11 +185,23 @@ fn setup_scene(
             id: (index + 1) as u32,
             name: ["Mira", "Bran", "Tess"][index],
             protagonist: false,
+            model: CharacterModel::Humanoid,
             position: [x, map.height_at(x, z), z],
             yaw: index as f32 * 0.7,
             can_fly: index == 2,
         });
     }
+    // Side-by-side comparison with the protagonist's downloaded mannequin.
+    let (compare_x, compare_z) = (65.6f32, 102.5f32);
+    spawn_list.push(CharacterSpawn {
+        id: 4,
+        name: "Ash",
+        protagonist: false,
+        model: CharacterModel::WoodenMannequin,
+        position: [compare_x, map.height_at(compare_x, compare_z), compare_z],
+        yaw: 0.25,
+        can_fly: false,
+    });
     world.0.set_heightmap(map);
 
     characters_resource.characters = spawn_list
@@ -355,9 +380,30 @@ fn setup_scene(
     );
 }
 
-/// The protagonist and other wooden mannequins load the rigged CC0 glTF asset;
-/// other characters are algorithm-generated low-poly humans. Every character
-/// gets a selection disk.
+/// Registers generated part meshes and materials for a non-GLB character.
+fn register_parts(
+    meshes: &mut Assets<BevyMesh>,
+    materials: &mut Assets<StandardMaterial>,
+    parts: Vec<(BevyMesh, Color, f32)>,
+) -> Vec<(Handle<BevyMesh>, Handle<StandardMaterial>)> {
+    parts
+        .into_iter()
+        .map(|(mesh, color, roughness)| {
+            let mesh = meshes.add(mesh);
+            let material = materials.add(StandardMaterial {
+                base_color: color,
+                perceptual_roughness: roughness,
+                reflectance: 0.04,
+                ..default()
+            });
+            (mesh, material)
+        })
+        .collect()
+}
+
+/// The protagonist loads the rigged CC0 glTF mannequin; companions use the
+/// algorithm-generated humanoid; the comparison character "Ash" uses the
+/// algorithm-generated wooden mannequin. Every character gets a selection disk.
 fn spawn_characters(
     commands: &mut Commands,
     meshes: &mut Assets<BevyMesh>,
@@ -375,26 +421,26 @@ fn spawn_characters(
         ..default()
     });
     for spawn in spawns {
-        // Non-protagonists use the algorithm-generated ordinary human; the
-        // protagonist stays on the wooden mannequin during development.
-        let humanoid_parts: Vec<(Handle<BevyMesh>, Handle<StandardMaterial>)> = if spawn.protagonist
-        {
-            Vec::new()
-        } else {
-            humanoid::generate_humanoid(spawn.id as u64)
-                .parts
-                .into_iter()
-                .map(|part| {
-                    let mesh = meshes.add(part.mesh);
-                    let material = materials.add(StandardMaterial {
-                        base_color: part.color,
-                        perceptual_roughness: part.roughness,
-                        reflectance: 0.04,
-                        ..default()
-                    });
-                    (mesh, material)
-                })
-                .collect()
+        let generated_parts = match spawn.model {
+            CharacterModel::MannequinGlb => Vec::new(),
+            CharacterModel::Humanoid => register_parts(
+                meshes,
+                materials,
+                humanoid::generate_humanoid(spawn.id as u64)
+                    .parts
+                    .into_iter()
+                    .map(|part| (part.mesh, part.color, part.roughness))
+                    .collect(),
+            ),
+            CharacterModel::WoodenMannequin => register_parts(
+                meshes,
+                materials,
+                wooden::generate_wooden_mannequin()
+                    .parts
+                    .into_iter()
+                    .map(|part| (part.mesh, part.color, part.roughness))
+                    .collect(),
+            ),
         };
         commands
             .spawn((
@@ -412,10 +458,10 @@ fn spawn_characters(
                     Transform::from_xyz(0.0, 0.04, 0.0),
                     Visibility::Hidden,
                 ));
-                if spawn.protagonist {
+                if spawn.model == CharacterModel::MannequinGlb {
                     mannequin::spawn_mannequin(parent, mannequin_assets);
                 } else {
-                    for (mesh, material) in humanoid_parts {
+                    for (mesh, material) in generated_parts {
                         parent.spawn((Mesh3d(mesh), MeshMaterial3d(material)));
                     }
                 }
