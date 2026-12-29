@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007) and Phase 11 (chunk content and streaming) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming) and Phase 12 (vertical slice) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -352,6 +352,18 @@ Phase 10 measured numbers (2026-12-28, headless tests; GPU frame timings and dra
 
 Gate: ADR-0008 accepted; `cargo test -p ludifex-world` (chunk_content 2 + voxel 3 + sampling 2 + authority 3 + rules 8 + envelope 4 + world 14 + compile-fail 1); `cargo test -p ludifex-bevy` (14 passed: 10 prior + 4 streaming); `cargo test -p ludifex-eval` (9 passed); `cargo test -p ludifex-kernel --features mesh-backend` (9 passed); `scripts/gate.nu` all green.
 Commit: `feat(bevy): stream chunk voxel content and name terrain chunks`.
+
+
+## Phase 12 — vertical slice: player controller, gameplay tools and journal replay — landed 2026-12-28
+
+- [x] 12.1 Player controller: `LudifexPlayer { yaw, pitch, speed }`, `PlayerInput { move_axis, look_delta, delta_seconds }`, `drive_player` system updates a Bevy `Transform` (pitch clamped near 89 degrees, forward is local -Z) and keeps `ChunkVisibility.origin` on the player.
+- [x] 12.2 Gameplay tools: `LudifexTool { Place, Cut, Voxel }` message + `apply_tools` system translates to world commands; Cut runs the async evaluation path and despawns previews on commit; Place writes the placement record and journal; Voxel dirties the chunk so streaming and colliders refresh.
+- [x] 12.3 Voxel edit command: `Command::SetVoxel { chunk, at, solid }` appended to the command enum → `CommandOutcome::VoxelSet(ChunkId)`; `WorldError::UnknownVoxelChunk` and `VoxelOutOfBounds`; `set_chunk_voxels` marks the chunk dirty; `ChunkId` gains serde derives for envelopes.
+- [x] 12.4 Persistence: `World::replay(envelopes)` applies saved envelopes through `apply_from`; the okm store journal (`append_command` / `journal`) round-trips `encode_envelope` bytes, decoded and replayed onto a fresh world seeded with the same chunk voxels.
+- [x] 12.5 Tests: bevy `a_player_input_moves_the_camera_and_updates_the_chunk_view`, `a_voxel_tool_digs_a_voxel_and_refreshes_the_chunk`, `a_cut_tool_applies_a_cut_and_evaluates_the_cut_node`, `a_place_tool_attaches_an_item_at_an_anchor`; world `a_voxel_edit_command_digs_and_places_and_writes_the_journal`, `a_saved_journal_replays_onto_a_fresh_world_through_okm_store`.
+
+Gate: `cargo test -p ludifex-world` (chunk_content 4 + voxel 3 + sampling 2 + authority 3 + rules 8 + envelope 4 + world 14 + compile-fail 1); `cargo test -p ludifex-bevy` (18 passed: 14 prior + 4 vertical slice); `cargo test -p ludifex-eval` (9 passed); `cargo test -p ludifex-kernel --features mesh-backend` (9 passed); `scripts/gate.nu` all green.
+Commit: `feat(bevy): player controller, gameplay tools and journal replay`.
 
 ## Numbers to capture (no optimisation before these exist)
 
