@@ -8,6 +8,7 @@ use ludifex_op::{Instance, NodeId, Op, OpError};
 use thiserror::Error;
 
 use crate::authority::{WriteDomain, WriteDomainId};
+use crate::heightmap::{HeightMap, SculptMode};
 use crate::chunk::{
     ChunkDelta, ChunkId, ChunkState, ColliderSink, Placement, ReferenceStrength, Resolution,
 };
@@ -52,6 +53,8 @@ pub enum WorldError {
     UnknownVoxelChunk(ChunkId),
     #[error("voxel {at:?} is outside chunk {chunk:?}")]
     VoxelOutOfBounds { chunk: ChunkId, at: [i32; 3] },
+    #[error("the world has no heightfield map")]
+    NoHeightmap,
     #[error("target {target:?} has no anchor named {anchor:?}")]
     UnknownAnchor { target: TargetId, anchor: String },
     #[error("node {0:?} is not an instance")]
@@ -94,6 +97,7 @@ pub struct World {
     next_tree: u64,
     chunks: BTreeMap<ChunkId, ChunkState>,
     voxels: BTreeMap<ChunkId, VoxelChunk>,
+    heightmap: Option<HeightMap>,
     dirty: BTreeSet<ChunkId>,
     placements: BTreeMap<(TreeId, NodeId), Placement>,
     journal: Vec<Envelope>,
@@ -119,6 +123,7 @@ impl World {
             next_tree: 1,
             chunks: BTreeMap::new(),
             voxels: BTreeMap::new(),
+            heightmap: None,
             dirty: BTreeSet::new(),
             placements: BTreeMap::new(),
             journal: Vec::new(),
@@ -373,6 +378,37 @@ impl World {
     /// Chunks marked dirty since the last collider/mesh rebuild pass.
     pub fn dirty_chunks(&self) -> Vec<ChunkId> {
         self.dirty.iter().copied().collect()
+    }
+
+    /// Installs the mesh heightfield map and marks every covered chunk dirty.
+    pub fn set_heightmap(&mut self, map: HeightMap) {
+        for chunk in map.chunk_ids() {
+            self.dirty.insert(chunk);
+        }
+        self.heightmap = Some(map);
+    }
+
+    pub fn heightmap(&self) -> Option<&HeightMap> {
+        self.heightmap.as_ref()
+    }
+
+    /// Sculpts the heightfield, marking touched chunks dirty for mesh/collider
+    /// rebuilds. Does not write the journal itself (the command bus does).
+    pub fn sculpt_terrain(
+        &mut self,
+        center: [f32; 2],
+        radius: f32,
+        strength: f32,
+        mode: SculptMode,
+    ) -> Result<Vec<ChunkId>, WorldError> {
+        let Some(map) = self.heightmap.as_mut() else {
+            return Err(WorldError::NoHeightmap);
+        };
+        let chunks = map.sculpt(center, radius, strength, mode);
+        for &chunk in &chunks {
+            self.dirty.insert(chunk);
+        }
+        Ok(chunks)
     }
 
     /// Stores a chunk's voxel content and marks the chunk dirty for mesh and

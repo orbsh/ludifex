@@ -16,6 +16,7 @@ mod chunk;
 mod command;
 mod conduit;
 mod envelope;
+mod heightmap;
 mod naming;
 mod pick;
 mod reaction;
@@ -40,6 +41,10 @@ pub use conduit::{
 pub use envelope::{
     ClientId, ENVELOPE_MAGIC, ENVELOPE_VERSION, Envelope, EnvelopeError, decode_envelope,
     encode_envelope,
+};
+pub use heightmap::{
+    HEIGHTMAP_CELLS, HEIGHTMAP_CELL_SIZE, HeightMap, SculptMode, TerrainMesh, VegetationInstance,
+    VegetationKind,
 };
 pub use naming::{terrain_chunk_from_name, terrain_chunk_name};
 pub use pick::VoxelHit;

@@ -12,5 +12,6 @@
 | [0004](0004-evaluation-cache-retention.zh-CN.md) | 求值、缓存、失效与保留 | Accepted 2026-12-16 |
 | [0005](0005-kernel-op-set-and-backend-seam.zh-CN.md) | 内核 op 集合与几何后端缝 | Accepted 2026-12-16（2026-12-28 修订） |
 | [0006](0006-module-extension-architecture-on-bevy.zh-CN.md) | 基于 Bevy 的模块扩展架构 | Accepted 2026-12-19（2026-12-21 修订） |
+| [0009](0009-mesh-terrain-sculpt-and-roaming-camera.zh-CN.md) | 网格高度场地形、对象限定工具集与默认漫游视角 | Accepted 2026-12-28 |
 | [0008](0008-terrain-chunk-names.zh-CN.md) | 地形区块名称 | Accepted 2026-12-28 |
 | [0007](0007-performance-route-chunks-and-procedural-geometry.zh-CN.md) | 区块与程序化几何的性能路线 | Accepted 2026-12-28（Phase 10 已落地） |

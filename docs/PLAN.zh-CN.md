@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -393,6 +393,19 @@ Commit: `feat(input): keyboard/mouse player input and voxel picking`。
 
 Gate: `cargo build -p ludifex-app`；`scripts/gate.nu` 全绿。
 Commit: `feat(app): runnable window application over terrain`。
+
+
+## Phase 16 —— 网格高度场地形、雕刻工具、默认漫游视角与开发演示地图 — 已落地 2026-12-28
+
+- [x] 16.1 ADR-0009 网格高度场地形 + 对象限定工具集：地形改为共享网格高度场（128×128 格、1 单位/格、8×8 个 16 单位区块），按网格渲染并带水面四边形；体素区块保留为方块/结构件路径；地形只给雕刻工具，体素只给挖/放；工具集原则写入设计 wiki。
+- [x] 16.2 `HeightMap::dev(seed)` 演示地图：起伏丘陵 + 山峰；D8 下坡汇流累积冲刷河流；到河道的 BFS 距离算湿度；坡面法线 + 高度场 ray-march 山体遮蔽算日照；确定性抖动网格植被散布（Reed/Willow/Broadleaf/Conifer/Fern/Flower/GrassTuft）按湿度/日照/坡度定类型，河道与陡坡不长；地表只用草地/草甸/苔藓色（无沙地岩石）。
+- [x] 16.3 雕刻命令：`SculptMode { Raise, Lower, Smooth, Flatten }`、`Command::SculptTerrain { center, radius, strength, mode }` → `CommandOutcome::TerrainSculpted(Vec<ChunkId>)`、`WorldError::NoHeightmap`；`HeightMap::sculpt` 改高度/递增版本并返回受影响区块；bevy `LudifexTool::Sculpt` + `apply_sculpt_picking`（左键当前笔刷、右键 Lower、1–4 切模式）、`SculptTool` 资源；`sync_heightmap_streaming` + `sync_heightmap_colliders` 重建网格/collider 并遵守可见性。
+- [x] 16.4 默认漫游视角：`LudifexCamera { mode: CameraMode::Roam, eye_height: 1.7 }`；Roam 沿高度场水平行走（限制地图范围，`y = 高度 + eye_height`），Fly 保留自由三维飞行（应用里 F 切换）；模式与眼高是资源配置项。
+- [x] 16.5 应用场景：启动时装入 `HeightMap::dev(seed)`；相机出生在山谷眼高位置看向山体；按 `scatter_vegetation` 生成低多边形风格化植被（锥体/二十面球）；保留天空/雾/暖日光；窗口标题写清行走/飞行/雕刻按键。
+- [x] 16.6 测试：world heightmap 5 个；bevy 24 个（新增 `heightmap_terrain_streams_as_grid_meshes_with_colliders`、`roam_mode_clamps_the_camera_to_terrain_height`、`a_sculpt_tool_raises_terrain_and_refreshes_chunk_meshes`）。
+
+Gate: `scripts/gate.nu` 全绿（world heightmap 5 + 现有套件、bevy 24、eval 9、kernel feature 9）；`cargo build -p ludifex-app`。
+Commit: `feat(terrain): mesh heightfield dev map, sculpt tools and roaming camera`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

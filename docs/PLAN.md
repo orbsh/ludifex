@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -399,6 +399,19 @@ Commit: `feat(input): keyboard/mouse player input and voxel picking`.
 
 Gate: `cargo build -p ludifex-app`; `scripts/gate.nu` all green.
 Commit: `feat(app): runnable window application over terrain`.
+
+
+## Phase 16 — mesh heightfield terrain, sculpt tools, roaming camera and the default showcase map — landed 2026-12-28
+
+- [x] 16.1 ADR-0009 mesh heightfield terrain + object-scoped tools: terrain is a shared-grid heightfield (128×128 cells, 1 unit cells, 8×8 chunks of 16) rendered as grid meshes with water quads; voxel chunks remain the block/structure path; terrain has sculpt-only tools and voxel chunks have dig/place; the tool-set principle is recorded in the design wiki.
+- [x] 16.2 `HeightMap::dev(seed)` showcase map: rolling hills + mountain peaks; rivers carved by D8 downhill flow accumulation; moisture from BFS distance to river; sunlight from slope normal + heightfield hillshade ray march; deterministic jittered-grid vegetation scatter (`Reed`, `Willow`, `Broadleaf`, `Conifer`, `Fern`, `Flower`, `GrassTuft`) typed by moisture/sun/slope with no growth in river or steep slopes; ground pigment is grass/meadow/moss only (no sand or rock).
+- [x] 16.3 Sculpt commands: `SculptMode { Raise, Lower, Smooth, Flatten }`, `Command::SculptTerrain { center, radius, strength, mode }` → `CommandOutcome::TerrainSculpted(Vec<ChunkId>)`, `WorldError::NoHeightmap`; `HeightMap::sculpt` updates heights/version and returns touched chunks; bevy `LudifexTool::Sculpt` + `apply_sculpt_picking` (LMB selected brush, RMB Lower, keys 1–4 select modes), `SculptTool` resource; `sync_heightmap_streaming` + `sync_heightmap_colliders` rebuild grid meshes/colliders and respect visibility.
+- [x] 16.4 Roaming default camera: `LudifexCamera { mode: CameraMode::Roam, eye_height: 1.7 }`; Roam walks horizontally on the heightfield (clamped to map extent, `y = height + eye_height`), Fly keeps the free 3D fly (F toggles in the app); camera mode/eye height are resources.
+- [x] 16.5 App scene: `HeightMap::dev(seed)` is installed at startup; camera spawns at eye height near the valley looking toward the mountains; low-poly stylised vegetation props (trunks/foliage cones & icospheres) are spawned from `scatter_vegetation`; sky/fog/warm sun lighting kept; window title documents walk / fly / sculpt keys.
+- [x] 16.6 Tests: world heightmap 5 (`heightmap_chunk_mesh_is_a_grid_with_river_water`, `dev_map_has_mountains_rivers_moisture_and_sunlight`, `vegetation_follows_water_and_sunlight_rules_and_ground_is_grass`, `sculpt_modes_raise_lower_flatten_and_raycast`, `a_sculpt_command_journals_and_dirties_chunks`); bevy 24 (new `heightmap_terrain_streams_as_grid_meshes_with_colliders`, `roam_mode_clamps_the_camera_to_terrain_height`, `a_sculpt_tool_raises_terrain_and_refreshes_chunk_meshes`).
+
+Gate: `scripts/gate.nu` all green (world 5 heightmap + existing suites, bevy 24, eval 9, kernel feature 9); `cargo build -p ludifex-app`.
+Commit: `feat(terrain): mesh heightfield dev map, sculpt tools and roaming camera`.
 
 ## Numbers to capture (no optimisation before these exist)
 

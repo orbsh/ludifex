@@ -5,6 +5,7 @@
 use ludifex_op::{BoolOp, Decor, Instance, NodeId, Op, OpError, Primitive};
 
 use crate::chunk::{ChunkDelta, Placement, ReferenceStrength};
+use crate::heightmap::SculptMode;
 use crate::conduit::{Affordance, Reference, TargetId};
 use crate::reaction::Verdict;
 use crate::root::{RootOrigin, spawn_root};
@@ -100,6 +101,13 @@ pub enum Command {
         at: [i32; 3],
         solid: bool,
     },
+    /// Sculpts the heightfield terrain with a brush.
+    SculptTerrain {
+        center: [f64; 2],
+        radius: f64,
+        strength: f32,
+        mode: SculptMode,
+    },
 }
 
 /// What an applied command produced.
@@ -117,6 +125,7 @@ pub enum CommandOutcome {
     ScopeRemoved(ScopeId),
     Acted(Verdict),
     VoxelSet(crate::chunk::ChunkId),
+    TerrainSculpted(Vec<crate::chunk::ChunkId>),
 }
 
 /// Applies a command as the local issuer and records it in the journal. Every
@@ -279,6 +288,20 @@ fn run(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldError> {
             voxels.set(x, y, z, solid);
             world.set_chunk_voxels(chunk, voxels);
             Ok(CommandOutcome::VoxelSet(chunk))
+        }
+        Command::SculptTerrain {
+            center,
+            radius,
+            strength,
+            mode,
+        } => {
+            let chunks = world.sculpt_terrain(
+                [center[0] as f32, center[1] as f32],
+                radius as f32,
+                strength,
+                mode,
+            )?;
+            Ok(CommandOutcome::TerrainSculpted(chunks))
         }
         Command::Decorate {
             tree,
