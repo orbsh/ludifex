@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）、Phase 23（可拖动/缩放/旋转视口框）、Phase 24（程序化低多边体模型）、Phase 25（地形可见性）、Phase 26（CC0 木质人偶 glTF 角色）、Phase 27（算法生成的对称低多边体人形同伴）、Phase 28（算法生成木质人偶对比模型）与 Phase 29（数据驱动生物规格生成器：人偶 + 鹿）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）、Phase 23（可拖动/缩放/旋转视口框）、Phase 24（程序化低多边体模型）、Phase 25（地形可见性）、Phase 26（CC0 木质人偶 glTF 角色）、Phase 27（算法生成的对称低多边体人形同伴）、Phase 28（算法生成木质人偶对比模型）、Phase 29（数据驱动生物规格生成器：人偶 + 鹿）与 Phase 30（普通人形并入生物规格 + 三角形预算）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -537,6 +537,15 @@ Commit: `feat(app): algorithm-generated wooden mannequin comparison model`。
 - [x] 29.3 Gate 全绿（app 13 个测试；人偶/鹿对称、单位平面法线、900–1400 / 650–1000 三角形预算、鹿长度/高度）。
 Gate: `nu scripts/gate.nu` 全绿。
 Commit: `feat(app): data-driven creature spec generator for mannequin and deer`。
+
+
+## Phase 30 —— 普通人形并入生物规格 + 三角形预算 — 已落地 2026-12-29
+
+- [x] 30.1 `CreatureSpec` 增加 `BlobSpec` 装饰（鼻/下巴/头发/眼/靴尖）和 `triangle_budget: Option<usize>`，新增 `generate_with_budget`（二分+平台搜索缩放 `sides`/`bands`，不低于基础数据）。
+- [x] 30.2 `humanoid.rs` 重写为 `HUMAN_BONES` + `HUMAN_BLOBS` + 四组 5 材质配色；删除旧硬编码构造器；默认 5,000 三角形预算；`LUDIFEX_FACE_BUDGET` 启动覆盖。
+- [x] 30.3 Gate 全绿（app 14 个测试；5k 落在 4,500–5,500 三角形、对称、单位法线、身高/落地；2.5k/5k/8k 预算递增）。
+Gate: `nu scripts/gate.nu` 全绿。
+Commit: `feat(app): humanoid on creature spec with triangle budget`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) Phase 25 (terrain visibility) Phase 26 (CC0 wooden mannequin glTF characters) Phase 27 (algorithm-generated symmetric humanoid companions) Phase 28 (algorithm-generated wooden mannequin comparison) and Phase 29 (data-driven creature spec generator: mannequin + deer) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) Phase 25 (terrain visibility) Phase 26 (CC0 wooden mannequin glTF characters) Phase 27 (algorithm-generated symmetric humanoid companions) Phase 28 (algorithm-generated wooden mannequin comparison) Phase 29 (data-driven creature spec generator: mannequin + deer) and Phase 30 (humanoid on creature spec with triangle budget) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -543,6 +543,15 @@ Commit: `feat(app): algorithm-generated wooden mannequin comparison model`.
 - [x] 29.3 Gate green (app 13 tests; mannequin/deer symmetry, unit flat normals, budgets 900–1400 / 650–1000 triangles, deer length/height).
 Gate: `nu scripts/gate.nu` all green.
 Commit: `feat(app): data-driven creature spec generator for mannequin and deer`.
+
+
+## Phase 30 — humanoid on creature spec + triangle budget — landed 2026-12-29
+
+- [x] 30.1 Add `BlobSpec` decorations to `CreatureSpec` (nose/chin/hair/eyes/boot toes) and `triangle_budget: Option<usize>` with `generate_with_budget` (binary + plateau search scales `sides`/`bands`, never below base data).
+- [x] 30.2 Rewrite `humanoid.rs` as `HUMAN_BONES` + `HUMAN_BLOBS` + four 5-material palettes; remove the old hardcoded builder; default 5,000 triangle budget; `LUDIFEX_FACE_BUDGET` startup override.
+- [x] 30.3 Gate green (app 14 tests; 5k lands 4,500–5,500 triangles, symmetry, unit normals, height/grounding; 2.5k/5k/8k budgets ordered).
+Gate: `nu scripts/gate.nu` all green.
+Commit: `feat(app): humanoid on creature spec with triangle budget`.
 
 ## Numbers to capture (no optimisation before these exist)
 

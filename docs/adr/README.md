@@ -14,6 +14,7 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0019](0019-procedural-humanoid.md) | Algorithm-generated symmetric low-poly humanoid characters | Accepted 2026-12-29 |
 | [0020](0020-procedural-wooden-mannequin.md) | Algorithm-generated wooden mannequin and model source findings | Accepted 2026-12-29 |
 | [0021](0021-creature-spec-generator.md) | Data-driven creature spec generator for mannequins and animals | Accepted 2026-12-29 |
+| [0022](0022-humanoid-spec-budget.md) | Humanoid on the creature spec generator with triangle budget | Accepted 2026-12-29 |
 | [0017](0017-terrain-visibility.md) | Terrain visibility and triangle tiling: full-map visibility, paired diagonals, fog range | Accepted 2026-12-29 |
 | [0016](0016-terrain-normals-and-lowpoly-models.md) | Terrain winding fix and procedural low-poly models | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.md) | Movable, scalable, rotatable render-to-texture viewport frame | Accepted 2026-12-29 |

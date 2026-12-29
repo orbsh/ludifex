@@ -17,6 +17,7 @@
 | [0019](0019-procedural-humanoid.zh-CN.md) | 算法生成的对称低多边体普通人物 | Accepted 2026-12-29 |
 | [0020](0020-procedural-wooden-mannequin.zh-CN.md) | 算法生成木质人偶与模型来源调研 | Accepted 2026-12-29 |
 | [0021](0021-creature-spec-generator.zh-CN.md) | 数据驱动的生物规格生成器（人偶与动物共用） | Accepted 2026-12-29 |
+| [0022](0022-humanoid-spec-budget.zh-CN.md) | 普通人形并入生物规格生成器并支持三角形预算 | Accepted 2026-12-29 |
 | [0016](0016-terrain-normals-and-lowpoly-models.zh-CN.md) | 地形绕序修复与程序化低多边体模型 | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.zh-CN.md) | 可拖动、可缩放、可旋转的离屏渲染视口框 | Accepted 2026-12-29 |
 | [0014](0014-zoom-free-viewport-and-hud-polish.zh-CN.md) | 滚轮缩放、自由视口操作与紧凑准星 HUD | Accepted 2026-12-29 |
