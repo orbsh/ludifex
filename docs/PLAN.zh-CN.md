@@ -389,7 +389,7 @@ Commit: `feat(input): keyboard/mouse player input and voxel picking`。
 - [x] 15.2 启动场景：`Camera3d` + `LudifexPlayer`、带阴影贴图的平行日光、`GlobalAmbientLight`；启动锁定鼠标，Esc 切换。
 - [x] 15.3 第一个参数作 seed（默认 2026）；Bevy feature 启用 `wayland` + `x11`，直接依赖 `winit` 打开 `wayland-dlopen`；`build.rs` 把 Nix store 库目录写为 RUNPATH，可用 `*_LIB_DIR` 覆盖。
 - [x] 15.4 构建：`cargo build -p ludifex-app` 与 `scripts/gate.nu` 全绿；无头环境不做窗口冒烟测试。
-- [x] 15.5 风格化渲染与网格属性：所有 Bevy 网格带 NORMAL（面积加权三角形法线）和 UV_0（缺 NORMAL 导致 PBR 错误材质红/黑色块）；地形区块改用 `to_bevy_mesh_stylized` 按高度与面朝向给顶点色（沙 / 草 / 高处岩石 / 侧面土岩渐变 / 暗底），哑光白 StandardMaterial（顶点色替代 base_color），线性 `DistanceFog` 48..140、天蓝 `ClearColor`、暖色平行日光与天光 ambient 450（旷野之息式风格化配色，不是 MC 像素贴图）。
+- [x] 15.5 风格化渲染与网格属性：所有 Bevy 网格带 NORMAL（面积加权三角形法线）和 UV_0（缺 NORMAL 导致 PBR 错误材质红/黑色块）；地形区块改用 `to_bevy_mesh_stylized` 按高度与面朝向给顶点色（沙 / 草 / 高处岩石 / 侧面土岩渐变 / 暗底），哑光白 StandardMaterial（顶点色替代 base_color；sRGB 顶点色先转线性避免 PBR 洗白），`Tonemapping::KhronosPbrNeutral`，线性 `DistanceFog` 64..160、天蓝 `ClearColor`、暖色平行日光 6500 与天光 ambient 120（旷野之息式风格化配色，不是 MC 像素贴图）。
 
 Gate: `cargo build -p ludifex-app`；`scripts/gate.nu` 全绿。
 Commit: `feat(app): runnable window application over terrain`。

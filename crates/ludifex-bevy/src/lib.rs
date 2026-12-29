@@ -1196,11 +1196,19 @@ fn terrain_vertex_color(position: [f32; 3], normal: [f32; 3]) -> [f32; 4] {
             ^ (position[1].floor() as i32).wrapping_mul(2_147_483_647);
         (h.unsigned_abs() % 1000) as f32 / 1000.0 * 0.08 - 0.04
     };
+    let srgb_to_linear = |channel: f32| -> f32 {
+        let c = channel.clamp(0.0, 1.0);
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
     let return_color = |r: f32, g: f32, b: f32| -> [f32; 4] {
         [
-            (r + jitter).clamp(0.0, 1.0),
-            (g + jitter).clamp(0.0, 1.0),
-            (b + jitter).clamp(0.0, 1.0),
+            srgb_to_linear(r + jitter),
+            srgb_to_linear(g + jitter),
+            srgb_to_linear(b + jitter),
             1.0,
         ]
     };
