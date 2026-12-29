@@ -32,6 +32,8 @@ pub(crate) struct LimbParams {
     pub rings: usize,
     pub centered: bool,
     pub jitter: f32,
+    /// Fixed ring phase; `None` uses a deterministic random phase.
+    pub twist_phase: Option<f32>,
 }
 
 pub(crate) enum CrownShape {
@@ -60,14 +62,14 @@ pub(crate) struct TreeParams {
 }
 
 #[derive(Default)]
-struct FlatMesh {
+pub(crate) struct FlatMesh {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     indices: Vec<u32>,
 }
 
 impl FlatMesh {
-    fn push_face(&mut self, a: Vec3, b: Vec3, c: Vec3, normal: Vec3) {
+    pub(crate) fn push_face(&mut self, a: Vec3, b: Vec3, c: Vec3, normal: Vec3) {
         let base = self.positions.len() as u32;
         self.positions
             .extend_from_slice(&[a.to_array(), b.to_array(), c.to_array()]);
@@ -78,7 +80,7 @@ impl FlatMesh {
     /// Emits a triangle, flipping its winding so the face normal points along
     /// `hint` (outward from a trunk/blob center). Flat shading: one face
     /// normal per vertex, no shared vertices.
-    fn triangle(&mut self, a: Vec3, b: Vec3, c: Vec3, hint: Vec3) {
+    pub(crate) fn triangle(&mut self, a: Vec3, b: Vec3, c: Vec3, hint: Vec3) {
         let normal = (b - a).cross(c - a);
         if normal.length_squared() < 1e-12 {
             return;
@@ -91,7 +93,7 @@ impl FlatMesh {
         }
     }
 
-    fn triangle_double(&mut self, a: Vec3, b: Vec3, c: Vec3) {
+    pub(crate) fn triangle_double(&mut self, a: Vec3, b: Vec3, c: Vec3) {
         let normal = (b - a).cross(c - a);
         if normal.length_squared() < 1e-12 {
             return;
@@ -101,7 +103,7 @@ impl FlatMesh {
         self.push_face(a, c, b, -normal);
     }
 
-    fn append(&mut self, other: FlatMesh) {
+    pub(crate) fn append(&mut self, other: FlatMesh) {
         let base = self.positions.len() as u32;
         self.positions.extend(other.positions);
         self.normals.extend(other.normals);
@@ -109,13 +111,32 @@ impl FlatMesh {
             .extend(other.indices.into_iter().map(|index| index + base));
     }
 
-    fn translate(&mut self, offset: Vec3) {
+    pub(crate) fn translate(&mut self, offset: Vec3) {
         for position in &mut self.positions {
             *position = (Vec3::from_array(*position) + offset).to_array();
         }
     }
 
-    fn into_bevy(self) -> BevyMesh {
+    pub(crate) fn scale(&mut self, scale: Vec3) {
+        for position in &mut self.positions {
+            *position = (Vec3::from_array(*position) * scale).to_array();
+        }
+        for normal in &mut self.normals {
+            let n = Vec3::from_array(*normal) / scale;
+            *normal = n.normalize().to_array();
+        }
+    }
+
+    pub(crate) fn rotate(&mut self, rotation: Quat) {
+        for position in &mut self.positions {
+            *position = rotation.mul_vec3(Vec3::from_array(*position)).to_array();
+        }
+        for normal in &mut self.normals {
+            *normal = rotation.mul_vec3(Vec3::from_array(*normal)).to_array();
+        }
+    }
+
+    pub(crate) fn into_bevy(self) -> BevyMesh {
         let mut mesh = BevyMesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::default(),
@@ -147,7 +168,7 @@ fn splitmix64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-fn rand_signed(seed: u64, a: u64, b: u64) -> f32 {
+pub(crate) fn rand_signed(seed: u64, a: u64, b: u64) -> f32 {
     let hash = splitmix64(
         seed ^ a.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ b.wrapping_mul(0xbf58_476d_1ce4_e5b9),
     );
@@ -155,15 +176,15 @@ fn rand_signed(seed: u64, a: u64, b: u64) -> f32 {
     unit * 2.0 - 1.0
 }
 
-fn rand_unit(seed: u64, a: u64, b: u64) -> f32 {
+pub(crate) fn rand_unit(seed: u64, a: u64, b: u64) -> f32 {
     (rand_signed(seed, a, b) + 1.0) * 0.5
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
+pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-fn limb_flat(params: &LimbParams) -> FlatMesh {
+pub(crate) fn limb_flat(params: &LimbParams) -> FlatMesh {
     let sides = params.sides.max(3);
     let ring_count = params.rings.max(1);
     let start_y = if params.centered {
@@ -171,7 +192,9 @@ fn limb_flat(params: &LimbParams) -> FlatMesh {
     } else {
         0.0
     };
-    let phase = rand_unit(params.seed, 99, 1) * TAU;
+    let phase = params
+        .twist_phase
+        .unwrap_or_else(|| rand_unit(params.seed, 99, 1) * TAU);
     let mut rings: Vec<(Vec<Vec3>, Vec3)> = Vec::with_capacity(ring_count + 1);
     for ring in 0..=ring_count {
         let t = ring as f32 / ring_count as f32;
@@ -275,7 +298,7 @@ const ICO_FACES: [[usize; 3]; 20] = [
     [9, 8, 1],
 ];
 
-fn add_blob(
+pub(crate) fn add_blob(
     mesh: &mut FlatMesh,
     center: Vec3,
     scale: Vec3,
@@ -390,6 +413,7 @@ fn generate_tree(params: &TreeParams) -> PlantModel {
         rings: params.trunk_rings,
         centered: false,
         jitter: 0.16,
+        twist_phase: None,
     });
     let mut crown = FlatMesh::default();
     match params.crown {
@@ -531,6 +555,7 @@ fn generate_reeds(seed: u64) -> PlantModel {
             rings: 3,
             centered: false,
             jitter: 0.1,
+            twist_phase: None,
         });
         stalk_mesh.translate(base);
         mesh.append(stalk_mesh);
@@ -600,6 +625,7 @@ fn generate_flower(seed: u64) -> PlantModel {
         rings: 2,
         centered: false,
         jitter: 0.08,
+        twist_phase: None,
     });
     let stem_height = stem
         .positions
@@ -817,6 +843,7 @@ mod tests {
             rings: 2,
             centered: false,
             jitter: 0.0,
+            twist_phase: None,
         });
         let tall = limb_flat(&LimbParams {
             seed: 1,
@@ -829,6 +856,7 @@ mod tests {
             rings: 2,
             centered: false,
             jitter: 0.0,
+            twist_phase: None,
         });
         let max_y = |mesh: &FlatMesh| {
             mesh.positions

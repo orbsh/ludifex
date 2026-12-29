@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 
 use bevy::gltf::GltfAssetLabel;
-use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
 
 use crate::CharacterActor;
@@ -64,25 +63,12 @@ pub(crate) struct MannequinPlayer {
     pub actor: u32,
 }
 
-/// Spawns the glTF mannequin scene and the selection disk under a character
-/// root. The scene is turned to face the character's forward (-Z).
-pub(crate) fn spawn_mannequin(
-    root: &mut ChildSpawnerCommands,
-    actor: u32,
-    assets: &MannequinAssets,
-    ring_mesh: &Handle<BevyMesh>,
-    ring_material: &Handle<StandardMaterial>,
-) {
+/// Spawns the glTF mannequin scene under a character root. The scene is turned
+/// to face the character's forward (-Z).
+pub(crate) fn spawn_mannequin(root: &mut ChildSpawnerCommands, assets: &MannequinAssets) {
     root.spawn((
         WorldAssetRoot(assets.scene.clone()),
         Transform::from_rotation(Quat::from_rotation_y(SCENE_YAW)),
-    ));
-    root.spawn((
-        crate::SelectionRing { id: actor },
-        Mesh3d(ring_mesh.clone()),
-        MeshMaterial3d(ring_material.clone()),
-        Transform::from_xyz(0.0, 0.04, 0.0),
-        Visibility::Hidden,
     ));
 }
 

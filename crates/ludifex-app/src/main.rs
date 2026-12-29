@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+mod humanoid;
 mod lock_hud;
 mod lowpoly;
 mod mannequin;
@@ -354,8 +355,9 @@ fn setup_scene(
     );
 }
 
-/// Wooden artist's mannequins loaded from the rigged CC0 glTF asset, plus the
-/// selection disk. Each character reuses the same glTF scene and walk clip.
+/// The protagonist and other wooden mannequins load the rigged CC0 glTF asset;
+/// other characters are algorithm-generated low-poly humans. Every character
+/// gets a selection disk.
 fn spawn_characters(
     commands: &mut Commands,
     meshes: &mut Assets<BevyMesh>,
@@ -373,6 +375,27 @@ fn spawn_characters(
         ..default()
     });
     for spawn in spawns {
+        // Non-protagonists use the algorithm-generated ordinary human; the
+        // protagonist stays on the wooden mannequin during development.
+        let humanoid_parts: Vec<(Handle<BevyMesh>, Handle<StandardMaterial>)> = if spawn.protagonist
+        {
+            Vec::new()
+        } else {
+            humanoid::generate_humanoid(spawn.id as u64)
+                .parts
+                .into_iter()
+                .map(|part| {
+                    let mesh = meshes.add(part.mesh);
+                    let material = materials.add(StandardMaterial {
+                        base_color: part.color,
+                        perceptual_roughness: part.roughness,
+                        reflectance: 0.04,
+                        ..default()
+                    });
+                    (mesh, material)
+                })
+                .collect()
+        };
         commands
             .spawn((
                 CharacterActor { id: spawn.id },
@@ -382,13 +405,20 @@ fn spawn_characters(
                 mannequin::MannequinMotion::default(),
             ))
             .with_children(|parent| {
-                mannequin::spawn_mannequin(
-                    parent,
-                    spawn.id,
-                    mannequin_assets,
-                    &ring_mesh,
-                    &ring_material,
-                );
+                parent.spawn((
+                    SelectionRing { id: spawn.id },
+                    Mesh3d(ring_mesh.clone()),
+                    MeshMaterial3d(ring_material.clone()),
+                    Transform::from_xyz(0.0, 0.04, 0.0),
+                    Visibility::Hidden,
+                ));
+                if spawn.protagonist {
+                    mannequin::spawn_mannequin(parent, mannequin_assets);
+                } else {
+                    for (mesh, material) in humanoid_parts {
+                        parent.spawn((Mesh3d(mesh), MeshMaterial3d(material)));
+                    }
+                }
             });
     }
 }
