@@ -193,3 +193,24 @@ struct NullSink;
 impl ludifex_world::ColliderSink for NullSink {
     fn rebuild(&mut self, _chunk: ChunkId, _mesh: &ludifex_kernel::Mesh) {}
 }
+
+#[test]
+fn terrain_mesh_triangles_all_face_upward() {
+    let map = HeightMap::dev(13);
+    for chunk in map.chunk_ids() {
+        let mesh = map.chunk_mesh(chunk).unwrap();
+        for triangle in &mesh.indices {
+            let p0 = mesh.positions[triangle[0] as usize];
+            let p1 = mesh.positions[triangle[1] as usize];
+            let p2 = mesh.positions[triangle[2] as usize];
+            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+            let ny = e1[2] * e2[0] - e1[0] * e2[2];
+            assert!(
+                ny > 1e-6,
+                "terrain triangle faces down/back: normal y {ny} on chunk {:?}",
+                chunk
+            );
+        }
+    }
+}

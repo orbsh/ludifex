@@ -5,7 +5,10 @@
 //!
 //! Run with `cargo run -p ludifex-app -- [seed]`.
 
+use std::collections::HashMap;
+
 mod lock_hud;
+mod lowpoly;
 mod selection;
 mod ui;
 mod viewport_frame;
@@ -51,6 +54,12 @@ struct SelectionRing {
 /// Last world position of the protagonist when the viewport was locked.
 #[derive(Resource)]
 struct ProtagonistAnchor(Vec3);
+
+struct PlantAsset {
+    trunk: Option<(Handle<BevyMesh>, Handle<StandardMaterial>)>,
+    crown: Handle<BevyMesh>,
+    crown_material: Handle<StandardMaterial>,
+}
 
 pub(crate) struct CharacterSpawn {
     pub id: u32,
@@ -233,15 +242,9 @@ fn setup_scene(
     });
     commands.insert_resource(ClearColor(Color::srgb(0.50, 0.74, 0.94)));
 
-    // Low-poly stylised vegetation meshes and per-kind materials.
-    let reed_mesh = meshes.add(Cone::new(0.13, 1.15));
-    let willow_mesh = meshes.add(Sphere::new(1.15).mesh().ico(2).unwrap());
-    let broadleaf_mesh = meshes.add(Sphere::new(1.05).mesh().ico(2).unwrap());
-    let conifer_mesh = meshes.add(Cone::new(0.85, 2.7));
-    let fern_mesh = meshes.add(Cone::new(0.55, 0.65));
-    let flower_mesh = meshes.add(Sphere::new(0.18).mesh().ico(1).unwrap());
-    let grass_mesh = meshes.add(Cone::new(0.20, 0.48));
-
+    // Procedural low-poly vegetation: parameterized trunk + crown variants per
+    // kind (no regular primitive shapes). Materials stay per-kind; bark/stem
+    // share trunk materials.
     let mat = |materials: &mut Assets<StandardMaterial>, r: f32, g: f32, b: f32| {
         materials.add(StandardMaterial {
             base_color: Color::srgb(r, g, b),
@@ -251,6 +254,8 @@ fn setup_scene(
             ..default()
         })
     };
+    let bark_mat = mat(&mut materials, 0.33, 0.23, 0.14);
+    let stem_mat = mat(&mut materials, 0.23, 0.45, 0.20);
     let reed_mat = mat(&mut materials, 0.52, 0.64, 0.26);
     let willow_mat = mat(&mut materials, 0.42, 0.63, 0.32);
     let broadleaf_mat = mat(&mut materials, 0.22, 0.52, 0.22);
@@ -258,51 +263,84 @@ fn setup_scene(
     let fern_mat = mat(&mut materials, 0.19, 0.47, 0.25);
     let flower_mat = mat(&mut materials, 0.86, 0.72, 0.30);
     let grass_mat = mat(&mut materials, 0.34, 0.60, 0.25);
+    let kinds = [
+        VegetationKind::Reed,
+        VegetationKind::Willow,
+        VegetationKind::Broadleaf,
+        VegetationKind::Conifer,
+        VegetationKind::Fern,
+        VegetationKind::Flower,
+        VegetationKind::GrassTuft,
+    ];
+    let mut plant_assets: HashMap<VegetationKind, Vec<PlantAsset>> = HashMap::new();
+    for kind in kinds {
+        let crown_material = match kind {
+            VegetationKind::Reed => reed_mat.clone(),
+            VegetationKind::Willow => willow_mat.clone(),
+            VegetationKind::Broadleaf => broadleaf_mat.clone(),
+            VegetationKind::Conifer => conifer_mat.clone(),
+            VegetationKind::Fern => fern_mat.clone(),
+            VegetationKind::Flower => flower_mat.clone(),
+            VegetationKind::GrassTuft => grass_mat.clone(),
+        };
+        let trunk_material = if kind == VegetationKind::Flower {
+            stem_mat.clone()
+        } else {
+            bark_mat.clone()
+        };
+        let variants = lowpoly::plant_variants(kind)
+            .into_iter()
+            .map(|model| PlantAsset {
+                trunk: model
+                    .trunk
+                    .map(|mesh| (meshes.add(mesh), trunk_material.clone())),
+                crown: meshes.add(model.crown),
+                crown_material: crown_material.clone(),
+            })
+            .collect();
+        plant_assets.insert(kind, variants);
+    }
 
     for instance in vegetation {
-        let (mesh, material, y_offset) = match instance.kind {
-            VegetationKind::Reed => (reed_mesh.clone(), reed_mat.clone(), 0.58),
-            VegetationKind::Willow => (willow_mesh.clone(), willow_mat.clone(), 1.5),
-            VegetationKind::Broadleaf => (broadleaf_mesh.clone(), broadleaf_mat.clone(), 1.45),
-            VegetationKind::Conifer => (conifer_mesh.clone(), conifer_mat.clone(), 1.35),
-            VegetationKind::Fern => (fern_mesh.clone(), fern_mat.clone(), 0.3),
-            VegetationKind::Flower => (flower_mesh.clone(), flower_mat.clone(), 0.2),
-            VegetationKind::GrassTuft => (grass_mesh.clone(), grass_mat.clone(), 0.24),
+        let Some(variants) = plant_assets.get(&instance.kind) else {
+            continue;
         };
-        let height_scale = match instance.kind {
-            VegetationKind::Reed => instance.scale * 1.5,
-            VegetationKind::Willow => instance.scale * 1.15,
-            VegetationKind::Broadleaf => instance.scale,
-            VegetationKind::Conifer => instance.scale * 1.1,
-            VegetationKind::Fern => instance.scale * 0.6,
-            VegetationKind::Flower => instance.scale * 0.8,
-            VegetationKind::GrassTuft => instance.scale * 0.7,
-        };
-        let y = instance.position[1] + y_offset * height_scale;
+        let hash = instance.position[0].to_bits()
+            ^ instance.position[2].to_bits().rotate_left(11)
+            ^ instance.rotation.to_bits().rotate_right(7);
+        let asset = &variants[hash as usize % variants.len()];
+        let transform = Transform::from_xyz(
+            instance.position[0],
+            instance.position[1] + 0.02,
+            instance.position[2],
+        )
+        .with_rotation(Quat::from_rotation_y(instance.rotation))
+        .with_scale(Vec3::splat(instance.scale));
+        if let Some((trunk_mesh, trunk_material)) = &asset.trunk {
+            commands.spawn((
+                Mesh3d(trunk_mesh.clone()),
+                MeshMaterial3d(trunk_material.clone()),
+                transform,
+            ));
+        }
         commands.spawn((
-            Mesh3d(mesh),
-            MeshMaterial3d(material),
-            Transform::from_xyz(instance.position[0], y, instance.position[2])
-                .with_rotation(Quat::from_rotation_y(instance.rotation))
-                .with_scale(Vec3::new(instance.scale, height_scale, instance.scale)),
+            Mesh3d(asset.crown.clone()),
+            MeshMaterial3d(asset.crown_material.clone()),
+            transform,
         ));
     }
 
     spawn_characters(&mut commands, &mut meshes, &mut materials, &spawn_list);
 }
 
-/// Low-poly stylised humans: cylinder body, sphere head, cone hat and a
-/// selection disk child.
+/// Low-poly stylised humans: procedural irregular flat-shaded body, arms,
+/// head and hat (plus the selection indicator disk child).
 fn spawn_characters(
     commands: &mut Commands,
     meshes: &mut Assets<BevyMesh>,
     materials: &mut Assets<StandardMaterial>,
     spawns: &[CharacterSpawn],
 ) {
-    let body_mesh = meshes.add(Cylinder::new(0.30, 0.95));
-    let head_mesh = meshes.add(Sphere::new(0.26).mesh().ico(2).unwrap());
-    let hat_mesh = meshes.add(Cone::new(0.36, 0.46));
-    let arm_mesh = meshes.add(Cylinder::new(0.085, 0.62));
     let ring_mesh = meshes.add(Cylinder::new(0.62, 0.04));
     let skin_material = materials.add(StandardMaterial {
         base_color: Color::srgb(0.86, 0.68, 0.52),
@@ -320,6 +358,11 @@ fn spawn_characters(
         ..default()
     });
     for spawn in spawns {
+        let seed = spawn.id as u64;
+        let body_mesh = meshes.add(lowpoly::character_body(seed * 31 + 1));
+        let head_mesh = meshes.add(lowpoly::character_head(seed * 37 + 2));
+        let hat_mesh = meshes.add(lowpoly::character_hat(seed * 41 + 3));
+        let arm_mesh = meshes.add(lowpoly::character_arm(seed * 43 + 4));
         let body_material = materials.add(StandardMaterial {
             base_color: Color::srgb(spawn.body[0], spawn.body[1], spawn.body[2]),
             metallic: 0.0,
@@ -345,7 +388,7 @@ fn spawn_characters(
                 parent.spawn((
                     Mesh3d(body_mesh.clone()),
                     MeshMaterial3d(body_material.clone()),
-                    Transform::from_xyz(0.0, 0.58, 0.0),
+                    Transform::from_xyz(0.0, 0.02, 0.0),
                 ));
                 parent.spawn((
                     Mesh3d(arm_mesh.clone()),
@@ -366,7 +409,7 @@ fn spawn_characters(
                 parent.spawn((
                     Mesh3d(hat_mesh.clone()),
                     MeshMaterial3d(hat_material),
-                    Transform::from_xyz(0.0, 1.66, 0.0),
+                    Transform::from_xyz(0.0, 1.42, 0.0),
                 ));
                 parent.spawn((
                     SelectionRing { id: spawn.id },

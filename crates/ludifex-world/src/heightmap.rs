@@ -434,7 +434,7 @@ impl HeightMap {
                 let p3 = p0 + side as u32;
                 let p2 = p3 + 1;
                 indices.push([p0, p2, p1]);
-                indices.push([p1, p2, p3]);
+                indices.push([p1, p3, p2]);
             }
         }
         // River water quads, one flat quad per river cell at its surface level.
@@ -463,7 +463,7 @@ impl HeightMap {
                 positions.push([x0, level, z1]);
                 colors.extend_from_slice(&[water, water, water, water]);
                 indices.push([base, base + 2, base + 1]);
-                indices.push([base + 1, base + 2, base + 3]);
+                indices.push([base + 1, base + 3, base + 2]);
             }
         }
         Some(TerrainMesh {
