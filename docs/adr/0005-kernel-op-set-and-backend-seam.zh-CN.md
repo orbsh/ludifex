@@ -2,7 +2,7 @@
 
 > **语言：** [English](0005-kernel-op-set-and-backend-seam.md)（主文档） · [中文](0005-kernel-op-set-and-backend-seam.zh-CN.md)
 
-**状态：** Accepted（2026-12-16）。
+**状态：** Accepted（2026-12-16），2026-12-28 修订（先做 mesh authoring 后端）。
 **日期：** 2026-12-16
 
 ## 上下文
@@ -27,6 +27,12 @@
 - 隐式曲面：**fidget** 0.5.1（MPL-2.0；闭式隐式求值、JIT、区间剪枝、Manifold Dual Contouring 网格化、求解器、Rhai 绑定）；**fast-surface-nets** 用于 SDF 网格化。
 - 2D 轮廓：**cavalier_contours** 0.9（带圆弧的折线，offset 与布尔，Apache-2.0），**kurbo**（三次贝塞尔 offset），**lyon**（2D 网格化）。
 - 碰撞：**avian3d** 支持 Trimesh collider；**parry3d** 提供 V-HACD 近似凸分解，用于多凸 collider。Bevy 当前线：0.19（2026-06）和 0.20.x。
+
+## 修订（2026-12-28）：先做 mesh authoring 后端
+
+第二个 authoring 后端是 mesh 后端（boolmesh 上的 `MeshBackend`，feature `mesh-backend`），不是 B-rep 内核。Blender 是内容作者工具，`ludifex-blender` 导入 glTF；Blender 模型是网格（它的 Exact 布尔和修改器是网格操作，不是 B-rep 内核），而从三角网格逆向重建 B-rep 没有可靠通用算法。参数建模不需要 NURBS：op IR 保存参数（extrude/revolve/sweep/loft/shell/offset），mesh 后端把参数求值成三角网格；NURBS/B-rep 买到的是精确曲面、曲面上的稳健布尔和 CAD 交换，这些等到出现真正的 CAD 级需求再说。
+
+`MeshBackend` 在三角网格上实现本 ADR 的 op 集：primitive、经 boolmesh 的布尔、由 profile 生成的 extrude/revolve/sweep/loft、用网格偏移加布尔切/并的 shell/offset、section、measure 与 tessellation；做不到的算子按名返回 `KernelError::BackendUnavailable`。B-rep 后端仍可在同一个 `GeometryBackend` 缝后替换：等需要精确曲面或 CAD 导入时，候选是 brepkit（AGPL-3.0-only 或商业许可）和 monstertruck（Apache-2.0）；之前的许可裁决不再是 Phase 9f 的前提。
 
 ## 为什么不
 

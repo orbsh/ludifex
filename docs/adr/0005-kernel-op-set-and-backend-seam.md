@@ -2,7 +2,7 @@
 
 > **Languages:** [English](0005-kernel-op-set-and-backend-seam.md) (primary) · [中文](0005-kernel-op-set-and-backend-seam.zh-CN.md)
 
-**Status:** Accepted (2026-12-16).
+**Status:** Accepted (2026-12-16), amended 2026-12-28 (mesh authoring backend first).
 **Date:** 2026-12-16
 
 ## Context
@@ -28,6 +28,12 @@ The engine needs its own vocabulary for geometry ops: the op IR is the kernel ex
 - 2D profiles: **cavalier_contours** 0.9 (polyline with arcs, offset and boolean, Apache-2.0), **kurbo** (cubic Bézier offset), **lyon** (2D tessellation).
 - Collision: **avian3d** supports Trimesh colliders; **parry3d** provides V-HACD approximate convex decomposition for multi-convex colliders. Bevy current line: 0.19 (2026-06) and 0.20.x.
 
+## Amendment (2026-12-28): mesh authoring backend first
+
+The second authoring backend is the mesh backend (`MeshBackend` on boolmesh, feature `mesh-backend`), not a B-rep kernel. Blender is the content authoring tool and `ludifex-blender` imports glTF; Blender models are meshes (its Exact boolean and modifiers are mesh operations, not a B-rep kernel), and reverse-reconstructing B-rep from a triangle mesh has no reliable general algorithm. Parametric modeling does not require NURBS: the op IR keeps the parameters (extrude/revolve/sweep/loft/shell/offset) and a mesh backend evaluates them to triangle meshes; NURBS/B-rep would buy exact curved surfaces, robust curved-surface booleans and CAD exchange, which are deferred until a real CAD-grade requirement appears.
+
+`MeshBackend` implements the op set of this ADR over triangle meshes: primitives, booleans through boolmesh, extrude/revolve/sweep/loft from profiles, shell/offset by offsetting the mesh and boolean cut/union, section, measure and tessellation; an op it cannot do answers `KernelError::BackendUnavailable` with its name. B-rep backends remain replaceable behind the same `GeometryBackend` seam: brepkit (AGPL-3.0-only or commercial licence) and monstertruck (Apache-2.0) are the candidates when exact surfaces or CAD import become required; the earlier licence ruling is no longer a prerequisite for Phase 9f.
+
 ## Why not
 
 - **Use a kernel's document model as the engine IR.** Any kernel replacement becomes an engine migration; and the kernel's vocabulary (fillet, draft) is wider than the gameplay op set.
@@ -38,5 +44,5 @@ The engine needs its own vocabulary for geometry ops: the op IR is the kernel ex
 ## Consequences
 
 - Backend choice per operation is not locked: authoring shapes evaluate on a B-rep backend, runtime chunk edits on a mesh backend, with the same IR node.
-- If the project stays AGPL-compatible, brepkit is the most complete authoring backend (beta face provenance and the stable sketch solver fit the named-feature requirement). For a closed licence, monstertruck is the starting point; its 0.4.3 line has no solid shell or offset operator, so `GeometryBackend::shell` and `offset` would answer `BackendUnavailable` until implemented over its offset geometry or covered by another backend.
+- The mesh backend is the first authoring backend; B-rep kernels are deferred until exact surfaces or CAD import are required. If that time comes and the project stays AGPL-compatible, brepkit is the most complete authoring backend; for a closed licence, monstertruck is the starting point (its 0.4.3 line has no solid shell or offset operator, so `shell`/`offset` would answer `BackendUnavailable` until implemented over its offset geometry or covered by another backend).
 - The player-view reference resolution (sampling a target surface, 2D offsets, anchor placement) has no ready-made crate; it is engine code on top of backend queries and 2D offsets.

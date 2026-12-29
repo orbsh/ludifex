@@ -2,14 +2,14 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9e are landed; 9f has not started; Phase 10 (performance route, ADR-0007) is not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9e are landed; 9f (mesh authoring backend) has not started; Phase 10 (performance route, ADR-0007) is not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
 | Crate | Responsibility | Depends on |
 |---|---|---|
 | `ludifex-op` | op IR, operator DAG, subtree hashes, anchors | — |
-| `ludifex-kernel` | geometry backend trait, mocks, adapters, second authoring backend (9f, feature-gated) | `ludifex-op` |
+| `ludifex-kernel` | geometry backend trait, mocks, boolmesh mesh backend, mesh authoring ops (9f, feature-gated) | `ludifex-op` |
 | `ludifex-eval` | evaluator, cache (subtree hash × kernel version), call accounting, preview tolerance | `ludifex-op`, `ludifex-kernel` |
 | `ludifex-store` | forest rows, chunk deltas, checkpoints in okm | `ludifex-op` |
 | `ludifex-world` | trees, root origins, authority, references, commands, chunk state, command envelope, scoped rule sources, reaction table, write domains | `ludifex-op`, `ludifex-eval`, `ludifex-store` |
@@ -311,15 +311,15 @@ Commit: `feat(world): tick loop and write-domain authority per issuer`.
 Gate: `cargo test -p ludifex-eval` (8 passed) and `cargo test -p ludifex-bevy` (6 passed). `Tree`, `Forest` and `World` derive `Clone` for the preview copy; `LudifexPreview` is registered as a message and used as the preview component.
 Commit: `feat(eval): draft preview tolerance and settle-to-commit in the plugin`.
 
-### Phase 9f — second authoring backend and reference resolution helpers (`crates/ludifex-kernel`, `crates/ludifex-world/src/sampling.rs`) — not started
+### Phase 9f — mesh authoring backend and reference resolution helpers (`crates/ludifex-kernel`, `crates/ludifex-world/src/sampling.rs`) — not started
 
-- [ ] 9f.1 Licence ruling first: amend ADR-0005 with the choice between brepkit (AGPL-3.0-only, commercial licence available; full op set) and monstertruck (Apache-2.0; no solid loft/shell/offset); the chosen backend's missing ops answer `BackendUnavailable` by name and are listed.
-- [ ] 9f.2 `GeometryBackend` impl behind a feature named after the chosen backend (`brep-backend` for brepkit): primitive, boolean, extrude, revolve, sweep, loft, shell, offset, section, measure; `version()` names the kernel and its version.
-- [ ] 9f.3 Reference resolution helpers in world: `TargetSample { point: [f64; 3], normal: [f64; 3], tangent: [f64; 3] }`; `World::sample_target(target, at: [f64; 2]) -> Option<TargetSample>` for `WallSegment` and `TerrainChunk` targets; `offset_2d(&TargetSample, offset: [f64; 2]) -> [f64; 3]` stays on the target plane; `WorldError::UnsampledTarget(TargetId)`.
+- [ ] 9f.1 Amend ADR-0005 (recorded 2026-12-28): the authoring backend is the mesh backend (`MeshBackend` on boolmesh, feature `mesh-backend`); no B-rep kernel or licence ruling is required. Blender glTF import stays mesh-native; B-rep backends (brepkit/monstertruck) are deferred until exact surfaces or CAD import are required. Ops the mesh backend cannot do answer `KernelError::BackendUnavailable` by name and are listed.
+- [ ] 9f.2 `MeshBackend` authoring ops behind `mesh-backend`: polygon profiles plus extrude/revolve/sweep/loft into closed triangle meshes; booleans stay on boolmesh; shell/offset by offsetting the mesh (angle-weighted vertex normals / least-squares incident-plane solve) and boolean cut/union for a cavity; section by plane-triangle intersection into `Profile2D`; measure from the mesh; `version()` names `mesh-backend/boolmesh-<version>`. Non-manifold inputs refuse by name (`NonManifoldInput`); unsupported ops refuse with `BackendUnavailable`.
+- [ ] 9f.3 Reference resolution helpers in world: `TargetSample { point: [f64; 3], normal: [f64; 3], tangent: [f64; 3] }`; `World::sample_target(target, at: [f64; 2]) -> Option<TargetSample>` for `TerrainChunk` and `WallSegment` targets (chunk/wall planes derived from the offer's chunk); `offset_2d(&TargetSample, offset: [f64; 2]) -> [f64; 3]` stays on the target plane; `WorldError::UnsampledTarget(TargetId)`.
 - [ ] 9f.4 Tests: kernel `an_extruded_box_measures_its_volume`; `a_shell_leaves_a_cavity_volume`; `the_backend_names_every_op_it_cannot_do`; world `a_sampled_wall_segment_gives_point_normal_tangent`; `a_two_d_offset_stays_on_the_target_plane`.
 
-Gate: licence ADR amended; `cargo test -p ludifex-kernel --features brep-backend`; `cargo test -p ludifex-world`.
-Commit: `feat(kernel): second authoring backend and reference sampling helpers`.
+Gate: ADR-0005 amended; `cargo test -p ludifex-kernel --features mesh-backend`; `cargo test -p ludifex-world`.
+Commit: `feat(kernel): mesh authoring backend ops and reference sampling helpers`.
 
 ## Phase 10 — performance route: chunk visibility, LOD/HLOD, mesh sharing and simple colliders (ADR-0007) — not started
 
@@ -346,5 +346,5 @@ Commit: `feat(bevy): chunk visibility, LOD and shared mesh caching` (split by su
 
 ## Open items
 
-- Kernel licence: brepkit is AGPL-3.0-only (commercial licence available); monstertruck is Apache-2.0 but its 0.4.3 line has no solid shell/offset operator. The ruling is 9f.1, before any second-backend code.
+- B-rep kernels are deferred: brepkit (AGPL-3.0-only or commercial) and monstertruck (Apache-2.0, no solid shell/offset in 0.4.3) are revisited only when exact curved surfaces or CAD import become a requirement; 9f uses the mesh backend.
 - Reference naming scheme: anchor names are the stable ids across republish (P8, glTF extras); terrain chunk naming still open.

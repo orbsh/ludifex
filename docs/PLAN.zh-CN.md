@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9e 已落地；9f 尚未开始；Phase 10（性能路线，ADR-0007）尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9e 已落地；9f（mesh authoring 后端）尚未开始；Phase 10（性能路线，ADR-0007）尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -311,15 +311,15 @@ Commit: `feat(world): tick loop and write-domain authority per issuer`。
 Gate: `cargo test -p ludifex-eval`（8 passed）与 `cargo test -p ludifex-bevy`（6 passed）。`Tree`、`Forest`、`World` 派生 `Clone` 供预览拷贝；`LudifexPreview` 注册为消息并兼作预览组件。
 Commit: `feat(eval): draft preview tolerance and settle-to-commit in the plugin`。
 
-### Phase 9f — 第二个作者后端与参考解析辅助（`crates/ludifex-kernel`、`crates/ludifex-world/src/sampling.rs`）— 未开始
+### Phase 9f —— mesh authoring 后端与参考解析辅助（`crates/ludifex-kernel`、`crates/ludifex-world/src/sampling.rs`）— 未开始
 
-- [ ] 9f.1 先做许可裁决：在 ADR-0005 补记 brepkit（AGPL-3.0-only，有商业授权；算子齐全）与 monstertruck（Apache-2.0；无实体 loft/shell/offset）之间的选择；所选后端做不到的算子按名返回 `BackendUnavailable` 并列出。
-- [ ] 9f.2 以所选后端命名的 feature 实现 `GeometryBackend`（选 brepkit 则 `brep-backend`）：primitive、boolean、extrude、revolve、sweep、loft、shell、offset、section、measure；`version()` 报内核名与版本。
-- [ ] 9f.3 world 里的参考解析辅助：`TargetSample { point: [f64; 3], normal: [f64; 3], tangent: [f64; 3] }`；`World::sample_target(target, at: [f64; 2]) -> Option<TargetSample>` 支持 `WallSegment` 与 `TerrainChunk` 目标；`offset_2d(&TargetSample, offset: [f64; 2]) -> [f64; 3]` 留在目标平面上；`WorldError::UnsampledTarget(TargetId)`。
+- [ ] 9f.1 修订 ADR-0005（2026-12-28 已记）：authoring 后端是 mesh 后端（boolmesh 上的 `MeshBackend`，feature `mesh-backend`）；不需要 B-rep 内核或许可裁决。Blender 的 glTF 导入保持网格原生；B-rep 后端（brepkit/monstertruck）等出现精确曲面或 CAD 导入需求时再议。mesh 后端做不到的算子按名返回 `KernelError::BackendUnavailable` 并列出。
+- [ ] 9f.2 `mesh-backend` 下的 `MeshBackend` authoring 算子：多边形 profile 加 extrude/revolve/sweep/loft 生成封闭三角网格；布尔继续用 boolmesh；shell/offset 用网格偏移（角度加权顶点法线或对相邻面法线做最小二乘解）加布尔切/并形成空腔；section 用平面截三角形得到 `Profile2D`；measure 从网格算；`version()` 报 `mesh-backend/boolmesh-<版本>`。非流形输入按名拒收（`NonManifoldInput`）；不支持的算子返回 `BackendUnavailable`。
+- [ ] 9f.3 world 里的参考解析辅助：`TargetSample { point: [f64; 3], normal: [f64; 3], tangent: [f64; 3] }`；`World::sample_target(target, at: [f64; 2]) -> Option<TargetSample>` 支持 `TerrainChunk` 与 `WallSegment` 目标（chunk/墙平面由 offer 的 chunk 推出）；`offset_2d(&TargetSample, offset: [f64; 2]) -> [f64; 3]` 留在目标平面上；`WorldError::UnsampledTarget(TargetId)`。
 - [ ] 9f.4 测试：kernel `an_extruded_box_measures_its_volume`；`a_shell_leaves_a_cavity_volume`；`the_backend_names_every_op_it_cannot_do`；world `a_sampled_wall_segment_gives_point_normal_tangent`；`a_two_d_offset_stays_on_the_target_plane`。
 
-Gate: 许可 ADR 已修订；`cargo test -p ludifex-kernel --features brep-backend`；`cargo test -p ludifex-world`。
-Commit: `feat(kernel): second authoring backend and reference sampling helpers`。
+Gate: ADR-0005 已修订；`cargo test -p ludifex-kernel --features mesh-backend`；`cargo test -p ludifex-world`。
+Commit: `feat(kernel): mesh authoring backend ops and reference sampling helpers`。
 
 ## Phase 10 —— 性能路线：区块可见性、LOD/HLOD、网格共享与简单 collider（ADR-0007）— 未开始
 
@@ -346,5 +346,5 @@ Commit: `feat(bevy): chunk visibility, LOD and shared mesh caching`（代码落�
 
 ## 待决项
 
-- 内核许可：brepkit 是 AGPL-3.0-only（有商业许可）；monstertruck 是 Apache-2.0，但它的 0.4.3 线没有实体 shell/offset 算子。裁决点是 9f.1，在写第二后端代码之前。
+- B-rep 内核暂缓：brepkit（AGPL-3.0-only 或商业许可）与 monstertruck（Apache-2.0，0.4.3 无实体 shell/offset）等出现精确曲面或 CAD 导入需求时再评估；9f 用 mesh 后端。
 - 参考命名方案：锚点名就是跨重发布稳定的 id（P8，glTF extras）；地形区块命名仍未定。
