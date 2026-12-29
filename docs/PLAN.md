@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming) and Phase 12 (vertical slice) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice) and Phase 13 (terrain generation) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -364,6 +364,17 @@ Commit: `feat(bevy): stream chunk voxel content and name terrain chunks`.
 
 Gate: `cargo test -p ludifex-world` (chunk_content 4 + voxel 3 + sampling 2 + authority 3 + rules 8 + envelope 4 + world 14 + compile-fail 1); `cargo test -p ludifex-bevy` (18 passed: 14 prior + 4 vertical slice); `cargo test -p ludifex-eval` (9 passed); `cargo test -p ludifex-kernel --features mesh-backend` (9 passed); `scripts/gate.nu` all green.
 Commit: `feat(bevy): player controller, gameplay tools and journal replay`.
+
+
+## Phase 13 — deterministic terrain generation and streaming integration — landed 2026-12-28
+
+- [x] 13.1 `TerrainGenerator { seed, height, base_height, amplitude }` in `ludifex-world/src/terrain.rs`: seeded 2D value noise (integer hash lattice + smoothstep bilinear interpolation) sampled at world block coordinates with a 16-block feature scale; `height_at(world_x, world_z)` is continuous across chunk boundaries; `chunk(chunk)` fills a `[16, height, 16]` `VoxelChunk` with solid columns below the height (single solid material; no caves/biomes/water yet).
+- [x] 13.2 `ensure_chunk` only generates a chunk with no voxel content (player digs/places survive), `ensure_around(origin_chunk, radius)` fills a Chebyshev radius and returns new chunk ids; terrain generation writes no journal.
+- [x] 13.3 Bevy wiring: `WorldTerrain` resource + `LudifexPlugin::with_terrain(terrain)` + `generate_terrain_around_view` system before streaming; generated chunks flow into the existing greedy mesh / HLOD / collider pipeline; `sync_chunk_colliders` now remeshes only dirty voxel chunks instead of every chunk each frame.
+- [x] 13.4 Tests: world `terrain_chunks_are_deterministic_continuous_and_seeded`, `ensuring_terrain_chunks_keeps_player_edits`; bevy `terrain_generation_streams_chunks_around_the_camera` (9 chunks around origin, mesh present, a dug voxel survives the next generation pass).
+
+Gate: `cargo test -p ludifex-world` (chunk_content 4 + voxel 3 + sampling 2 + authority 3 + rules 8 + envelope 4 + terrain 2 + world 14 + compile-fail 1); `cargo test -p ludifex-bevy` (19 passed: 18 prior + terrain streaming); `cargo test -p ludifex-eval` (9 passed); `cargo test -p ludifex-kernel --features mesh-backend` (9 passed); `scripts/gate.nu` all green.
+Commit: `feat(terrain): deterministic seeded heightmap generation and streaming`.
 
 ## Numbers to capture (no optimisation before these exist)
 
