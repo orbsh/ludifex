@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) Phase 25 (terrain visibility) Phase 26 (CC0 wooden mannequin glTF characters) and Phase 27 (algorithm-generated symmetric humanoid companions) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) Phase 25 (terrain visibility) Phase 26 (CC0 wooden mannequin glTF characters) Phase 27 (algorithm-generated symmetric humanoid companions) and Phase 28 (algorithm-generated wooden mannequin comparison) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -524,6 +524,16 @@ Commit: `feat(app): replace procedural characters with rigged CC0 wooden mannequ
 - [x] 27.4 Gate green (app 11 tests: symmetric bounds, unit flat normals, height/grounding, humanoid vertex cap <= 2,600).
 Gate: `nu scripts/gate.nu` all green.
 Commit: `feat(app): algorithm-generated symmetric low-poly humanoid companions`.
+
+
+## Phase 28 — algorithm-generated wooden mannequin comparison — landed 2026-12-29
+
+- [x] 28.1 Add `wooden.rs`: symmetric ~1.8 m pale-wood mannequin with 8-sided limbs in 4 horizontal bands, walnut 20-triangle ball joints, egg head, zero jitter/random phase; 920 triangles (640 wood + 280 walnut), two material parts.
+- [x] 28.2 `CharacterSpawn.model: CharacterModel { MannequinGlb, Humanoid, WoodenMannequin }`; protagonist keeps the CC0 GLB; new compare character id 4 `Ash` uses the procedural mannequin next to Hero; companions remain humanoid.
+- [x] 28.3 Research recorded in ADR-0020: QEM/curvature simplification (libigl, Open3D, pymeshlab, Blender Decimate, meshopt) outputs triangles; quad remeshing tools Instant Meshes / QuadriFlow / AutoRemesher; CC0 animal packs Quaternius / Kenney / Poly Pizza, no mature Rust runtime procedural animal library.
+- [x] 28.4 Gate green (app 12 tests; wooden symmetry, normals, grounding, height, 900–1700 triangle budget).
+Gate: `nu scripts/gate.nu` all green.
+Commit: `feat(app): algorithm-generated wooden mannequin comparison model`.
 
 ## Numbers to capture (no optimisation before these exist)
 
