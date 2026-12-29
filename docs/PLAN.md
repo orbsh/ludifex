@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) and Phase 22 (wheel zoom, free viewport, compact crosshair HUD) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -462,6 +462,17 @@ Commit: `feat(app): RTS click selection and box selection`.
 - [x] 21.4 Tests: bevy console 7 (new rule tests), app 6 (new HUD SDF/spawn/layer tests); gate green.
 Gate: `nu scripts/gate.nu` all green; `cargo build -p ludifex-app`.
 Commit: `feat(app): unified F lock hotkeys, god/game rules and lock HUD`.
+
+
+## Phase 22 — wheel zoom, free-viewport manipulation and compact crosshair HUD — landed 2026-12-29
+
+- [x] 22.1 Wheel zoom (`apply_zoom`/`read_mouse_wheel`): scroll changes `view_distance` by 0.9/line clamped 0..24; blocked while `view_lock`; UI capture blocks; `MessageReader<MouseWheel>`.
+- [x] 22.2 Free viewport (`viewport_lock=false`): cursor released/visible; thin inset border frame shown; left-drag in border band or middle-drag pans logical focus (`PlayerInput.pan_delta`, applied along camera right/forward scaled by view distance); right-drag rotates when view_lock is off; sculpt/voxel picking disabled in free viewport/RTS; RTS selection skips border presses.
+- [x] 22.3 Character turns with view yaw in locked viewport; camera forward is the muzzle/aim direction; innermost HUD glyph is now a small crosshair reticle (four arms, gap + centre dot).
+- [x] 22.4 Compact HUD (`lock_hud.rs`): display 58 px (~1/3 of 176), top 4 px, 128×128 texture over 256-unit SDF, ivory + dark halo at 72% alpha, layer spacing widened (crosshair 20, square half 42 stroke 5.6, circle 64 stroke 5.6, wings inner 78 rows 116/105/94).
+- [x] 22.5 Tests: bevy console 9 (new zoom + border-zone tests), plugin 28 (new free-viewport pan test), app 7 (new crosshair/layer/border tests); gate green.
+Gate: `nu scripts/gate.nu` all green; `cargo build -p ludifex-app`.
+Commit: `feat(app): wheel zoom, free viewport controls and compact crosshair HUD`.
 
 ## Numbers to capture (no optimisation before these exist)
 

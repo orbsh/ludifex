@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）与 Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）与 Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -456,6 +456,17 @@ Commit: `feat(app): RTS click selection and box selection`。
 - [x] 21.4 测试：bevy console 7 个（新增规则测试），app 6 个（新增 HUD SDF/生成/显示层测试）；gate 全绿。
 Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
 Commit: `feat(app): unified F lock hotkeys, god/game rules and lock HUD`。
+
+
+## Phase 22 —— 滚轮缩放、自由视口操作与紧凑准星 HUD — 已落地 2026-12-29
+
+- [x] 22.1 滚轮缩放（`apply_zoom`/`read_mouse_wheel`）：滚动按 0.9/行改 `view_distance`，夹在 0..24；`view_lock` 时禁止；UI 捕获时阻断；`MessageReader<MouseWheel>`。
+- [x] 22.2 自由视口（`viewport_lock=false`）：释放并显示鼠标；显示内缩细边框；从边框带左键拖拽或中键拖拽平移逻辑焦点（`PlayerInput.pan_delta`，沿相机 right/forward 按视距缩放应用）；`view_lock` 关时右键拖拽旋转；自由视口/RTS 禁用雕刻与体素拾取；RTS 选择跳过边框点击。
+- [x] 22.3 锁定视口下角色随视角 yaw 转动；相机前向即枪口/瞄准方向；HUD 最内部图形改为小十字准星（四段短臂、留空 + 中心点）。
+- [x] 22.4 紧凑 HUD（`lock_hud.rs`）：显示 58 px（约 176 的三分之一），top 4 px，128×128 贴图按 256 逻辑单位 SDF，象牙白 + 深色晕、72% 透明；层间距加大（准星 20、方形半宽 42 线宽 5.6、圆 64 线宽 5.6、翅膀内端 78 三行 116/105/94）。
+- [x] 22.5 测试：bevy console 9（新增缩放与边框带测试），plugin 28（新增自由视口平移测试），app 7（新增准星/图层/边框测试）；gate 全绿。
+Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
+Commit: `feat(app): wheel zoom, free viewport controls and compact crosshair HUD`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

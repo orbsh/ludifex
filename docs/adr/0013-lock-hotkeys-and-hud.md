@@ -23,7 +23,7 @@ The locks were separate ad-hoc controls (F toggled roam/fly, view/viewport locks
    - Flight/ground in game modes: switching to `Fly` requires every effective selected unit (or the locked protagonist when selection is empty) to have `CharacterInfo.can_fly`; switching back to ground is always allowed. Empty selection refuses. RTS uses the current multi-selection; RPG uses the locked protagonist/protagonist default. In this showcase `Hero` and `Tess` can fly; `Mira` and `Bran` are ground-only.
    - `CharacterInfo` gains `can_fly: bool`; `LudifexCamera` gains `character_lock: bool` (default true). Selection commands and `inspect` follow `character_lock`; console `camera character_lock on|off` and `camera flight|mode ground|roam|fly` apply the same rules.
 3. **Top-centre lock HUD** (`crates/ludifex-app/src/lock_hud.rs`, `LudifexLockHudPlugin`): absolute top-centre 176 px widget, procedural SDF-generated RGBA textures (ivory fill + dark halo, anti-aliased, shown only when active):
-   - centre: eye (almond outline + pupil) = view lock;
+   - centre: eye (almond outline + pupil) = view lock (later replaced by a small crosshair reticle, smaller 58 px top-bar HUD and layer spacing in ADR-0014);
    - next layer: square ring = viewport lock;
    - next layer: circle ring = character lock;
    - outermost: abstract wings = flight mode; three horizontal bars per side, top longest / bottom shortest (inverted trapezoid silhouette), outer tips cut diagonally, no membrane.

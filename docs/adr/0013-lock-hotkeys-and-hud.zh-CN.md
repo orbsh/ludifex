@@ -23,7 +23,7 @@
    - 游戏模式飞行/地面：切到 `Fly` 要求所有生效的选中单位（选择为空且角色锁定时取主角）都有 `CharacterInfo.can_fly`；切回地面总是允许。空选择拒绝。RTS 用当前多选；RPG 用锁定的主角/主角默认值。演示地图中 `Hero` 与 `Tess` 能飞，`Mira`、`Bran` 只能在地面。
    - `CharacterInfo` 加 `can_fly: bool`；`LudifexCamera` 加 `character_lock: bool`（默认 true）。选择命令与 `inspect` 按 `character_lock` 判断；控制台 `camera character_lock on|off` 与 `camera flight|mode ground|roam|fly` 走同一规则。
 3. **top-center 锁定 HUD**（`crates/ludifex-app/src/lock_hud.rs`，`LudifexLockHudPlugin`）：绝对定位 top-center 176 px 组件，启动时用 SDF 过程生成 RGBA 贴图（象牙白填充 + 深色描边，抗锯齿，激活时才显示）：
-   - 正中间：眼（杏仁轮廓 + 瞳孔）= 锁视角；
+   - 正中间：眼（杏仁轮廓 + 瞳孔）= 锁视角（后由 ADR-0014 改为小十字准星、58 px 顶栏小 HUD 并加大层间距）；
    - 外一层：方形环 = 锁视口；
    - 再外层：圆环 = 锁角色；
    - 最外层：抽象翅膀 = 飞行模式；每侧三条横线，上长下短（倒梯形轮廓），外端斜切，不画翼膜。
