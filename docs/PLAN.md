@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) and Phase 19 (protagonist models, RPG/RTS modes and camera locks) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) and Phase 20 (RTS mouse click and box selection) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -442,6 +442,16 @@ Commit: `feat(logic): induction-shaped resident child extension host`.
 - [x] 19.5 Tests: app 2 (`console_ui_systems_have_no_query_conflicts`, `rig_locks_camera_to_protagonist_and_switches_to_free_viewport`); bevy console 5 (2 new RPG/RTS selection + lock config); bevy plugin 27 (new view_lock test); gate green.
 Gate: `nu scripts/gate.nu` all green; `cargo build -p ludifex-app`.
 Commit: `feat(app): protagonist models, RPG/RTS selection modes and camera locks`.
+
+
+## Phase 20 — RTS mouse click and box selection — landed 2026-12-29
+
+- [x] 20.1 `LudifexSelectionPlugin` (`crates/ludifex-app/src/selection.rs`): active only in RTS + not captured; RPG click/box ignored and LMB stays terrain sculpt; in RTS cursor is released and visible.
+- [x] 20.2 Click pick: `Camera::viewport_to_world` ray, torso-sphere pick (`pick_character`, nearest hit), Shift toggles, empty click clears; box drag beyond 6 px draws `SelectionBoxUi` rectangle and on release picks characters whose `world_to_viewport` torso point is inside (Shift adds).
+- [x] 20.3 Mode defaults: `mode rts` sets `viewport_lock=false`, `view_lock=true`; `apply_sculpt_picking` skips left-button sculpt in RTS (right lower + console sculpt remain); selection updates `LudifexConsole.selected_characters` + revision so rings/help refresh.
+- [x] 20.4 Tests: app 3 (`ray_pick_prefers_the_nearest_torso_and_misses_empty_space` new; rig + UI query tests); gate green.
+Gate: `nu scripts/gate.nu` all green; `cargo build -p ludifex-app`.
+Commit: `feat(app): RTS click selection and box selection`.
 
 ## Numbers to capture (no optimisation before these exist)
 

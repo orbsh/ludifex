@@ -22,6 +22,6 @@ The window app had no visible player model: the camera was the player. Control w
 
 ## Consequences
 
-- Selection is currently command/mouse-independent: there is no click-pick in 3D yet; commands and selection rings are the bridge. Adding a raycast/click character picker and box selection is follow-up work.
+- Selection is available through console commands and, in RTS mode, mouse click/box selection (ADR-0012); RPG stays fixed to the protagonist.
 - Movement always drives the logical focus; in RPG/viewport-lock the protagonist follows it, in RTS/free viewport the characters stay and a `focus`-selection command would move the camera to them in a later phase.
 - `sync_character_rig` uses disjoint `Without<...>` filters to avoid Bevy B0001 query conflicts; tested in `crates/ludifex-app/src/main.rs` (`rig_locks_camera_to_protagonist_and_switches_to_free_viewport`). Console tests cover RPG/RTS selection and lock commands.

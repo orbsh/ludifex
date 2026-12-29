@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）与 Phase 19（主角模型、RPG/RTS 模式与相机锁定）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）与 Phase 20（RTS 鼠标点选与框选）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -436,6 +436,16 @@ Commit: `feat(logic): induction-shaped resident child extension host`。
 - [x] 19.5 测试：app 2 个（`console_ui_systems_have_no_query_conflicts`、`rig_locks_camera_to_protagonist_and_switches_to_free_viewport`）；bevy console 5 个（新增 RPG/RTS 选择与锁定配置 2 个）；bevy plugin 27 个（新增 view_lock 测试）；gate 全绿。
 Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
 Commit: `feat(app): protagonist models, RPG/RTS selection modes and camera locks`。
+
+
+## Phase 20 —— RTS 鼠标点选与框选 — 已落地 2026-12-29
+
+- [x] 20.1 `LudifexSelectionPlugin`（`crates/ludifex-app/src/selection.rs`）：只在 RTS 且未被 UI 捕获输入时生效；RPG 忽略点选/框选、左键仍是地形雕刻；RTS 下释放并显示鼠标指针。
+- [x] 20.2 点选：`Camera::viewport_to_world` 射线，躯干球拾取（`pick_character`，取最近命中），Shift 切换，点空地清空；拖动超过 6 像素画 `SelectionBoxUi` 矩形，松开时选择 `world_to_viewport` 躯干投影落在矩形内的角色（Shift 追加）。
+- [x] 20.3 模式默认：`mode rts` 设 `viewport_lock=false`、`view_lock=true`；`apply_sculpt_picking` 在 RTS 跳过左键雕刻（右键压低与控制台 `sculpt` 保留）；选择更新 `LudifexConsole.selected_characters` + revision，使圆盘/帮助头部刷新。
+- [x] 20.4 测试：app 3 个（新增 `ray_pick_prefers_the_nearest_torso_and_misses_empty_space`；rig 与 UI 查询测试）；gate 全绿。
+Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
+Commit: `feat(app): RTS click selection and box selection`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

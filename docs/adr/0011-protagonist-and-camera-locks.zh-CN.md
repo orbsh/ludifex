@@ -22,6 +22,6 @@
 
 ## 后果
 
-- 选择目前靠命令和选择圆盘，还没有三维点击拾取角色；补充射线/点击选中与框选是后续工作。
+- 选择可用控制台命令，RTS 模式下也可用鼠标点选/框选（ADR-0012）；RPG 固定主角。
 - 移动始终驱动逻辑焦点；RPG/视口锁定时主角跟随，RTS/自由视口时角色留在原地，把相机聚焦到选中角色的命令留待后续。
 - `sync_character_rig` 用互斥 `Without<...>` 过滤避免 Bevy B0001 查询冲突；`crates/ludifex-app/src/main.rs` 有测试 `rig_locks_camera_to_protagonist_and_switches_to_free_viewport`。控制台测试覆盖 RPG/RTS 选择与锁定命令。
