@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) and Phase 20 (RTS mouse click and box selection) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -452,6 +452,16 @@ Commit: `feat(app): protagonist models, RPG/RTS selection modes and camera locks
 - [x] 20.4 Tests: app 3 (`ray_pick_prefers_the_nearest_torso_and_misses_empty_space` new; rig + UI query tests); gate green.
 Gate: `nu scripts/gate.nu` all green; `cargo build -p ludifex-app`.
 Commit: `feat(app): RTS click selection and box selection`.
+
+
+## Phase 21 — F lock hotkeys, god/game rules and lock HUD — landed 2026-12-29
+
+- [x] 21.1 Single-key chords in `handle_ui_keys` (ordered after `InputSystems`): F view lock, Alt+F viewport lock, Ctrl+F character lock, Ctrl+Shift+F flight/ground; accepted/refused replies logged + revision bumped.
+- [x] 21.2 `ControlMode::God` (`mode god`, all toggles allowed; sets viewport/view/character locks off and Fly) + game rules in `toggle_lock`/`set_character_lock`/`set_flight_mode`: RTS refuses character lock; RPG toggles character lock; game flight requires every selected unit `can_fly` (ground return always allowed; God ignores ability); `CharacterInfo.can_fly`, `LudifexCamera.character_lock`; console `camera character_lock` / `camera flight|mode` use the same rules; `inspect` shows capability.
+- [x] 21.3 Top-centre `LudifexLockHudPlugin` procedural SDF icons (ivory + dark halo, RGBA8 textures, 176 px): centre eye = view lock, square ring = viewport lock, circle ring = character lock, outermost wings = flight (3 horizontal bars per side, top long/bottom short inverted trapezoid, diagonal outer tips); visibility from `LudifexCamera`; `GlobalZIndex(120)`.
+- [x] 21.4 Tests: bevy console 7 (new rule tests), app 6 (new HUD SDF/spawn/layer tests); gate green.
+Gate: `nu scripts/gate.nu` all green; `cargo build -p ludifex-app`.
+Commit: `feat(app): unified F lock hotkeys, god/game rules and lock HUD`.
 
 ## Numbers to capture (no optimisation before these exist)
 

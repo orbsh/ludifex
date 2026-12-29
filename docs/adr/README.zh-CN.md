@@ -12,6 +12,7 @@
 | [0004](0004-evaluation-cache-retention.zh-CN.md) | 求值、缓存、失效与保留 | Accepted 2026-12-16 |
 | [0005](0005-kernel-op-set-and-backend-seam.zh-CN.md) | 内核 op 集合与几何后端缝 | Accepted 2026-12-16（2026-12-28 修订） |
 | [0006](0006-module-extension-architecture-on-bevy.zh-CN.md) | 基于 Bevy 的模块扩展架构 | Accepted 2026-12-19（2026-12-21 修订） |
+| [0013](0013-lock-hotkeys-and-hud.zh-CN.md) | 统一 F 键锁定热键、上帝/游戏模式规则与锁定 HUD | Accepted 2026-12-29 |
 | [0012](0012-rts-click-and-box-selection.zh-CN.md) | RTS 鼠标点选与框选 | Accepted 2026-12-29 |
 | [0011](0011-protagonist-and-camera-locks.zh-CN.md) | 主角模型、RPG/RTS 控制模式与可配置相机锁定 | Accepted 2026-12-29 |
 | [0010](0010-console-help-and-child-extensions.zh-CN.md) | 命令控制台、帮助浮层与 induction 形态子进程逻辑扩展 | Accepted 2026-12-29 |

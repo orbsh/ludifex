@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）与 Phase 20（RTS 鼠标点选与框选）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）与 Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -446,6 +446,16 @@ Commit: `feat(app): protagonist models, RPG/RTS selection modes and camera locks
 - [x] 20.4 测试：app 3 个（新增 `ray_pick_prefers_the_nearest_torso_and_misses_empty_space`；rig 与 UI 查询测试）；gate 全绿。
 Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
 Commit: `feat(app): RTS click selection and box selection`。
+
+
+## Phase 21 —— F 键锁定热键、上帝/游戏规则与锁定 HUD — 已落地 2026-12-29
+
+- [x] 21.1 `handle_ui_keys`（排在 `InputSystems` 后）单键组合：F 锁视角、Alt+F 锁视口、Ctrl+F 锁角色、Ctrl+Shift+F 飞行/地面；成功/拒绝结果写入控制台并递增 revision。
+- [x] 21.2 `ControlMode::God`（`mode god`，全部切换允许；设 viewport/view/character 锁定关并进入 Fly）与 `toggle_lock`/`set_character_lock`/`set_flight_mode` 游戏规则：RTS 拒绝锁角色；RPG 可切锁角色；游戏模式飞行要求所有选中单位 `can_fly`（回地面总是允许；上帝模式忽略能力）；`CharacterInfo.can_fly`、`LudifexCamera.character_lock`；控制台 `camera character_lock` / `camera flight|mode` 走同一规则；`inspect` 显示能力。
+- [x] 21.3 top-center `LudifexLockHudPlugin` 过程生成 SDF 图标（象牙白 + 深色晕，RGBA8 贴图，176 px）：正中眼=锁视角，方形环=锁视口，圆环=锁角色，最外翅膀=飞行模式（每侧三条横线，上长下短倒梯形，外端斜切）；可见性由 `LudifexCamera` 决定；`GlobalZIndex(120)`。
+- [x] 21.4 测试：bevy console 7 个（新增规则测试），app 6 个（新增 HUD SDF/生成/显示层测试）；gate 全绿。
+Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
+Commit: `feat(app): unified F lock hotkeys, god/game rules and lock HUD`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

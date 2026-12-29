@@ -13,7 +13,7 @@
 
 1. **可见主角与同伴。** 应用生成四个低多边形角色（`Hero` 主角 id 0，另有 `Mira`、`Bran`、`Tess`）：圆柱身体/手臂、球头、锥帽，每人有自己的衣帽颜色。`CharacterActor` 标记根实体；`SelectionRing` 子圆盘高亮被选中的角色。角色登记在 `LudifexCharacters`（`CharacterInfo { id, name, protagonist }`）。
 2. **逻辑玩家焦点与跟随相机分实体。** `LudifexPlayer` 驱动逻辑焦点（沿用现有移动、地形夹取与测试）；`Camera3d` 实体（`FollowCamera`）在 `PostUpdate` 的 transform 传播前放到 `focus - forward * view_distance`。`view_distance = 0` 为第一人称（隐藏主角模型），`4.5` 为默认第三人称；角色根落在其锚点的地表上。
-3. **RPG/RTS 控制模式可配置。** `LudifexCamera.control: ControlMode { Rpg, Rts }`（默认 `Rpg`）加 `LudifexConsole.selected_characters: Vec<u32>`：
+3. **RPG/RTS 控制模式可配置。** `LudifexCamera.control: ControlMode { Rpg, Rts, God }`（默认 `Rpg`；`God` 与 `character_lock` 由 ADR-0013 加入）加 `LudifexConsole.selected_characters: Vec<u32>`：
    - `mode rpg`：选择固定为主角，`viewport_lock` 打开（`mode rpg` 命令；选择命令会提示固定主角）。
    - `mode rts`：默认关 `viewport_lock`，`select character <id>...` 选任意子集（去重、校验存在），`select all` 全选，`select clear` 清空；`inspect` 列出选择。
    两者都是现有控制台命令，Camera 帮助标签也有按钮。
