@@ -215,8 +215,8 @@ fn setup_scene(
             DistanceFog {
                 color: Color::srgb(0.62, 0.78, 0.92),
                 falloff: FogFalloff::Linear {
-                    start: 64.0,
-                    end: 160.0,
+                    start: 80.0,
+                    end: 320.0,
                 },
                 ..default()
             },

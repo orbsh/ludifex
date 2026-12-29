@@ -214,3 +214,42 @@ fn terrain_mesh_triangles_all_face_upward() {
         }
     }
 }
+
+#[test]
+fn terrain_and_water_triangle_pairs_tile_each_cell() {
+    let map = HeightMap::dev(13);
+    let cells_per_chunk = (16.0 / map.cell_size) as usize;
+    for chunk in map.chunk_ids() {
+        let mesh = map.chunk_mesh(chunk).unwrap();
+        let terrain_pairs = cells_per_chunk * cells_per_chunk;
+        assert!(mesh.indices.len() >= terrain_pairs * 2);
+        let mut pairs: Vec<[usize; 2]> = (0..terrain_pairs).map(|i| [i * 2, i * 2 + 1]).collect();
+        // Remaining indices are water quads, also emitted two triangles per cell.
+        let water_start = terrain_pairs * 2;
+        let water_pairs = (mesh.indices.len() - water_start) / 2;
+        for i in 0..water_pairs {
+            pairs.push([water_start + i * 2, water_start + i * 2 + 1]);
+        }
+        for pair in pairs {
+            let a = mesh.indices[pair[0]];
+            let b = mesh.indices[pair[1]];
+            let mut common = Vec::new();
+            for va in a {
+                if b.contains(&va) {
+                    common.push(va);
+                }
+            }
+            assert_eq!(common.len(), 2, "triangle pair shares an edge on chunk {chunk:?}");
+            let p = mesh.positions[common[0] as usize];
+            let q = mesh.positions[common[1] as usize];
+            assert!(
+                (p[0] - q[0]).abs() > 1e-6 && (p[2] - q[2]).abs() > 1e-6,
+                "triangle pair must share a diagonal, not a grid side (gap/overlap) on chunk {chunk:?}"
+            );
+            let mut unique: Vec<u32> = a.into_iter().chain(b).collect();
+            unique.sort_unstable();
+            unique.dedup();
+            assert_eq!(unique.len(), 4, "triangle pair covers four cell corners on chunk {chunk:?}");
+        }
+    }
+}
