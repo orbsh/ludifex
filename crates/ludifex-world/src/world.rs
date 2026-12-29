@@ -8,13 +8,13 @@ use ludifex_op::{Instance, NodeId, Op, OpError};
 use thiserror::Error;
 
 use crate::authority::{WriteDomain, WriteDomainId};
-use crate::heightmap::{HeightMap, SculptMode};
 use crate::chunk::{
     ChunkDelta, ChunkId, ChunkState, ColliderSink, Placement, ReferenceStrength, Resolution,
 };
 use crate::command::Command;
 use crate::conduit::{Affordance, Offer, Reference, TargetId};
 use crate::envelope::{ClientId, Envelope};
+use crate::heightmap::{HeightMap, SculptMode};
 use crate::reaction::{Modifier, Reaction, ReactionTable, Verdict};
 use crate::root::{BlueprintId, MaterialId, Recipe, SpawnRefusal};
 use crate::scope::{ModuleName, Scope, ScopeId, Tag, Tags};

@@ -43,7 +43,7 @@ pub use envelope::{
     encode_envelope,
 };
 pub use heightmap::{
-    HEIGHTMAP_CELLS, HEIGHTMAP_CELL_SIZE, HeightMap, SculptMode, TerrainMesh, VegetationInstance,
+    HEIGHTMAP_CELL_SIZE, HEIGHTMAP_CELLS, HeightMap, SculptMode, TerrainMesh, VegetationInstance,
     VegetationKind,
 };
 pub use naming::{terrain_chunk_from_name, terrain_chunk_name};

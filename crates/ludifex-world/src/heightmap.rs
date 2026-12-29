@@ -192,7 +192,7 @@ impl HeightMap {
                     let nh = self.cell_height(ni, nj);
                     if nh < height {
                         let dist = if di != 0 && dj != 0 {
-                            1.414_213_6
+                            std::f32::consts::SQRT_2
                         } else {
                             1.0
                         };
@@ -220,8 +220,7 @@ impl HeightMap {
                 let index = self.cell_idx(i, j);
                 if accum[index] >= threshold {
                     river_cells[index] = true;
-                    let depth = (0.75 + (accum[index] / threshold).ln().max(0.0) * 0.7)
-                        .min(3.0);
+                    let depth = (0.75 + (accum[index] / threshold).ln().max(0.0) * 0.7).min(3.0);
                     let n = self.nodes();
                     for (di, dj) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                         let h = &mut self.heights[(j + dj) * n + (i + di)];
@@ -309,8 +308,8 @@ impl HeightMap {
                 let dx = (h10 - h00) / self.cell_size;
                 let dz = (h01 - h00) / self.cell_size;
                 let normal = normalize([-dx, 1.0, -dz]);
-                let direct = (normal[0] * sun[0] + normal[1] * sun[1] + normal[2] * sun[2])
-                    .clamp(0.0, 1.0);
+                let direct =
+                    (normal[0] * sun[0] + normal[1] * sun[1] + normal[2] * sun[2]).clamp(0.0, 1.0);
                 let cx = (i as f32 + 0.5) * self.cell_size;
                 let cz = (j as f32 + 0.5) * self.cell_size;
                 let cy = self.cell_height(i, j);
@@ -369,10 +368,10 @@ impl HeightMap {
 
     /// Stylised grass colour; ground never uses sand/rock pigments.
     pub fn ground_color_at(&self, world_x: f32, world_z: f32) -> [f32; 3] {
-        let i = ((world_x / self.cell_size).floor() as i32).clamp(0, self.cells as i32 - 1)
-            as usize;
-        let j = ((world_z / self.cell_size).floor() as i32).clamp(0, self.cells as i32 - 1)
-            as usize;
+        let i =
+            ((world_x / self.cell_size).floor() as i32).clamp(0, self.cells as i32 - 1) as usize;
+        let j =
+            ((world_z / self.cell_size).floor() as i32).clamp(0, self.cells as i32 - 1) as usize;
         let (moisture, sunlight) = self.cell_samples(i, j);
         let h = self.height_at(world_x, world_z);
         let altitude = ((h - 6.0) / 22.0).clamp(0.0, 1.0);
@@ -576,7 +575,6 @@ impl HeightMap {
         if radius <= 0.0 || !radius.is_finite() || !strength.is_finite() {
             return Vec::new();
         }
-        let n = self.nodes();
         let old = if mode == SculptMode::Smooth {
             Some(self.heights.clone())
         } else {
@@ -627,8 +625,8 @@ impl HeightMap {
                     }
                 };
                 self.heights[index] = (current + delta).clamp(0.0, MAX_HEIGHT);
-                let chunk_x = (i / 16) as i32;
-                let chunk_z = (j / 16) as i32;
+                let chunk_x = i / 16;
+                let chunk_z = j / 16;
                 if chunk_x < 8 && chunk_z < 8 {
                     touched.insert(chunk_from_coords(chunk_x, chunk_z));
                 }
@@ -643,7 +641,6 @@ impl HeightMap {
         if !touched.is_empty() {
             self.version += 1;
         }
-        let _ = (n, 8);
         touched.into_iter().collect()
     }
 
@@ -677,7 +674,11 @@ impl HeightMap {
                 let ground = self.height_at(p[0], p[2]);
                 let above = p[1] > ground;
                 if !above {
-                    let hit_t = if previous_above { (t - step * 0.5).max(0.0) } else { t };
+                    let hit_t = if previous_above {
+                        (t - step * 0.5).max(0.0)
+                    } else {
+                        t
+                    };
                     let hit = [
                         origin[0] + dir[0] * hit_t,
                         self.height_at(origin[0] + dir[0] * hit_t, origin[2] + dir[2] * hit_t),

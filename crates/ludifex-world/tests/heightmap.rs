@@ -1,6 +1,4 @@
-use ludifex_world::{
-    ChunkId, Command, HeightMap, SculptMode, VegetationKind, World, apply,
-};
+use ludifex_world::{ChunkId, Command, HeightMap, SculptMode, VegetationKind, World, apply};
 
 fn river_cell_count(map: &HeightMap) -> usize {
     map.river.iter().filter(|level| level.is_finite()).count()
@@ -33,7 +31,10 @@ fn heightmap_chunk_mesh_is_a_grid_with_river_water() {
         "every river cell gets one water quad"
     );
     let tiny = map.chunk_mesh(ChunkId(0)).unwrap();
-    assert!(tiny.indices.len() > 12 * 2, "terrain is a grid, not one big cube");
+    assert!(
+        tiny.indices.len() > 12 * 2,
+        "terrain is a grid, not one big cube"
+    );
 }
 
 #[test]
@@ -95,7 +96,8 @@ fn vegetation_follows_water_and_sunlight_rules_and_ground_is_grass() {
             "no vegetation in the river channel"
         );
         assert!(
-            (instance.position[1] - map.height_at(instance.position[0], instance.position[2])).abs()
+            (instance.position[1] - map.height_at(instance.position[0], instance.position[2]))
+                .abs()
                 < 1e-3,
             "vegetation stands on the terrain"
         );
@@ -104,9 +106,7 @@ fn vegetation_follows_water_and_sunlight_rules_and_ground_is_grass() {
             wet_kinds.insert(instance.kind);
             assert!(matches!(
                 instance.kind,
-                VegetationKind::Reed
-                    | VegetationKind::Willow
-                    | VegetationKind::Broadleaf
+                VegetationKind::Reed | VegetationKind::Willow | VegetationKind::Broadleaf
             ));
         }
     }
@@ -135,7 +135,7 @@ fn sculpt_modes_raise_lower_flatten_and_raycast() {
     let version = map.version;
     let chunks = map.sculpt(center, 5.0, 2.0, SculptMode::Raise);
     assert!(!chunks.is_empty());
-    assert!(!map.contains_chunk(ChunkId(0)) || chunks.len() >= 1);
+    assert!(!chunks.is_empty());
     let raised = map.height_at(center[0], center[1]);
     assert!(raised > before + 0.5, "raised {before} -> {raised}");
     assert_ne!(map.version, version);
@@ -144,8 +144,7 @@ fn sculpt_modes_raise_lower_flatten_and_raycast() {
     let target = map.height_at(center[0] + 20.0, center[1]);
     map.sculpt(center, 6.0, 1.0, SculptMode::Flatten);
     assert!(
-        (map.height_at(center[0], center[1]) - target).abs()
-            < (raised - target).abs().max(0.1),
+        (map.height_at(center[0], center[1]) - target).abs() < (raised - target).abs().max(0.1),
         "flatten pulls toward centre height"
     );
     let hit = map
@@ -158,15 +157,16 @@ fn sculpt_modes_raise_lower_flatten_and_raycast() {
 fn a_sculpt_command_journals_and_dirties_chunks() {
     let mut world = World::new();
     world.set_heightmap(HeightMap::dev(5));
-    let before = world
-        .heightmap()
-        .unwrap()
-        .height_at(64.0, 64.0);
+    let before = world.heightmap().unwrap().height_at(64.0, 64.0);
     assert!(!world.dirty_chunks().is_empty());
-    let _ = world.rebuild_dirty_if(&mut NullSink, |_| ludifex_kernel::Mesh {
-        positions: Vec::new(),
-        indices: Vec::new(),
-    }, |_| true);
+    let _ = world.rebuild_dirty_if(
+        &mut NullSink,
+        |_| ludifex_kernel::Mesh {
+            positions: Vec::new(),
+            indices: Vec::new(),
+        },
+        |_| true,
+    );
     let outcome = apply(
         &mut world,
         Command::SculptTerrain {
@@ -177,9 +177,14 @@ fn a_sculpt_command_journals_and_dirties_chunks() {
         },
     )
     .unwrap();
-    assert!(matches!(outcome, ludifex_world::CommandOutcome::TerrainSculpted(chunks) if !chunks.is_empty()));
+    assert!(
+        matches!(outcome, ludifex_world::CommandOutcome::TerrainSculpted(chunks) if !chunks.is_empty())
+    );
     assert_eq!(world.journal().len(), 1);
-    assert!(!world.dirty_chunks().is_empty(), "sculpted chunks stay dirty");
+    assert!(
+        !world.dirty_chunks().is_empty(),
+        "sculpted chunks stay dirty"
+    );
     let after = world.heightmap().unwrap().height_at(64.0, 64.0);
     assert!(after > before + 0.4);
 }

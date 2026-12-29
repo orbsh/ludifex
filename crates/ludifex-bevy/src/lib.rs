@@ -39,8 +39,9 @@ use ludifex_logic::LogicHost;
 use ludifex_op::{NodeId, Op, SubtreeHash};
 use ludifex_world::{
     CHUNK_SIZE, ChunkId, ColliderSink, Command, CommandOutcome, Envelope, ReferenceStrength,
-    Region, TargetId, TerrainGenerator, Transform as LudifexTransform, TreeId, VoxelChunk, World,
-    apply, apply_from, chunk_of_point, chunk_origin, hlod_proxy_mesh, visible_chunks,
+    Region, SculptMode, TargetId, TerrainGenerator, TerrainMesh, Transform as LudifexTransform,
+    TreeId, VoxelChunk, World, apply, apply_from, chunk_of_point, chunk_origin, hlod_proxy_mesh,
+    visible_chunks,
 };
 
 /// A tree of the ludifex world attached to this entity.
@@ -241,6 +242,74 @@ pub enum LudifexTool {
         at: [i32; 3],
         solid: bool,
     },
+    Sculpt {
+        center: [f64; 2],
+        radius: f64,
+        strength: f32,
+        mode: SculptMode,
+    },
+}
+
+/// Camera movement mode: ground roaming (default) or free flight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraMode {
+    Roam,
+    Fly,
+}
+
+/// Configurable camera behaviour; roaming clamps the eye height above the
+/// heightfield surface, flying moves freely in 3D.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct LudifexCamera {
+    pub mode: CameraMode,
+    pub eye_height: f32,
+}
+
+impl Default for LudifexCamera {
+    fn default() -> Self {
+        Self {
+            mode: CameraMode::Roam,
+            eye_height: 1.7,
+        }
+    }
+}
+
+/// Active sculpt brush for heightfield terrain.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct SculptTool {
+    pub mode: SculptMode,
+    pub radius: f64,
+    pub strength: f32,
+}
+
+impl Default for SculptTool {
+    fn default() -> Self {
+        Self {
+            mode: SculptMode::Raise,
+            radius: 3.0,
+            strength: 0.35,
+        }
+    }
+}
+
+/// Marks a streamed heightfield terrain chunk mesh.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamedTerrainChunk {
+    pub chunk: ChunkId,
+    pub version: u64,
+}
+
+#[derive(Resource, Default)]
+struct HeightMapAssets {
+    handles: HashMap<(ChunkId, u64), Handle<BevyMesh>>,
+    material: Option<Handle<StandardMaterial>>,
+}
+
+#[derive(SystemParam)]
+struct TerrainAssets<'w> {
+    heightmap_assets: ResMut<'w, HeightMapAssets>,
+    meshes: ResMut<'w, Assets<BevyMesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
 }
 
 #[derive(Resource, Default)]
@@ -392,6 +461,9 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<ChunkStreaming>()
             .init_resource::<PlayerInput>()
             .init_resource::<LudifexInputMap>()
+            .init_resource::<LudifexCamera>()
+            .init_resource::<SculptTool>()
+            .init_resource::<HeightMapAssets>()
             .insert_resource(WorldTerrain(self.terrain))
             .init_resource::<ChunkStreamAssets>()
             .init_resource::<SharedMeshCache>()
@@ -408,16 +480,20 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
                 Update,
                 (
                     read_keyboard_mouse,
+                    select_sculpt_mode,
                     drive_player,
                     apply_voxel_picking,
+                    apply_sculpt_picking,
                     generate_terrain_around_view,
                     sync_chunk_streaming,
+                    sync_heightmap_streaming,
                     update_chunk_visibility,
                     apply_edits::<B>,
                     apply_previews::<B>,
                     apply_tools::<B>,
                     poll_evaluations,
                     sync_chunk_colliders,
+                    sync_heightmap_colliders,
                     install_gpu_occlusion_culling,
                 )
                     .chain(),
@@ -638,10 +714,19 @@ fn poll_evaluations(
                 let mesh_for_chunks = mesh.clone();
                 let voxel_chunks: BTreeSet<ChunkId> =
                     world.0.voxel_chunks().map(|(chunk, _)| chunk).collect();
+                let heightmap_chunks: BTreeSet<ChunkId> = world
+                    .0
+                    .heightmap()
+                    .map(|map| map.chunk_ids().into_iter().collect())
+                    .unwrap_or_default();
                 world.0.rebuild_dirty_if(
                     &mut rebuilt,
                     |_| mesh_for_chunks.clone(),
-                    |chunk| visibility.is_visible(chunk) && !voxel_chunks.contains(&chunk),
+                    |chunk| {
+                        visibility.is_visible(chunk)
+                            && !voxel_chunks.contains(&chunk)
+                            && !heightmap_chunks.contains(&chunk)
+                    },
                 );
                 for (chunk, chunk_mesh) in rebuilt.0 {
                     let Some(collider) = to_collider(&chunk_mesh) else {
@@ -840,11 +925,14 @@ fn apply_voxel_picking(
 
 const MAX_PITCH: f32 = 1.553_343; // 89 degrees
 
-/// Drives first-person camera/player transforms from [`PlayerInput`] and keeps
-/// the chunk visibility origin following the player.
+/// Drives camera/player transforms from [`PlayerInput`]. Roaming mode walks
+/// on the heightfield at `eye_height`; flying mode keeps the free 3D fly.
+/// The chunk visibility origin follows the player.
 fn drive_player(
     input: Res<PlayerInput>,
     time: Option<Res<Time>>,
+    camera: Res<LudifexCamera>,
+    world: Res<LudifexWorld>,
     mut players: Query<(&mut Transform, &mut LudifexPlayer)>,
     mut view: ResMut<ChunkVisibility>,
 ) {
@@ -853,14 +941,97 @@ fn drive_player(
         player.yaw += input.look_delta[0];
         player.pitch = (player.pitch + input.look_delta[1]).clamp(-MAX_PITCH, MAX_PITCH);
         transform.rotation = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0);
-        let local = Vec3::new(input.move_axis[0], input.move_axis[1], -input.move_axis[2]);
-        let world = transform.rotation * local;
-        transform.translation += world * player.speed * dt;
+        if camera.mode == CameraMode::Roam
+            && let Some(map) = world.0.heightmap()
+        {
+            let forward = Vec3::new(-player.yaw.sin(), 0.0, -player.yaw.cos());
+            let right = Vec3::new(player.yaw.cos(), 0.0, -player.yaw.sin());
+            let displacement =
+                (right * input.move_axis[0] + forward * input.move_axis[2]) * player.speed * dt;
+            transform.translation.x += displacement.x;
+            transform.translation.z += displacement.z;
+            let extent = map.cells as f32 * map.cell_size;
+            transform.translation.x = transform.translation.x.clamp(0.0, extent);
+            transform.translation.z = transform.translation.z.clamp(0.0, extent);
+            transform.translation.y =
+                map.height_at(transform.translation.x, transform.translation.z) + camera.eye_height;
+        } else {
+            let local = Vec3::new(input.move_axis[0], input.move_axis[1], -input.move_axis[2]);
+            let world_direction = transform.rotation * local;
+            transform.translation += world_direction * player.speed * dt;
+        }
         view.origin = Some([
             transform.translation.x as f64,
             transform.translation.y as f64,
             transform.translation.z as f64,
         ]);
+    }
+}
+
+/// Keys 1-4 select Raise / Lower / Smooth / Flatten sculpt brush modes.
+fn select_sculpt_mode(keys: Option<Res<ButtonInput<KeyCode>>>, mut tool: ResMut<SculptTool>) {
+    let Some(keys) = keys else {
+        return;
+    };
+    if keys.just_pressed(KeyCode::Digit1) {
+        tool.mode = SculptMode::Raise;
+    } else if keys.just_pressed(KeyCode::Digit2) {
+        tool.mode = SculptMode::Lower;
+    } else if keys.just_pressed(KeyCode::Digit3) {
+        tool.mode = SculptMode::Smooth;
+    } else if keys.just_pressed(KeyCode::Digit4) {
+        tool.mode = SculptMode::Flatten;
+    }
+}
+
+/// Left click sculpts the heightfield under the crosshair with the selected
+/// brush; right click lowers. Voxel tools are a separate object/tool set and
+/// only touch voxel chunks.
+fn apply_sculpt_picking(
+    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    tool: Res<SculptTool>,
+    players: Query<&Transform, With<LudifexPlayer>>,
+    mut world: ResMut<LudifexWorld>,
+) {
+    let Some(buttons) = buttons else {
+        return;
+    };
+    let apply_tool = buttons.just_pressed(MouseButton::Left);
+    let lower = buttons.just_pressed(MouseButton::Right);
+    if !apply_tool && !lower {
+        return;
+    }
+    if world.0.heightmap().is_none() {
+        return;
+    }
+    let Some(transform) = players.iter().next() else {
+        return;
+    };
+    let origin = [
+        transform.translation.x,
+        transform.translation.y,
+        transform.translation.z,
+    ];
+    let forward = transform.rotation * Vec3::NEG_Z;
+    let direction = [forward.x, forward.y, forward.z];
+    let Some(hit) = world
+        .0
+        .heightmap()
+        .and_then(|map| map.raycast(origin, direction, 48.0))
+    else {
+        return;
+    };
+    let mode = if lower { SculptMode::Lower } else { tool.mode };
+    if let Err(error) = apply(
+        &mut world.0,
+        Command::SculptTerrain {
+            center: [hit[0] as f64, hit[2] as f64],
+            radius: tool.radius,
+            strength: tool.strength,
+            mode,
+        },
+    ) {
+        warn!(%error, "ludifex sculpt refused");
     }
 }
 
@@ -912,6 +1083,20 @@ fn apply_tools<B: GeometryBackend + Send + Sync + 'static>(
                     chunk: *chunk,
                     at: *at,
                     solid: *solid,
+                },
+                None,
+            ),
+            LudifexTool::Sculpt {
+                center,
+                radius,
+                strength,
+                mode,
+            } => (
+                Command::SculptTerrain {
+                    center: *center,
+                    radius: *radius,
+                    strength: *strength,
+                    mode: *mode,
                 },
                 None,
             ),
@@ -1109,6 +1294,130 @@ fn sync_chunk_colliders(
     }
 }
 
+/// Streams heightfield terrain chunks as grid meshes with vertex colours.
+fn sync_heightmap_streaming(
+    mut commands: Commands,
+    world: Res<LudifexWorld>,
+    mut assets: TerrainAssets,
+    existing: Query<(Entity, &StreamedTerrainChunk)>,
+) {
+    let Some(map) = world.0.heightmap() else {
+        for (entity, _) in &existing {
+            commands.entity(entity).despawn();
+        }
+        return;
+    };
+    let version = map.version;
+    for (entity, streamed) in &existing {
+        if !map.contains_chunk(streamed.chunk) {
+            commands.entity(entity).despawn();
+        }
+    }
+    let material = match &assets.heightmap_assets.material {
+        Some(material) => material.clone(),
+        None => {
+            let material = assets.materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                metallic: 0.0,
+                perceptual_roughness: 1.0,
+                reflectance: 0.0,
+                ..default()
+            });
+            assets.heightmap_assets.material = Some(material.clone());
+            material
+        }
+    };
+    for chunk in map.chunk_ids() {
+        let current = existing
+            .iter()
+            .find(|(_, streamed)| streamed.chunk == chunk);
+        if let Some((_, streamed)) = current
+            && streamed.version == version
+        {
+            continue;
+        }
+        let Some(mesh) = map.chunk_mesh(chunk) else {
+            continue;
+        };
+        let key = (chunk, version);
+        let handle = if let Some(handle) = assets.heightmap_assets.handles.get(&key) {
+            handle.clone()
+        } else {
+            let handle = assets.meshes.add(to_bevy_mesh_terrain(&mesh));
+            assets.heightmap_assets.handles.insert(key, handle.clone());
+            handle
+        };
+        let origin = chunk_origin(chunk);
+        let transform = Transform::from_xyz(origin[0] as f32, 0.0, origin[2] as f32);
+        let marker = StreamedTerrainChunk { chunk, version };
+        if let Some((entity, _)) = current {
+            commands.entity(entity).insert((
+                marker,
+                Mesh3d(handle),
+                MeshMaterial3d(material.clone()),
+                transform,
+            ));
+        } else {
+            commands.spawn((
+                LudifexChunk { chunk },
+                marker,
+                Mesh3d(handle),
+                MeshMaterial3d(material.clone()),
+                transform,
+                Visibility::Inherited,
+            ));
+        }
+    }
+}
+
+/// Rebuilds colliders for visible dirty heightfield chunks from their grid
+/// mesh; hidden or dirty voxel chunks are left for the voxel path.
+fn sync_heightmap_colliders(
+    mut commands: Commands,
+    mut world: ResMut<LudifexWorld>,
+    visibility: Res<ChunkVisibility>,
+    chunks: Query<(Entity, &LudifexChunk)>,
+) {
+    let dirty = world.0.dirty_chunks();
+    let meshes: BTreeMap<ChunkId, KernelMesh> = {
+        let Some(map) = world.0.heightmap() else {
+            return;
+        };
+        dirty
+            .iter()
+            .filter(|chunk| map.contains_chunk(**chunk) && world.0.chunk_voxels(**chunk).is_none())
+            .filter_map(|chunk| {
+                map.chunk_mesh(*chunk)
+                    .map(|mesh| (*chunk, mesh.to_kernel_mesh()))
+            })
+            .collect()
+    };
+    if meshes.is_empty() {
+        return;
+    }
+    let mut rebuilt = RebuiltChunks::default();
+    world.0.rebuild_dirty_if(
+        &mut rebuilt,
+        |chunk| {
+            meshes
+                .get(&chunk)
+                .cloned()
+                .expect("included height chunk has a mesh")
+        },
+        |chunk| visibility.is_visible(chunk) && meshes.contains_key(&chunk),
+    );
+    for (chunk, mesh) in rebuilt.0 {
+        let Some(collider) = to_collider(&mesh) else {
+            continue;
+        };
+        for (entity, marker) in &chunks {
+            if marker.chunk == chunk {
+                commands.entity(entity).insert(collider.clone());
+            }
+        }
+    }
+}
+
 fn install_gpu_occlusion_culling(
     enabled: Res<GpuOcclusionCulling>,
     cameras: Query<Entity, (With<Camera3d>, Without<OcclusionCulling>)>,
@@ -1244,6 +1553,57 @@ fn to_bevy_mesh_stylized(mesh: &KernelMesh) -> BevyMesh {
             BevyMesh::ATTRIBUTE_COLOR,
             VertexAttributeValues::Float32x4(colors),
         );
+    }
+    bevy
+}
+
+fn srgb_to_linear(channel: f32) -> f32 {
+    let c = channel.clamp(0.0, 1.0);
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn to_bevy_mesh_terrain(mesh: &TerrainMesh) -> BevyMesh {
+    let mut bevy = BevyMesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    if !mesh.positions.is_empty() {
+        bevy.insert_attribute(
+            BevyMesh::ATTRIBUTE_POSITION,
+            VertexAttributeValues::Float32x3(mesh.positions.clone()),
+        );
+        let normals = compute_normals(&mesh.positions, &mesh.indices);
+        bevy.insert_attribute(
+            BevyMesh::ATTRIBUTE_NORMAL,
+            VertexAttributeValues::Float32x3(normals),
+        );
+        bevy.insert_attribute(
+            BevyMesh::ATTRIBUTE_UV_0,
+            VertexAttributeValues::Float32x2(vec![[0.0, 0.0]; mesh.positions.len()]),
+        );
+        let colors: Vec<[f32; 4]> = mesh
+            .colors
+            .iter()
+            .map(|color| {
+                [
+                    srgb_to_linear(color[0]),
+                    srgb_to_linear(color[1]),
+                    srgb_to_linear(color[2]),
+                    1.0,
+                ]
+            })
+            .collect();
+        bevy.insert_attribute(
+            BevyMesh::ATTRIBUTE_COLOR,
+            VertexAttributeValues::Float32x4(colors),
+        );
+        bevy.insert_indices(Indices::U32(
+            mesh.indices.iter().flatten().copied().collect(),
+        ));
     }
     bevy
 }

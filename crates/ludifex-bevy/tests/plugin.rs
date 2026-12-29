@@ -7,9 +7,9 @@ use bevy::mesh::{Mesh as BevyMesh, Mesh3d, PrimitiveTopology};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use ludifex_bevy::{
-    ChunkLodTier, ChunkStreaming, ChunkVisibility, LudifexChunk, LudifexEdit, LudifexNode,
-    LudifexPlayer, LudifexPlugin, LudifexPreview, LudifexSnapshot, LudifexTool, LudifexWorld,
-    PlayerInput, StreamedChunk,
+    CameraMode, ChunkLodTier, ChunkStreaming, ChunkVisibility, LudifexCamera, LudifexChunk,
+    LudifexEdit, LudifexNode, LudifexPlayer, LudifexPlugin, LudifexPreview, LudifexSnapshot,
+    LudifexTool, LudifexWorld, PlayerInput, StreamedChunk, StreamedTerrainChunk,
 };
 use ludifex_eval::Tessellation;
 use ludifex_ext::{PackId, PackManifest, PackVersion, Snapshot, VersionRange};
@@ -19,10 +19,10 @@ use ludifex_kernel::{
 use ludifex_logic::LogicHost;
 use ludifex_op::{Axis, BoolOp, NodeId, Op, Plane, Primitive};
 use ludifex_world::{
-    Aabb, Affordance, Affordances, ChunkId, ClientId, Command, DecorationKind, Envelope, Offer,
-    ReferenceStrength, Region, RootOrigin, Scope, ScopeId, ScopeKind, Tags, TargetId, TargetKind,
-    TerrainGenerator, Transform as LudifexTransform, TreeKind, TreeMode, VoxelChunk,
-    encode_envelope, spawn_root,
+    Aabb, Affordance, Affordances, ChunkId, ClientId, Command, DecorationKind, Envelope, HeightMap,
+    Offer, ReferenceStrength, Region, RootOrigin, Scope, ScopeId, ScopeKind, SculptMode, Tags,
+    TargetId, TargetKind, TerrainGenerator, Transform as LudifexTransform, TreeKind, TreeMode,
+    VoxelChunk, encode_envelope, spawn_root,
 };
 
 #[derive(Clone)]
@@ -1231,4 +1231,140 @@ fn mouse_click_digs_and_places_voxels() {
         assert!(world.chunk_voxels(chunk).unwrap().is_solid(0, 0, 0));
         assert_eq!(world.journal().len(), 2);
     }
+}
+
+#[test]
+fn heightmap_terrain_streams_as_grid_meshes_with_colliders() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    app.world_mut()
+        .resource_mut::<LudifexWorld>()
+        .0
+        .set_heightmap(HeightMap::dev(3));
+    app.update();
+    app.update();
+    let mut query = app.world_mut().query::<(&StreamedTerrainChunk, &Mesh3d)>();
+    let entries: Vec<_> = query
+        .iter(app.world())
+        .map(|(streamed, mesh)| (streamed.chunk, mesh.0.clone()))
+        .collect();
+    assert_eq!(entries.len(), 64, "8x8 heightfield chunks streamed");
+    let meshes = app.world().resource::<Assets<BevyMesh>>();
+    let (chunk, handle) = entries
+        .iter()
+        .find(|(chunk, _)| *chunk == ChunkId(0))
+        .expect("chunk 0 streamed");
+    let mesh = meshes.get(handle).expect("terrain mesh");
+    assert!(
+        triangle_count(mesh) >= 512,
+        "heightfield grid mesh, not a cube: {} triangles",
+        triangle_count(mesh)
+    );
+    assert!(mesh.attribute(BevyMesh::ATTRIBUTE_NORMAL).is_some());
+    assert!(mesh.attribute(BevyMesh::ATTRIBUTE_COLOR).is_some());
+    let _ = chunk;
+    let mut colliders = app
+        .world_mut()
+        .query::<(&StreamedTerrainChunk, &Collider)>();
+    assert!(
+        colliders.iter(app.world()).count() > 0,
+        "visible terrain chunks receive trimesh colliders"
+    );
+}
+
+#[test]
+fn roam_mode_clamps_the_camera_to_terrain_height() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    app.world_mut()
+        .resource_mut::<LudifexWorld>()
+        .0
+        .set_heightmap(HeightMap::new_flat(128, 1.0, 10.0));
+    let player = app
+        .world_mut()
+        .spawn((
+            Transform::from_xyz(64.0, 30.0, 64.0),
+            LudifexPlayer {
+                yaw: 0.0,
+                pitch: 0.0,
+                speed: 6.0,
+            },
+        ))
+        .id();
+    {
+        let mut input = app.world_mut().resource_mut::<PlayerInput>();
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.delta_seconds = 1.0;
+    }
+    app.update();
+    let transform = app.world().get::<Transform>(player).unwrap();
+    assert!((transform.translation.z - 58.0).abs() < 1e-3);
+    assert!(
+        (transform.translation.y - 11.7).abs() < 1e-3,
+        "roam eye height 10 + 1.7, got {}",
+        transform.translation.y
+    );
+    assert_eq!(
+        app.world().resource::<LudifexCamera>().mode,
+        CameraMode::Roam
+    );
+    assert!(app.world().resource::<ChunkVisibility>().origin.unwrap()[1] > 11.0);
+
+    app.world_mut().resource_mut::<LudifexCamera>().mode = CameraMode::Fly;
+    app.world_mut().resource_mut::<PlayerInput>().move_axis = [0.0, 1.0, 0.0];
+    app.update();
+    let transform = app.world().get::<Transform>(player).unwrap();
+    assert!(
+        transform.translation.y > 17.0,
+        "fly mode moves vertically: {}",
+        transform.translation.y
+    );
+}
+
+#[test]
+fn a_sculpt_tool_raises_terrain_and_refreshes_chunk_meshes() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    app.world_mut()
+        .resource_mut::<LudifexWorld>()
+        .0
+        .set_heightmap(HeightMap::dev(4));
+    app.update();
+    app.update();
+    let before = app
+        .world()
+        .resource::<LudifexWorld>()
+        .0
+        .heightmap()
+        .unwrap()
+        .height_at(64.0, 64.0);
+    let version = app
+        .world()
+        .resource::<LudifexWorld>()
+        .0
+        .heightmap()
+        .unwrap()
+        .version;
+    app.world_mut().write_message(LudifexTool::Sculpt {
+        center: [64.0, 64.0],
+        radius: 4.0,
+        strength: 1.5,
+        mode: SculptMode::Raise,
+    });
+    app.update();
+    app.update();
+    {
+        let world = &app.world().resource::<LudifexWorld>().0;
+        let map = world.heightmap().unwrap();
+        assert!(map.height_at(64.0, 64.0) > before + 0.4);
+        assert_ne!(map.version, version);
+        assert_eq!(world.journal().len(), 1);
+    }
+    let mut query = app.world_mut().query::<&StreamedTerrainChunk>();
+    assert!(
+        query
+            .iter(app.world())
+            .all(|streamed| streamed.version != version),
+        "streamed terrain chunk meshes refresh after sculpting"
+    );
 }

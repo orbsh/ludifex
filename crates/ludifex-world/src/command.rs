@@ -5,8 +5,8 @@
 use ludifex_op::{BoolOp, Decor, Instance, NodeId, Op, OpError, Primitive};
 
 use crate::chunk::{ChunkDelta, Placement, ReferenceStrength};
-use crate::heightmap::SculptMode;
 use crate::conduit::{Affordance, Reference, TargetId};
+use crate::heightmap::SculptMode;
 use crate::reaction::Verdict;
 use crate::root::{RootOrigin, spawn_root};
 use crate::scope::{ModuleName, Scope, ScopeId, Tags};
