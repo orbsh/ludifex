@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -412,6 +412,25 @@ Commit: `feat(app): runnable window application over terrain`.
 
 Gate: `scripts/gate.nu` all green (world 5 heightmap + existing suites, bevy 24, eval 9, kernel feature 9); `cargo build -p ludifex-app`.
 Commit: `feat(terrain): mesh heightfield dev map, sculpt tools and roaming camera`.
+
+
+## Phase 17 — help overlay, config tabs and command console — landed 2026-12-29
+
+- [x] 17.1 Bevy UI enabled for the app (`bevy_ui`, `bevy_ui_render`, `bevy_ui_widgets`, `bevy_text`, `bevy_sprite`, `bevy_input_focus`, `bevy_picking`, `ui_picking`, `default_font`), `IsDefaultUiCamera` on the 3D camera. ADR-0010 records that Bevy UI 0.20 has `Node`/`BackgroundColor`/`BorderColor`/`BorderRadius`/`BoxShadow`/`Text`/`Button` but no `backdrop-filter`; translucent panels are used, true blur is a later post-process/UiMaterial item.
+- [x] 17.2 `?` help overlay: translucent scrim + panel; tab bar `Keys | Camera | Render | Sculpt | Extensions`; Keys tab draws a QWERTY keyboard with per-key function labels and mouse caps (skiff's layout idea in Bevy UI); arrows/Tab switch tabs; Esc/`?` close; `LudifexInputCapture` blocks world input while open and releases the cursor.
+- [x] 17.3 `:` command console (`LudifexConsole`, `crates/ludifex-bevy/src/console.rs`): `execute_console_line` runs on `World`, `LudifexCamera`, `SculptTool`, `LudifexRenderSettings`, `LudifexConsole`; commands `help`, `select chunk/tree/node/clear`, `inspect`, `camera mode|eye`, `tool mode|radius|strength`, `sculpt ...` (journaled `Command::SculptTerrain`), `sun`, `ambient`, `fog`, `journal [n]`, `dirty`, `ui help|tab|close`, `ext`, `clear`. Config tab buttons call the same commands; `sync_render_settings` applies sun/ambient/fog resources to the light/camera.
+- [x] 17.4 Tests: bevy console 3 (`crates/ludifex-bevy/tests/console.rs`: select/inspect refusal, config commands, sculpt command journal); plugin 26 (new child-extension tick and input-capture tests).
+Gate: `nu scripts/gate.nu` all green; `cargo build -p ludifex-app`.
+Commit: `feat(ui): help overlay with config tabs and command console`.
+
+## Phase 18 — induction-shaped resident child logic extensions — landed 2026-12-29
+
+- [x] 18.1 `ludifex-logic::child`: `ChildSpec` + `ProcessLogicHost` (`crates/ludifex-logic/src/child.rs`), JSON-line frames `initialize`/`hello`/`call`/`result` with the induction/skiff vocabulary; resident child keeps state; snapshot and postcard envelopes are hex strings; failure kills the child and records `LogicError::{Spawn,Handshake,Io,Protocol,MalformedCommand}` without stalling other guests.
+- [x] 18.2 Bevy wiring: `LudifexPlugin::with_process_logic(ProcessLogicHost)` installs `LudifexProcessLogic`; `tick_logic` ticks Wasm then child hosts in the same `Emit` stage; commands go through the same `Apply` authority check. App reads `LUDIFEX_CHILD_EXT=/path` (name `LUDIFEX_CHILD_NAME`, default `child`).
+- [x] 18.3 Tests: `crates/ludifex-logic/tests/process.rs` 3 (resident state across ticks + emitted envelope round-trip, malformed command from one guest doesn't stall another, spawn/handshake failures returned); bevy plugin `a_child_logic_extension_command_lands_in_the_same_tick_chain`.
+- [ ] 18.4 Follow-up (not landed): per-tick timeout/epoch budget and replacing the hand-written JSON-line subset with the async `induction-host` crate.
+Gate: `nu scripts/gate.nu` all green (world 5 heightmap + existing, bevy 26 + console 3, logic wasm + process 3, eval 9, kernel feature 9).
+Commit: `feat(logic): induction-shaped resident child extension host`.
 
 ## Numbers to capture (no optimisation before these exist)
 

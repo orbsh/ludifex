@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -406,6 +406,25 @@ Commit: `feat(app): runnable window application over terrain`。
 
 Gate: `scripts/gate.nu` 全绿（world heightmap 5 + 现有套件、bevy 24、eval 9、kernel feature 9）；`cargo build -p ludifex-app`。
 Commit: `feat(terrain): mesh heightfield dev map, sculpt tools and roaming camera`。
+
+
+## Phase 17 —— 帮助浮层、配置标签页与命令控制台 — 已落地 2026-12-29
+
+- [x] 17.1 应用启用 Bevy UI（`bevy_ui`、`bevy_ui_render`、`bevy_ui_widgets`、`bevy_text`、`bevy_sprite`、`bevy_input_focus`、`bevy_picking`、`ui_picking`、`default_font`），3D 相机加 `IsDefaultUiCamera`。ADR-0010 记录 Bevy UI 0.20 有 `Node`/`BackgroundColor`/`BorderColor`/`BorderRadius`/`BoxShadow`/`Text`/`Button` 但没有 `backdrop-filter`；用半透明面板，真背景模糊留待后续 post-process/UiMaterial。
+- [x] 17.2 `?` 帮助浮层：半透明暗底 + 面板；标签栏 `Keys | Camera | Render | Sculpt | Extensions`；Keys 页用 Bevy UI 画 QWERTY 键盘（每个键标功能，另有鼠标键帽；复用 skiff 布局思路）；左右键/Tab 切标签；Esc/`?` 关闭；`LudifexInputCapture` 打开时阻断世界输入并释放鼠标。
+- [x] 17.3 `:` 命令控制台（`LudifexConsole`，`crates/ludifex-bevy/src/console.rs`）：`execute_console_line` 作用于 `World`、`LudifexCamera`、`SculptTool`、`LudifexRenderSettings`、`LudifexConsole`；命令 `help`、`select chunk/tree/node/clear`、`inspect`、`camera mode|eye`、`tool mode|radius|strength`、`sculpt ...`（写 journal 的 `Command::SculptTerrain`）、`sun`、`ambient`、`fog`、`journal [n]`、`dirty`、`ui help|tab|close`、`ext`、`clear`。配置标签按钮走同一套命令；`sync_render_settings` 把日照/环境光/雾资源同步到灯与相机。
+- [x] 17.4 测试：bevy console 3 个（选择/inspect 拒收、配置命令、雕刻命令 journal）；plugin 26 个（新增子进程扩展 tick 与输入捕获测试）。
+Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
+Commit: `feat(ui): help overlay with config tabs and command console`。
+
+## Phase 18 —— induction 形态常驻子进程逻辑扩展 — 已落地 2026-12-29
+
+- [x] 18.1 `ludifex-logic::child`：`ChildSpec` + `ProcessLogicHost`（`crates/ludifex-logic/src/child.rs`），JSON 行帧 `initialize`/`hello`/`call`/`result`（induction/skiff 词汇）；子进程常驻并自持状态；snapshot 与 postcard 信封用十六进制字符串；失败杀死子进程并记 `LogicError::{Spawn,Handshake,Io,Protocol,MalformedCommand}`，不影响其他 guest。
+- [x] 18.2 Bevy 接线：`LudifexPlugin::with_process_logic(ProcessLogicHost)` 装入 `LudifexProcessLogic`；`tick_logic` 在同一个 Emit 阶段先 tick Wasm 再 tick 子进程宿主；命令走同一个 Apply 权限检查。应用读 `LUDIFEX_CHILD_EXT=/path`（名字 `LUDIFEX_CHILD_NAME`，默认 `child`）。
+- [x] 18.3 测试：`crates/ludifex-logic/tests/process.rs` 3 个（跨 tick 状态保持与信封往返、一个 guest 畸形命令不影响另一个、启动/握手失败返回错误）；bevy plugin `a_child_logic_extension_command_lands_in_the_same_tick_chain`。
+- [ ] 18.4 后续（未落地）：每 tick 超时/epoch 预算，以及把手写 JSON 行子集换成 async 的 `induction-host` crate。
+Gate: `nu scripts/gate.nu` 全绿（world heightmap 5 + 现有、bevy 26 + console 3、logic wasm + process 3、eval 9、kernel feature 9）。
+Commit: `feat(logic): induction-shaped resident child extension host`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 
