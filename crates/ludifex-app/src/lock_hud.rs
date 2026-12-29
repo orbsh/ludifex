@@ -1,6 +1,7 @@
-//! Top-centre lock HUD: concentric abstract glyphs drawn as procedural SDF
-//! icons. From the inside out: eye = view lock, square ring = viewport lock,
-//! circle ring = character lock, three-bar slanted wings = flight mode.
+//! Top-centre lock HUD: small concentric abstract glyphs drawn as procedural
+//! SDF icons in the top bar. From the inside out: crosshair reticle = view
+//! lock, square ring = viewport lock, circle ring = character lock, three-bar
+//! slanted wings = flight mode.
 //!
 //! The icons are generated once into RGBA8 textures (anti-aliased signed
 //! distance rasterisation with a dark halo for readability over bright sky),
@@ -12,9 +13,9 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use ludifex_bevy::{CameraMode, LockKind, LudifexCamera};
 
-const SIZE: u32 = 256;
+const SIZE: u32 = 128;
 const HALF: f32 = 128.0;
-const DISPLAY: f32 = 176.0;
+const DISPLAY: f32 = 58.0;
 
 #[derive(Component)]
 struct LockLayer(LockKind);
@@ -29,7 +30,7 @@ impl Plugin for LudifexLockHudPlugin {
 }
 
 fn spawn_lock_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let eye = images.add(make_image(eye_sdf));
+    let crosshair = images.add(make_image(crosshair_sdf));
     let square = images.add(make_image(square_sdf));
     let circle = images.add(make_image(circle_sdf));
     let wings = images.add(make_image(wings_sdf));
@@ -37,7 +38,7 @@ fn spawn_lock_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         (LockKind::Flight, wings),
         (LockKind::Character, circle),
         (LockKind::Viewport, square),
-        (LockKind::View, eye),
+        (LockKind::View, crosshair),
     ];
     commands
         .spawn((
@@ -45,7 +46,7 @@ fn spawn_lock_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 position_type: PositionType::Absolute,
                 left: px(0),
                 right: px(0),
-                top: px(14),
+                top: px(4),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::FlexStart,
                 ..default()
@@ -63,7 +64,10 @@ fn spawn_lock_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 for (kind, handle) in layers {
                     widget.spawn((
                         LockLayer(kind),
-                        ImageNode::new(handle),
+                        ImageNode {
+                            color: Color::srgba(1.0, 1.0, 1.0, 0.72),
+                            ..ImageNode::new(handle)
+                        },
                         Node {
                             position_type: PositionType::Absolute,
                             left: px(0),
@@ -95,28 +99,34 @@ fn sync_lock_hud(camera: Res<LudifexCamera>, mut layers: Query<(&LockLayer, &mut
     }
 }
 
-/// Signed distance (negative inside) of the eye: almond outline from two
-/// intersecting circles plus a filled pupil.
-fn eye_sdf(x: f32, y: f32) -> f32 {
-    let half_width = 27.0f32;
-    let half_height = 12.0f32;
-    let radius = (half_width * half_width + half_height * half_height) / (2.0 * half_height);
-    let offset = radius - half_height;
-    let upper = (x * x + (y - offset) * (y - offset)).sqrt() - radius;
-    let lower = (x * x + (y + offset) * (y + offset)).sqrt() - radius;
-    let lens_outline = upper.max(lower).abs() - 1.3;
-    let pupil = (x * x + y * y).sqrt() - 5.4;
-    lens_outline.min(pupil)
+/// Signed distance (negative inside) of a small crosshair reticle: four short
+/// arms with a centre gap and a centre dot.
+fn crosshair_sdf(x: f32, y: f32) -> f32 {
+    let arm = 20.0f32;
+    let gap = 5.0f32;
+    let half_thickness = 2.2f32;
+    let center = (gap + arm) * 0.5;
+    let half_length = (arm - gap) * 0.5;
+    let horizontal = rect_sdf(x.abs() - center, y, half_length, half_thickness);
+    let vertical = rect_sdf(x, y.abs() - center, half_thickness, half_length);
+    let dot = (x * x + y * y).sqrt() - 2.2;
+    horizontal.min(vertical).min(dot)
+}
+
+fn rect_sdf(x: f32, y: f32, half_w: f32, half_h: f32) -> f32 {
+    let dx = x.abs() - half_w;
+    let dy = y.abs() - half_h;
+    dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0)
 }
 
 fn square_sdf(x: f32, y: f32) -> f32 {
-    let half = 45.0f32;
+    let half = 42.0f32;
     let edge = x.abs().max(y.abs()) - half;
-    edge.abs() - 1.35
+    edge.abs() - 2.8
 }
 
 fn circle_sdf(x: f32, y: f32) -> f32 {
-    ((x * x + y * y).sqrt() - 66.0).abs() - 1.35
+    ((x * x + y * y).sqrt() - 64.0).abs() - 2.8
 }
 
 /// Wings: three horizontal bars per side, widest at the top line and narrowest
@@ -124,17 +134,17 @@ fn circle_sdf(x: f32, y: f32) -> f32 {
 /// diagonal. Only the three bars are drawn; there is no wing membrane.
 fn wings_sdf(x: f32, y: f32) -> f32 {
     let ax = x.abs();
-    let half_thickness = 2.6f32;
-    let inner = 74.0f32;
-    let rows = [(-30.0f32, 117.0f32), (0.0, 104.0), (30.0, 91.0)];
+    let half_thickness = 3.0f32;
+    let inner = 78.0f32;
+    let rows = [(-26.0f32, 116.0f32), (0.0, 105.0), (26.0, 94.0)];
     let mut best = f32::MAX;
     for (row_y, outer) in rows {
         let top = row_y - half_thickness;
         let bottom = row_y + half_thickness;
         let quad = [
             (inner, top),
-            (outer + 3.6, top),
-            (outer - 3.6, bottom),
+            (outer + 3.8, top),
+            (outer - 3.8, bottom),
             (inner, bottom),
         ];
         best = best.min(polygon_sdf(ax, y, &quad));
@@ -184,13 +194,14 @@ fn make_image(shape: impl Fn(f32, f32) -> f32) -> Image {
     let mut data = Vec::with_capacity((SIZE * SIZE * 4) as usize);
     let light = [0.97f32, 0.94, 0.85];
     let dark = [0.01f32, 0.02, 0.04];
+    let scale = 2.0 * HALF / SIZE as f32;
     for y in 0..SIZE {
         for x in 0..SIZE {
-            let px = x as f32 + 0.5 - HALF;
-            let py = y as f32 + 0.5 - HALF;
+            let px = (x as f32 + 0.5) * scale - HALF;
+            let py = (y as f32 + 0.5) * scale - HALF;
             let distance = shape(px, py);
-            let fill = (0.5 - distance / 1.4).clamp(0.0, 1.0) * 0.96;
-            let halo = (0.5 - (distance - 1.8) / 1.8).clamp(0.0, 1.0) * 0.62;
+            let fill = (0.5 - distance / 2.4).clamp(0.0, 1.0) * 0.94;
+            let halo = (0.5 - (distance - 2.2) / 2.4).clamp(0.0, 1.0) * 0.55;
             let halo = halo * (1.0 - fill);
             let alpha = fill + halo;
             if alpha <= 0.004 {
@@ -227,13 +238,15 @@ mod tests {
 
     #[test]
     fn glyph_sdfs_have_expected_centres_and_edges() {
-        assert!(eye_sdf(0.0, 0.0) < 0.0);
-        assert!(square_sdf(45.0, 0.0) < 0.0);
+        assert!(crosshair_sdf(0.0, 0.0) < 0.0);
+        assert!(crosshair_sdf(12.0, 0.0) < 0.0);
+        assert!(crosshair_sdf(24.0, 0.0) > 0.0);
+        assert!(square_sdf(42.0, 0.0) < 0.0);
         assert!(square_sdf(0.0, 0.0) > 0.0);
-        assert!(circle_sdf(66.0, 0.0) < 0.0);
+        assert!(circle_sdf(64.0, 0.0) < 0.0);
         assert!(circle_sdf(0.0, 0.0) > 0.0);
-        assert!(wings_sdf(100.0, -30.0) < 0.0);
-        assert!(wings_sdf(100.0, 30.0) > 0.0);
+        assert!(wings_sdf(95.0, -26.0) < 0.0);
+        assert!(wings_sdf(95.0, 26.0) > 0.0);
     }
 
     #[test]

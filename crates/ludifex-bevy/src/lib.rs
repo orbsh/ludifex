@@ -31,13 +31,14 @@ use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonInput;
 use bevy::input::keyboard::KeyCode;
-use bevy::input::mouse::{MouseButton, MouseMotion};
+use bevy::input::mouse::{MouseButton, MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::log::warn;
 use bevy::mesh::{Indices, Mesh as BevyMesh, Mesh3d, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, block_on};
+use bevy::window::PrimaryWindow;
 use ludifex_eval::{Evaluator, LodPolicy, Tessellation};
 use ludifex_ext::{CommandOut, LudifexSet, Snapshot, Tick, configure_kernel_schedule};
 use ludifex_kernel::{GeometryBackend, Mesh as KernelMesh};
@@ -192,6 +193,9 @@ impl Default for LudifexPlayer {
 pub struct PlayerInput {
     pub move_axis: [f32; 3],
     pub look_delta: [f32; 2],
+    /// Screen-space pan delta in logical pixels for the free (unlocked)
+    /// viewport; applied in `drive_player` along camera right/forward.
+    pub pan_delta: [f32; 2],
     pub delta_seconds: f32,
 }
 
@@ -363,6 +367,36 @@ impl Default for LudifexCamera {
             control: ControlMode::Rpg,
         }
     }
+}
+
+/// Free-viewport frame inset and the band around the frame/window edges that
+/// counts as the draggable border.
+pub const FREE_VIEWPORT_INSET: f32 = 10.0;
+pub const FREE_VIEWPORT_BORDER_BAND: f32 = 22.0;
+
+pub const MIN_VIEW_DISTANCE: f32 = 0.0;
+pub const MAX_VIEW_DISTANCE: f32 = 24.0;
+const ZOOM_STEP: f32 = 0.9;
+
+/// True when a cursor position lies on the draggable free-viewport border band.
+pub fn viewport_border_zone(cursor: Vec2, size: Vec2) -> bool {
+    let band = FREE_VIEWPORT_INSET + FREE_VIEWPORT_BORDER_BAND;
+    cursor.x <= band || cursor.x >= size.x - band || cursor.y <= band || cursor.y >= size.y - band
+}
+
+/// Wheel zoom: positive scroll zooms in (reduces view distance); ignored while
+/// the view angle is locked (`view_lock`). Returns whether the distance changed.
+pub fn apply_zoom(camera: &mut LudifexCamera, scroll: f32) -> bool {
+    if camera.view_lock || !scroll.is_finite() || scroll == 0.0 {
+        return false;
+    }
+    let next =
+        (camera.view_distance - scroll * ZOOM_STEP).clamp(MIN_VIEW_DISTANCE, MAX_VIEW_DISTANCE);
+    if (next - camera.view_distance).abs() < 1e-4 {
+        return false;
+    }
+    camera.view_distance = next;
+    true
 }
 
 /// The four lock/flight states toggled by F with modifiers.
@@ -651,6 +685,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .add_message::<LudifexPreview>()
             .add_message::<LudifexTool>()
             .add_message::<MouseMotion>()
+            .add_message::<MouseWheel>()
             .init_resource::<LudifexWorld>()
             .init_resource::<CommandOut<Envelope>>()
             .init_resource::<Assets<BevyMesh>>()
@@ -684,6 +719,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
                 Update,
                 (
                     read_keyboard_mouse,
+                    read_mouse_wheel,
                     select_sculpt_mode,
                     drive_player,
                     apply_voxel_picking,
@@ -1032,24 +1068,86 @@ fn generate_terrain_around_view(
     generator.ensure_around(&mut world.0, origin_chunk, streaming.load_radius_chunks);
 }
 
-/// Reads keyboard movement and mouse look into [`PlayerInput`].
+/// Reads wheel input into camera zoom (`view_lock` forbids zoom).
+fn read_mouse_wheel(
+    mut wheel: MessageReader<MouseWheel>,
+    capture: Option<Res<LudifexInputCapture>>,
+    mut camera: ResMut<LudifexCamera>,
+) {
+    let mut scroll = 0.0f32;
+    for event in wheel.read() {
+        scroll += match event.unit {
+            MouseScrollUnit::Line => event.y,
+            MouseScrollUnit::Pixel => event.y / 60.0,
+        };
+    }
+    if capture.is_some_and(|capture| capture.0) {
+        return;
+    }
+    apply_zoom(&mut camera, scroll);
+}
+
+/// Reads keyboard movement, mouse look and free-viewport pan into
+/// [`PlayerInput`]. In the unlocked viewport the cursor is visible: look only
+/// accumulates while the right button is held, and pan accumulates while the
+/// middle button is held or the left button drags the viewport border.
+#[allow(clippy::too_many_arguments)]
 fn read_keyboard_mouse(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     mut motion: MessageReader<MouseMotion>,
     map: Res<LudifexInputMap>,
     capture: Option<Res<LudifexInputCapture>>,
+    camera: Option<Res<LudifexCamera>>,
+    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     mut input: ResMut<PlayerInput>,
+    mut last_cursor: Local<Option<Vec2>>,
+    mut border_pan: Local<bool>,
 ) {
     let motions: Vec<MouseMotion> = motion.read().copied().collect();
     if capture.is_some_and(|capture| capture.0) {
         input.move_axis = [0.0; 3];
         input.look_delta = [0.0; 2];
+        input.pan_delta = [0.0; 2];
+        *last_cursor = None;
+        *border_pan = false;
         return;
+    }
+    let free_viewport = camera.as_ref().is_some_and(|camera| !camera.viewport_lock);
+    let mut pan = [0.0f32; 2];
+    if free_viewport {
+        if let (Some(window), Some(buttons)) = (windows.iter().next(), buttons.as_ref()) {
+            let cursor = window.cursor_position();
+            let size = Vec2::new(window.width(), window.height());
+            if buttons.just_pressed(MouseButton::Left) {
+                *border_pan = cursor.is_some_and(|cursor| viewport_border_zone(cursor, size));
+            }
+            if !buttons.pressed(MouseButton::Left) {
+                *border_pan = false;
+            }
+            let panning = buttons.pressed(MouseButton::Middle)
+                || (buttons.pressed(MouseButton::Left) && *border_pan);
+            if panning {
+                if let (Some(current), Some(last)) = (cursor, *last_cursor) {
+                    pan = [current.x - last.x, current.y - last.y];
+                }
+                *last_cursor = cursor;
+            } else {
+                *last_cursor = None;
+            }
+        } else {
+            *last_cursor = None;
+            *border_pan = false;
+        }
+    } else {
+        *last_cursor = None;
+        *border_pan = false;
     }
     if keys.is_none() && motions.is_empty() {
         // Headless tests and direct callers drive `PlayerInput` themselves.
         return;
     }
+    input.pan_delta = pan;
     let mut axis = [0.0f32; 3];
     if let Some(keys) = keys {
         if keys.pressed(map.forward) {
@@ -1077,10 +1175,16 @@ fn read_keyboard_mouse(
             *value /= length;
         }
     }
+    let rotate = !free_viewport
+        || buttons
+            .as_ref()
+            .is_some_and(|buttons| buttons.pressed(MouseButton::Right));
     let mut look = [0.0f32; 2];
-    for motion in motions {
-        look[0] += motion.delta.x * map.sensitivity;
-        look[1] -= motion.delta.y * map.sensitivity;
+    if rotate {
+        for motion in motions {
+            look[0] += motion.delta.x * map.sensitivity;
+            look[1] -= motion.delta.y * map.sensitivity;
+        }
     }
     input.move_axis = axis;
     input.look_delta = look;
@@ -1091,11 +1195,15 @@ fn read_keyboard_mouse(
 fn apply_voxel_picking(
     buttons: Option<Res<ButtonInput<MouseButton>>>,
     capture: Option<Res<LudifexInputCapture>>,
+    camera: Option<Res<LudifexCamera>>,
     map: Res<LudifexInputMap>,
     players: Query<&Transform, With<LudifexPlayer>>,
     mut world: ResMut<LudifexWorld>,
 ) {
     if capture.is_some_and(|capture| capture.0) {
+        return;
+    }
+    if camera.is_some_and(|camera| !camera.viewport_lock) {
         return;
     }
     let Some(buttons) = buttons else {
@@ -1175,6 +1283,11 @@ fn drive_player(
             player.pitch = (player.pitch + input.look_delta[1]).clamp(-MAX_PITCH, MAX_PITCH);
         }
         transform.rotation = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0);
+        let pan_scale = 0.02 * camera.view_distance.max(1.0);
+        let pan_right = Vec3::new(player.yaw.cos(), 0.0, -player.yaw.sin());
+        let pan_forward = Vec3::new(-player.yaw.sin(), 0.0, -player.yaw.cos());
+        let pan = (pan_right * -input.pan_delta[0] + pan_forward * input.pan_delta[1]) * pan_scale;
+        transform.translation += pan;
         if camera.mode == CameraMode::Roam
             && let Some(map) = world.0.heightmap()
         {
@@ -1242,10 +1355,16 @@ fn apply_sculpt_picking(
     let Some(buttons) = buttons else {
         return;
     };
-    // In RTS the left button is characters click/box selection; sculpting with
-    // the left button is disabled there (console `sculpt` still edits terrain).
-    let rts = camera.is_some_and(|camera| camera.control == ControlMode::Rts);
-    let apply_tool = buttons.just_pressed(MouseButton::Left) && !rts;
+    // In RTS and in the unlocked (free) viewport the mouse drives selection,
+    // panning and view rotation; terrain picking brushes stay off (console
+    // `sculpt` still edits terrain). Locked viewport keeps LMB/RMB brushes.
+    if camera
+        .as_ref()
+        .is_some_and(|camera| camera.control == ControlMode::Rts || !camera.viewport_lock)
+    {
+        return;
+    }
+    let apply_tool = buttons.just_pressed(MouseButton::Left);
     let lower = buttons.just_pressed(MouseButton::Right);
     if !apply_tool && !lower {
         return;

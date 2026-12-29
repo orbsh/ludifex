@@ -11,7 +11,9 @@
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use ludifex_bevy::{ControlMode, LudifexCamera, LudifexConsole, LudifexInputCapture};
+use ludifex_bevy::{
+    ControlMode, LudifexCamera, LudifexConsole, LudifexInputCapture, viewport_border_zone,
+};
 
 use crate::{CharacterActor, FollowCamera};
 
@@ -215,6 +217,13 @@ fn mouse_character_selection(
     };
     let additive = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if buttons.just_pressed(MouseButton::Left) {
+        let size = Vec2::new(window.width(), window.height());
+        if viewport_border_zone(cursor, size) {
+            // Dragging the unlocked viewport border pans the free camera.
+            drag.start = None;
+            drag.dragging = false;
+            return;
+        }
         drag.start = Some(cursor);
         drag.current = cursor;
         drag.dragging = false;
