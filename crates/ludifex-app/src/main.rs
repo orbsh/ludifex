@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 mod lock_hud;
 mod lowpoly;
+mod mannequin;
 mod selection;
 mod ui;
 mod viewport_frame;
@@ -67,8 +68,6 @@ pub(crate) struct CharacterSpawn {
     pub name: &'static str,
     pub protagonist: bool,
     pub position: [f32; 3],
-    pub body: [f32; 3],
-    pub hat: [f32; 3],
     pub yaw: f32,
     pub can_fly: bool,
 }
@@ -79,18 +78,26 @@ fn main() {
         .and_then(|arg| arg.parse::<u64>().ok())
         .unwrap_or(DEFAULT_SEED);
 
+    let asset_root = format!("{}/../../assets", env!("CARGO_MANIFEST_DIR"));
     App::new()
         .insert_resource(DevSeed(seed))
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: format!(
-                    "ludifex — seed {seed} | WASD walk, F roam/fly, 1-4 sculpt, LMB/RMB sculpt, ? help, : command, Esc release"
-                ),
-                resolution: (1280, 720).into(),
-                ..default()
-            }),
-            ..default()
-        }))
+        .add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: format!(
+                            "ludifex — seed {seed} | WASD walk, F roam/fly, 1-4 sculpt, LMB/RMB sculpt, ? help, : command, Esc release"
+                        ),
+                        resolution: (1280, 720).into(),
+                        ..default()
+                    }),
+                    ..default()
+                })
+                .set(AssetPlugin {
+                    file_path: asset_root,
+                    ..default()
+                }),
+        )
         .add_plugins((
             LudifexPlugin::new(MeshBackend::new())
                 .with_gpu_occlusion_culling(false)
@@ -103,7 +110,13 @@ fn main() {
         .add_systems(Startup, setup_scene)
         .add_systems(
             PostUpdate,
-            sync_character_rig.before(TransformSystems::Propagate),
+            (
+                sync_character_rig,
+                mannequin::start_mannequin_animations,
+                mannequin::drive_mannequin_animations,
+            )
+                .chain()
+                .before(TransformSystems::Propagate),
         )
         .run();
 }
@@ -132,6 +145,8 @@ fn setup_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut visibility: ResMut<ChunkVisibility>,
+    asset_server: Res<AssetServer>,
+    mut animation_graphs: ResMut<Assets<AnimationGraph>>,
 ) {
     // Heightfield showcase map is 8x8 chunks; cover the whole map so far
     // mountains are never distance-culled into transparent sky.
@@ -142,29 +157,21 @@ fn setup_scene(
     let spawn_z = 104.0f32;
     let spawn_y = map.height_at(spawn_x, spawn_z) + 1.7;
     let vegetation = map.scatter_vegetation();
-    let companion_specs = [
-        (56.0f32, 98.0f32, [0.72, 0.25, 0.26], [0.35, 0.15, 0.14]),
-        (72.0, 99.0, [0.72, 0.58, 0.20], [0.32, 0.26, 0.12]),
-        (68.0, 111.0, [0.46, 0.30, 0.72], [0.22, 0.16, 0.34]),
-    ];
+    let companion_specs = [(56.0f32, 98.0f32), (72.0, 99.0), (68.0, 111.0)];
     let mut spawn_list = vec![CharacterSpawn {
         id: 0,
         name: "Hero",
         protagonist: true,
         position: [spawn_x, map.height_at(spawn_x, spawn_z), spawn_z],
-        body: [0.20, 0.45, 0.72],
-        hat: [0.13, 0.18, 0.30],
         yaw: 0.0,
         can_fly: true,
     }];
-    for (index, (x, z, body, hat)) in companion_specs.into_iter().enumerate() {
+    for (index, (x, z)) in companion_specs.into_iter().enumerate() {
         spawn_list.push(CharacterSpawn {
             id: (index + 1) as u32,
             name: ["Mira", "Bran", "Tess"][index],
             protagonist: false,
             position: [x, map.height_at(x, z), z],
-            body,
-            hat,
             yaw: index as f32 * 0.7,
             can_fly: index == 2,
         });
@@ -336,25 +343,27 @@ fn setup_scene(
         ));
     }
 
-    spawn_characters(&mut commands, &mut meshes, &mut materials, &spawn_list);
+    let mannequin_assets = mannequin::MannequinAssets::load(&asset_server, &mut animation_graphs);
+    commands.insert_resource(mannequin_assets.clone());
+    spawn_characters(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mannequin_assets,
+        &spawn_list,
+    );
 }
 
-/// Low-poly stylised humans: procedural irregular flat-shaded body, arms,
-/// head and hat (plus the selection indicator disk child).
+/// Wooden artist's mannequins loaded from the rigged CC0 glTF asset, plus the
+/// selection disk. Each character reuses the same glTF scene and walk clip.
 fn spawn_characters(
     commands: &mut Commands,
     meshes: &mut Assets<BevyMesh>,
     materials: &mut Assets<StandardMaterial>,
+    mannequin_assets: &mannequin::MannequinAssets,
     spawns: &[CharacterSpawn],
 ) {
     let ring_mesh = meshes.add(Cylinder::new(0.62, 0.04));
-    let skin_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.86, 0.68, 0.52),
-        metallic: 0.0,
-        perceptual_roughness: 1.0,
-        reflectance: 0.0,
-        ..default()
-    });
     let ring_material = materials.add(StandardMaterial {
         base_color: Color::srgb(1.0, 0.86, 0.28),
         emissive: Color::srgb(1.0, 0.72, 0.12).into(),
@@ -364,66 +373,22 @@ fn spawn_characters(
         ..default()
     });
     for spawn in spawns {
-        let seed = spawn.id as u64;
-        let body_mesh = meshes.add(lowpoly::character_body(seed * 31 + 1));
-        let head_mesh = meshes.add(lowpoly::character_head(seed * 37 + 2));
-        let hat_mesh = meshes.add(lowpoly::character_hat(seed * 41 + 3));
-        let arm_mesh = meshes.add(lowpoly::character_arm(seed * 43 + 4));
-        let body_material = materials.add(StandardMaterial {
-            base_color: Color::srgb(spawn.body[0], spawn.body[1], spawn.body[2]),
-            metallic: 0.0,
-            perceptual_roughness: 1.0,
-            reflectance: 0.0,
-            ..default()
-        });
-        let hat_material = materials.add(StandardMaterial {
-            base_color: Color::srgb(spawn.hat[0], spawn.hat[1], spawn.hat[2]),
-            metallic: 0.0,
-            perceptual_roughness: 1.0,
-            reflectance: 0.0,
-            ..default()
-        });
         commands
             .spawn((
                 CharacterActor { id: spawn.id },
                 Transform::from_xyz(spawn.position[0], spawn.position[1], spawn.position[2])
                     .with_rotation(Quat::from_rotation_y(spawn.yaw)),
                 Visibility::Inherited,
+                mannequin::MannequinMotion::default(),
             ))
             .with_children(|parent| {
-                parent.spawn((
-                    Mesh3d(body_mesh.clone()),
-                    MeshMaterial3d(body_material.clone()),
-                    Transform::from_xyz(0.0, 0.02, 0.0),
-                ));
-                parent.spawn((
-                    Mesh3d(arm_mesh.clone()),
-                    MeshMaterial3d(body_material.clone()),
-                    Transform::from_xyz(-0.36, 0.72, 0.0)
-                        .with_rotation(Quat::from_rotation_z(-0.22)),
-                ));
-                parent.spawn((
-                    Mesh3d(arm_mesh.clone()),
-                    MeshMaterial3d(body_material),
-                    Transform::from_xyz(0.36, 0.72, 0.0).with_rotation(Quat::from_rotation_z(0.22)),
-                ));
-                parent.spawn((
-                    Mesh3d(head_mesh.clone()),
-                    MeshMaterial3d(skin_material.clone()),
-                    Transform::from_xyz(0.0, 1.28, 0.0),
-                ));
-                parent.spawn((
-                    Mesh3d(hat_mesh.clone()),
-                    MeshMaterial3d(hat_material),
-                    Transform::from_xyz(0.0, 1.42, 0.0),
-                ));
-                parent.spawn((
-                    SelectionRing { id: spawn.id },
-                    Mesh3d(ring_mesh.clone()),
-                    MeshMaterial3d(ring_material.clone()),
-                    Transform::from_xyz(0.0, 0.04, 0.0),
-                    Visibility::Hidden,
-                ));
+                mannequin::spawn_mannequin(
+                    parent,
+                    spawn.id,
+                    mannequin_assets,
+                    &ring_mesh,
+                    &ring_material,
+                );
             });
     }
 }

@@ -239,7 +239,11 @@ fn terrain_and_water_triangle_pairs_tile_each_cell() {
                     common.push(va);
                 }
             }
-            assert_eq!(common.len(), 2, "triangle pair shares an edge on chunk {chunk:?}");
+            assert_eq!(
+                common.len(),
+                2,
+                "triangle pair shares an edge on chunk {chunk:?}"
+            );
             let p = mesh.positions[common[0] as usize];
             let q = mesh.positions[common[1] as usize];
             assert!(
@@ -249,7 +253,11 @@ fn terrain_and_water_triangle_pairs_tile_each_cell() {
             let mut unique: Vec<u32> = a.into_iter().chain(b).collect();
             unique.sort_unstable();
             unique.dedup();
-            assert_eq!(unique.len(), 4, "triangle pair covers four cell corners on chunk {chunk:?}");
+            assert_eq!(
+                unique.len(),
+                4,
+                "triangle pair covers four cell corners on chunk {chunk:?}"
+            );
         }
     }
 }

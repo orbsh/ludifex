@@ -746,59 +746,6 @@ pub(crate) fn plant_variants(kind: VegetationKind) -> Vec<PlantModel> {
     }
 }
 
-/// Low-poly character body (tapered, bent irregular trunk-like torso).
-pub(crate) fn character_body(seed: u64) -> BevyMesh {
-    limb_flat(&LimbParams {
-        seed,
-        sides: 6,
-        height: 0.95,
-        base_radius: 0.25,
-        top_radius: 0.22,
-        bulge: 0.18,
-        bend: [0.015, 0.01],
-        rings: 3,
-        centered: false,
-        jitter: 0.14,
-    })
-    .into_bevy()
-}
-
-pub(crate) fn character_arm(seed: u64) -> BevyMesh {
-    limb_flat(&LimbParams {
-        seed,
-        sides: 4,
-        height: 0.62,
-        base_radius: 0.085,
-        top_radius: 0.06,
-        bulge: 0.08,
-        bend: [0.03, 0.0],
-        rings: 2,
-        centered: true,
-        jitter: 0.12,
-    })
-    .into_bevy()
-}
-
-pub(crate) fn character_head(seed: u64) -> BevyMesh {
-    let mut mesh = FlatMesh::default();
-    add_blob(
-        &mut mesh,
-        Vec3::ZERO,
-        Vec3::new(0.27, 0.29, 0.26),
-        seed,
-        0,
-        0.4 * rand_signed(seed, 1, 1),
-        0.13,
-    );
-    mesh.into_bevy()
-}
-
-pub(crate) fn character_hat(seed: u64) -> BevyMesh {
-    let mut mesh = FlatMesh::default();
-    add_cone_tier(&mut mesh, Vec3::ZERO, 0.36, 0.46, 5, seed, 0);
-    mesh.into_bevy()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,15 +792,6 @@ mod tests {
                 }
                 validate(&model.crown);
             }
-        }
-        for (label, mesh) in [
-            ("body", character_body(1)),
-            ("arm", character_arm(2)),
-            ("head", character_head(3)),
-            ("hat", character_hat(4)),
-        ] {
-            validate(&mesh);
-            let _ = label;
         }
     }
 
