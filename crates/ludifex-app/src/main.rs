@@ -5,6 +5,7 @@
 //!
 //! Run with `cargo run -p ludifex-app -- [seed]`.
 
+mod selection;
 mod ui;
 
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -79,6 +80,7 @@ fn main() {
                 .with_gpu_occlusion_culling(true)
                 .with_process_logic(build_process_logic()),
             LudifexUiPlugin,
+            selection::LudifexSelectionPlugin,
         ))
         .add_systems(Startup, setup_scene)
         .add_systems(

@@ -64,10 +64,15 @@ fn sync_input_capture(console: Res<LudifexConsole>, mut capture: ResMut<LudifexI
 
 fn sync_cursor(
     console: Res<LudifexConsole>,
+    camera_cfg: Res<ludifex_bevy::LudifexCamera>,
     preference: Res<CursorPreference>,
     mut cursor: Single<&mut CursorOptions>,
 ) {
     if console.help_open || console.open {
+        cursor.grab_mode = CursorGrabMode::None;
+        cursor.visible = true;
+    } else if camera_cfg.control == ludifex_bevy::ControlMode::Rts {
+        // RTS click/box selection needs a visible free pointer.
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
     } else if preference.locked {
@@ -640,7 +645,7 @@ fn spawn_keys_tab(parent: &mut ChildSpawnerCommands) {
                 });
             }
             body.spawn((
-                Text::new("WASD move · F roam/fly · 1-4 sculpt mode · LMB/RMB sculpt · ? help · : command line · Esc release cursor / close"),
+                Text::new("WASD move · F roam/fly · 1-4 sculpt · ? help · : command line · Esc release cursor\nRPG: LMB sculpts terrain · RTS: click character / drag box to select (Shift adds), free pointer, view locked by default"),
                 TextFont {
                     font_size: FontSize::Px(11.5),
                     ..default()

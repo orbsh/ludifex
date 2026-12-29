@@ -1122,6 +1122,7 @@ fn select_sculpt_mode(
 fn apply_sculpt_picking(
     buttons: Option<Res<ButtonInput<MouseButton>>>,
     capture: Option<Res<LudifexInputCapture>>,
+    camera: Option<Res<LudifexCamera>>,
     tool: Res<SculptTool>,
     players: Query<&Transform, With<LudifexPlayer>>,
     mut world: ResMut<LudifexWorld>,
@@ -1132,7 +1133,10 @@ fn apply_sculpt_picking(
     let Some(buttons) = buttons else {
         return;
     };
-    let apply_tool = buttons.just_pressed(MouseButton::Left);
+    // In RTS the left button is characters click/box selection; sculpting with
+    // the left button is disabled there (console `sculpt` still edits terrain).
+    let rts = camera.is_some_and(|camera| camera.control == ControlMode::Rts);
+    let apply_tool = buttons.just_pressed(MouseButton::Left) && !rts;
     let lower = buttons.just_pressed(MouseButton::Right);
     if !apply_tool && !lower {
         return;

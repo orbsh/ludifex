@@ -265,14 +265,16 @@ fn command_mode(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
     match mode {
         ControlMode::Rpg => {
             ctx.camera.viewport_lock = true;
+            ctx.camera.view_lock = false;
             let protagonist = ctx.characters.protagonist().unwrap_or(0);
             ctx.console.selected_characters = vec![protagonist];
             format!("mode = rpg (fixed protagonist {protagonist}, viewport_lock on)")
         }
         ControlMode::Rts => {
             ctx.camera.viewport_lock = false;
+            ctx.camera.view_lock = true;
             format!(
-                "mode = rts (free camera viewport, {} characters selectable)",
+                "mode = rts (free camera viewport, view_lock on, {} characters selectable)",
                 ctx.characters.characters.len()
             )
         }
