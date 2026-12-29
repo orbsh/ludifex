@@ -231,8 +231,8 @@ fn spawn_console_ui(mut commands: Commands) {
 fn sync_console_ui(
     console: Res<LudifexConsole>,
     mut root: Query<&mut Visibility, With<ConsoleRoot>>,
-    mut input_text: Query<&mut Text, With<ConsoleInputText>>,
-    mut output_text: Query<&mut Text, With<ConsoleOutputText>>,
+    mut input_text: Query<&mut Text, (With<ConsoleInputText>, Without<ConsoleOutputText>)>,
+    mut output_text: Query<&mut Text, (With<ConsoleOutputText>, Without<ConsoleInputText>)>,
 ) {
     for mut visibility in &mut root {
         *visibility = if console.open {
@@ -907,4 +907,19 @@ fn sync_help_overlay(
         return;
     }
     spawn_help_overlay(&mut commands, &console, &camera, &tool, &render);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn console_ui_systems_have_no_query_conflicts() {
+        let mut app = App::new();
+        app.init_resource::<LudifexConsole>();
+        app.add_systems(Startup, spawn_console_ui);
+        app.add_systems(Update, sync_console_ui);
+        app.update();
+        app.update();
+    }
 }
