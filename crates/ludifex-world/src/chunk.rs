@@ -11,7 +11,9 @@ use crate::tree::{Transform, TreeId};
 pub const FOLD_AFTER: usize = 32;
 
 /// Identifier of one terrain chunk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct ChunkId(pub u64);
 
 /// One recorded change to a chunk: the tree and the node it appended or

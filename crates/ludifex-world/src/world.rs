@@ -48,6 +48,10 @@ pub enum WorldError {
     TargetHasNoNode(TargetId),
     #[error("target {0:?} cannot be sampled")]
     UnsampledTarget(TargetId),
+    #[error("chunk {0:?} has no voxel content")]
+    UnknownVoxelChunk(ChunkId),
+    #[error("voxel {at:?} is outside chunk {chunk:?}")]
+    VoxelOutOfBounds { chunk: ChunkId, at: [i32; 3] },
     #[error("target {target:?} has no anchor named {anchor:?}")]
     UnknownAnchor { target: TargetId, anchor: String },
     #[error("node {0:?} is not an instance")]
@@ -326,6 +330,20 @@ impl World {
     /// Every command applied so far, in order. Folding a chunk never touches it.
     pub fn journal(&self) -> &[Envelope] {
         &self.journal
+    }
+
+    /// Replays saved envelopes through the same authority and command path.
+    /// Used to rebuild a world from the okm store journal.
+    pub fn replay(
+        &mut self,
+        envelopes: impl IntoIterator<Item = Envelope>,
+    ) -> Result<usize, WorldError> {
+        let mut count = 0;
+        for envelope in envelopes {
+            crate::authority::apply_from(self, envelope.issuer, envelope.command)?;
+            count += 1;
+        }
+        Ok(count)
     }
 
     /// The reference record of a placed instance.

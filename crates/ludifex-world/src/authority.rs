@@ -52,7 +52,8 @@ pub(crate) fn mutated_trees(command: &Command) -> Vec<TreeId> {
         Command::AddScope { .. }
         | Command::MoveScope { .. }
         | Command::RemoveScope { .. }
-        | Command::Act { .. } => Vec::new(),
+        | Command::Act { .. }
+        | Command::SetVoxel { .. } => Vec::new(),
     }
 }
 

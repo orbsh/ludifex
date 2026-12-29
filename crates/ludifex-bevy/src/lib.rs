@@ -35,8 +35,9 @@ use ludifex_kernel::{GeometryBackend, Mesh as KernelMesh};
 use ludifex_logic::LogicHost;
 use ludifex_op::{NodeId, Op, SubtreeHash};
 use ludifex_world::{
-    CHUNK_SIZE, ChunkId, ColliderSink, Command, CommandOutcome, Envelope, TreeId, VoxelChunk,
-    World, apply, apply_from, chunk_of_point, chunk_origin, hlod_proxy_mesh, visible_chunks,
+    CHUNK_SIZE, ChunkId, ColliderSink, Command, CommandOutcome, Envelope, ReferenceStrength,
+    Region, TargetId, Transform as LudifexTransform, TreeId, VoxelChunk, World, apply, apply_from,
+    chunk_of_point, chunk_origin, hlod_proxy_mesh, visible_chunks,
 };
 
 /// A tree of the ludifex world attached to this entity.
@@ -150,6 +151,57 @@ pub struct StreamedChunk {
     pub chunk: ChunkId,
     pub tier: ChunkLodTier,
     pub version: u64,
+}
+
+/// First-person fly controller state on a camera/player entity.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct LudifexPlayer {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub speed: f32,
+}
+
+impl Default for LudifexPlayer {
+    fn default() -> Self {
+        Self {
+            yaw: 0.0,
+            pitch: 0.0,
+            speed: 8.0,
+        }
+    }
+}
+
+/// Input for the player controller. `move_axis` is local `[right, up, forward]`;
+/// `look_delta` is `[yaw, pitch]` radians. `delta_seconds` is the fallback step
+/// when no Bevy `Time` resource is present (headless tests).
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
+pub struct PlayerInput {
+    pub move_axis: [f32; 3],
+    pub look_delta: [f32; 2],
+    pub delta_seconds: f32,
+}
+
+/// Gameplay tool messages translated into world commands.
+#[derive(Message, Debug, Clone)]
+pub enum LudifexTool {
+    Place {
+        tree: TreeId,
+        item: TreeId,
+        target: TargetId,
+        anchor: String,
+        transform: LudifexTransform,
+        strength: ReferenceStrength,
+    },
+    Cut {
+        tree: TreeId,
+        target: TargetId,
+        region: Region,
+    },
+    Voxel {
+        chunk: ChunkId,
+        at: [i32; 3],
+        solid: bool,
+    },
 }
 
 #[derive(Resource, Default)]
@@ -282,6 +334,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
         configure_kernel_schedule(app);
         app.add_message::<LudifexEdit>()
             .add_message::<LudifexPreview>()
+            .add_message::<LudifexTool>()
             .init_resource::<LudifexWorld>()
             .init_resource::<CommandOut<Envelope>>()
             .init_resource::<Assets<BevyMesh>>()
@@ -290,6 +343,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .insert_resource(LudifexLogic(Arc::clone(&self.logic)))
             .init_resource::<ChunkVisibility>()
             .init_resource::<ChunkStreaming>()
+            .init_resource::<PlayerInput>()
             .init_resource::<ChunkStreamAssets>()
             .init_resource::<SharedMeshCache>()
             .insert_resource(GpuOcclusionCulling(self.gpu_occlusion_culling))
@@ -304,10 +358,12 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .add_systems(
                 Update,
                 (
+                    drive_player,
                     sync_chunk_streaming,
                     update_chunk_visibility,
                     apply_edits::<B>,
                     apply_previews::<B>,
+                    apply_tools::<B>,
                     poll_evaluations,
                     sync_chunk_colliders,
                     install_gpu_occlusion_culling,
@@ -603,6 +659,126 @@ fn update_chunk_visibility(
         }
     }
     view.visible = visible;
+}
+
+const MAX_PITCH: f32 = 1.553_343; // 89 degrees
+
+/// Drives first-person camera/player transforms from [`PlayerInput`] and keeps
+/// the chunk visibility origin following the player.
+fn drive_player(
+    input: Res<PlayerInput>,
+    time: Option<Res<Time>>,
+    mut players: Query<(&mut Transform, &mut LudifexPlayer)>,
+    mut view: ResMut<ChunkVisibility>,
+) {
+    let dt = time.map_or(input.delta_seconds, |time| time.delta_secs());
+    for (mut transform, mut player) in &mut players {
+        player.yaw += input.look_delta[0];
+        player.pitch = (player.pitch + input.look_delta[1]).clamp(-MAX_PITCH, MAX_PITCH);
+        transform.rotation = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0);
+        let local = Vec3::new(input.move_axis[0], input.move_axis[1], -input.move_axis[2]);
+        let world = transform.rotation * local;
+        transform.translation += world * player.speed * dt;
+        view.origin = Some([
+            transform.translation.x as f64,
+            transform.translation.y as f64,
+            transform.translation.z as f64,
+        ]);
+    }
+}
+
+/// Translates gameplay tools into world commands. A cut evaluates the cut node
+/// on the async pool like an edit; voxel edits dirty the chunk for streaming
+/// and collider rebuilds; placement writes the placement record and journal.
+fn apply_tools<B: GeometryBackend + Send + Sync + 'static>(
+    mut tools: MessageReader<LudifexTool>,
+    mut world: ResMut<LudifexWorld>,
+    shared: Res<SharedEvaluator<B>>,
+    nodes: Query<(Entity, &LudifexNode)>,
+    previews: Query<Entity, With<LudifexPreview>>,
+    mut commands: Commands,
+) {
+    for tool in tools.read() {
+        let (command, tree) = match tool {
+            LudifexTool::Place {
+                tree,
+                item,
+                target,
+                anchor,
+                transform,
+                strength,
+            } => (
+                Command::Attach {
+                    tree: *tree,
+                    item: *item,
+                    target: *target,
+                    anchor: anchor.clone(),
+                    transform: *transform,
+                    strength: *strength,
+                },
+                Some(*tree),
+            ),
+            LudifexTool::Cut {
+                tree,
+                target,
+                region,
+            } => (
+                Command::CutRegion {
+                    tree: *tree,
+                    target: *target,
+                    region: *region,
+                },
+                Some(*tree),
+            ),
+            LudifexTool::Voxel { chunk, at, solid } => (
+                Command::SetVoxel {
+                    chunk: *chunk,
+                    at: *at,
+                    solid: *solid,
+                },
+                None,
+            ),
+        };
+        let outcome = match apply(&mut world.0, command) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                warn!(%error, "ludifex tool command refused");
+                continue;
+            }
+        };
+        let CommandOutcome::Cut(node) = outcome else {
+            continue;
+        };
+        for entity in &previews {
+            commands.entity(entity).despawn();
+        }
+        let Some(tree) = tree else {
+            continue;
+        };
+        let Some(tree_ref) = world.0.tree(tree) else {
+            continue;
+        };
+        let dag = tree_ref.dag().clone();
+        let hash = tree_ref.dag().node(node).map(|n| n.hash());
+        let evaluator = Arc::clone(&shared.evaluator);
+        let tolerance = shared.tolerance;
+        let task = AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(async move {
+            let mut evaluator = evaluator.lock().expect("evaluator lock");
+            evaluator
+                .mesh(&dag, node, Tessellation::Final(tolerance))
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "no mesh for this node".to_string())
+        });
+        let existing = nodes
+            .iter()
+            .find(|(_, marker)| marker.tree == tree && marker.node == node)
+            .map(|(entity, _)| entity);
+        let entity = existing.unwrap_or_else(|| commands.spawn(LudifexNode { tree, node }).id());
+        commands.entity(entity).insert(PendingEvaluation {
+            task: Some(task),
+            key: hash.map(|hash| (hash, tolerance.to_bits())),
+        });
+    }
 }
 
 /// Spawns, updates and unloads chunk entities for world voxel chunks around

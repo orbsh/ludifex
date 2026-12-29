@@ -94,6 +94,12 @@ pub enum Command {
         tags: Tags,
         module: ModuleName,
     },
+    /// Digs or places one voxel in an already loaded terrain chunk.
+    SetVoxel {
+        chunk: crate::chunk::ChunkId,
+        at: [i32; 3],
+        solid: bool,
+    },
 }
 
 /// What an applied command produced.
@@ -110,6 +116,7 @@ pub enum CommandOutcome {
     ScopeMoved(ScopeId),
     ScopeRemoved(ScopeId),
     Acted(Verdict),
+    VoxelSet(crate::chunk::ChunkId),
 }
 
 /// Applies a command as the local issuer and records it in the journal. Every
@@ -255,6 +262,23 @@ fn run(world: &mut World, cmd: Command) -> Result<CommandOutcome, WorldError> {
         Command::Act { at, tags, module } => {
             let verdict = world.authorize_action(at, &tags, &module)?;
             Ok(CommandOutcome::Acted(verdict))
+        }
+        Command::SetVoxel { chunk, at, solid } => {
+            let mut voxels = world
+                .chunk_voxels(chunk)
+                .ok_or(WorldError::UnknownVoxelChunk(chunk))?
+                .clone();
+            let (x, y, z) = (at[0], at[1], at[2]);
+            if x < 0 || y < 0 || z < 0 {
+                return Err(WorldError::VoxelOutOfBounds { chunk, at });
+            }
+            let (x, y, z) = (x as usize, y as usize, z as usize);
+            if x >= voxels.dims[0] || y >= voxels.dims[1] || z >= voxels.dims[2] {
+                return Err(WorldError::VoxelOutOfBounds { chunk, at });
+            }
+            voxels.set(x, y, z, solid);
+            world.set_chunk_voxels(chunk, voxels);
+            Ok(CommandOutcome::VoxelSet(chunk))
         }
         Command::Decorate {
             tree,

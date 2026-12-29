@@ -5,7 +5,8 @@ use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use ludifex_bevy::{
     ChunkLodTier, ChunkStreaming, ChunkVisibility, LudifexChunk, LudifexEdit, LudifexNode,
-    LudifexPlugin, LudifexPreview, LudifexSnapshot, LudifexWorld, StreamedChunk,
+    LudifexPlayer, LudifexPlugin, LudifexPreview, LudifexSnapshot, LudifexTool, LudifexWorld,
+    PlayerInput, StreamedChunk,
 };
 use ludifex_eval::Tessellation;
 use ludifex_ext::{PackId, PackManifest, PackVersion, Snapshot, VersionRange};
@@ -16,8 +17,8 @@ use ludifex_logic::LogicHost;
 use ludifex_op::{Axis, BoolOp, NodeId, Op, Plane, Primitive};
 use ludifex_world::{
     Aabb, Affordance, Affordances, ChunkId, ClientId, Command, DecorationKind, Envelope, Offer,
-    Region, RootOrigin, Scope, ScopeId, ScopeKind, Tags, TargetId, TargetKind, TreeKind, TreeMode,
-    VoxelChunk, encode_envelope, spawn_root,
+    ReferenceStrength, Region, RootOrigin, Scope, ScopeId, ScopeKind, Tags, TargetId, TargetKind,
+    Transform as LudifexTransform, TreeKind, TreeMode, VoxelChunk, encode_envelope, spawn_root,
 };
 
 #[derive(Clone)]
@@ -903,4 +904,185 @@ fn a_hidden_voxel_chunk_skips_its_collider_rebuild() {
     assert_eq!(hidden, vec![Visibility::Hidden]);
     let mut collider_query = app.world_mut().query::<(&StreamedChunk, &Collider)>();
     assert_eq!(collider_query.iter(app.world()).count(), 0);
+}
+
+#[test]
+fn a_player_input_moves_the_camera_and_updates_the_chunk_view() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let player = app
+        .world_mut()
+        .spawn((Transform::default(), LudifexPlayer::default()))
+        .id();
+    {
+        let mut input = app.world_mut().resource_mut::<PlayerInput>();
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.delta_seconds = 1.0;
+    }
+    app.update();
+    let transform = app.world().get::<Transform>(player).unwrap();
+    assert!(
+        (transform.translation - Vec3::new(0.0, 0.0, -8.0)).length() < 1e-4,
+        "forward moves along -Z at speed 8: {:?}",
+        transform.translation
+    );
+    assert_eq!(
+        app.world().resource::<ChunkVisibility>().origin,
+        Some([0.0, 0.0, -8.0])
+    );
+
+    app.world_mut().resource_mut::<PlayerInput>().look_delta = [0.0, 10.0];
+    app.update();
+    assert!(
+        app.world().get::<LudifexPlayer>(player).unwrap().pitch < 1.56,
+        "pitch is clamped near 89 degrees"
+    );
+}
+
+#[test]
+fn a_voxel_tool_digs_a_voxel_and_refreshes_the_chunk() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let chunk = ChunkId(0);
+    {
+        let mut world = app.world_mut().resource_mut::<LudifexWorld>();
+        let mut voxels = VoxelChunk::new([2, 2, 2]);
+        voxels.fill(true);
+        world.0.set_chunk_voxels(chunk, voxels);
+    }
+    {
+        let mut view = app.world_mut().resource_mut::<ChunkVisibility>();
+        view.origin = Some([0.0, 0.0, 0.0]);
+        view.radius_chunks = 4;
+        view.max_distance = 1024.0;
+    }
+    app.update();
+    app.update();
+    let before = {
+        let mut query = app.world_mut().query::<&StreamedChunk>();
+        query
+            .iter(app.world())
+            .find(|streamed| streamed.chunk == chunk)
+            .map(|streamed| streamed.version)
+            .expect("streamed chunk exists")
+    };
+    app.world_mut().write_message(LudifexTool::Voxel {
+        chunk,
+        at: [0, 0, 0],
+        solid: false,
+    });
+    app.update();
+    app.update();
+    let world = &app.world().resource::<LudifexWorld>().0;
+    assert!(!world.chunk_voxels(chunk).unwrap().is_solid(0, 0, 0));
+    assert_eq!(world.journal().len(), 1);
+    let after = {
+        let mut query = app.world_mut().query::<&StreamedChunk>();
+        query
+            .iter(app.world())
+            .find(|streamed| streamed.chunk == chunk)
+            .map(|streamed| streamed.version)
+            .expect("streamed chunk exists")
+    };
+    assert_ne!(
+        before, after,
+        "the streamed mesh version changes after a voxel edit"
+    );
+}
+
+#[test]
+fn a_cut_tool_applies_a_cut_and_evaluates_the_cut_node() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let world_tree = app.world().resource::<LudifexWorld>().0.world_tree();
+    let target = TargetId(1);
+    {
+        let mut resource = app.world_mut().resource_mut::<LudifexWorld>();
+        let world = &mut resource.0;
+        let root = spawn_root(world, world_tree, RootOrigin::WorldSeed, cube()).unwrap();
+        world.offer(Offer {
+            target,
+            kind: TargetKind::Anchor {
+                node: root,
+                name: "top".to_string(),
+            },
+            affords: Affordances::of(Affordance::Cuttable),
+            chunk: ChunkId(0),
+        });
+    }
+    app.world_mut().write_message(LudifexTool::Cut {
+        tree: world_tree,
+        target,
+        region: Region {
+            size: [1.0, 1.0, 1.0],
+        },
+    });
+    for _ in 0..2000 {
+        app.update();
+        let mut query = app.world_mut().query::<(&LudifexNode, &Mesh3d)>();
+        if query
+            .iter(app.world())
+            .any(|(node, _)| node.tree == world_tree && node.node == NodeId(2))
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let world = &app.world().resource::<LudifexWorld>().0;
+    assert_eq!(world.journal().len(), 1);
+    assert!(
+        world
+            .tree(world_tree)
+            .unwrap()
+            .dag()
+            .node(NodeId(2))
+            .is_some()
+    );
+    let mut query = app.world_mut().query::<(&LudifexNode, &Mesh3d)>();
+    assert!(
+        query
+            .iter(app.world())
+            .any(|(node, _)| node.tree == world_tree && node.node == NodeId(2))
+    );
+}
+
+#[test]
+fn a_place_tool_attaches_an_item_at_an_anchor() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let (world_tree, item_tree, target) = {
+        let mut resource = app.world_mut().resource_mut::<LudifexWorld>();
+        let world = &mut resource.0;
+        let world_tree = world.world_tree();
+        let item_tree = world.create_tree(TreeKind::Item, TreeMode::Author);
+        spawn_root(world, item_tree, RootOrigin::Author, cube()).unwrap();
+        let root = spawn_root(world, world_tree, RootOrigin::WorldSeed, cube()).unwrap();
+        let target = TargetId(1);
+        world.offer(Offer {
+            target,
+            kind: TargetKind::Anchor {
+                node: root,
+                name: "top".to_string(),
+            },
+            affords: Affordances::of(Affordance::Attachable),
+            chunk: ChunkId(0),
+        });
+        (world_tree, item_tree, target)
+    };
+    app.world_mut().write_message(LudifexTool::Place {
+        tree: world_tree,
+        item: item_tree,
+        target,
+        anchor: "top".to_string(),
+        transform: LudifexTransform::at([1.0, 2.0, 3.0]),
+        strength: ReferenceStrength::Strong,
+    });
+    app.update();
+    let world = &app.world().resource::<LudifexWorld>().0;
+    assert_eq!(world.journal().len(), 1);
+    let placement = world
+        .placement(world_tree, NodeId(1))
+        .expect("placement record");
+    assert_eq!(placement.target, target);
+    assert_eq!(placement.anchor, "top");
 }
