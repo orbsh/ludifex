@@ -23,6 +23,9 @@ use avian3d::prelude::Collider;
 use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::ecs::system::SystemParam;
+use bevy::input::ButtonInput;
+use bevy::input::keyboard::KeyCode;
+use bevy::input::mouse::{MouseButton, MouseMotion};
 use bevy::log::warn;
 use bevy::mesh::{Indices, Mesh as BevyMesh, Mesh3d, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
@@ -179,6 +182,38 @@ pub struct PlayerInput {
     pub move_axis: [f32; 3],
     pub look_delta: [f32; 2],
     pub delta_seconds: f32,
+}
+
+/// Keyboard and mouse bindings for the player controller and voxel tools.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct LudifexInputMap {
+    pub forward: KeyCode,
+    pub back: KeyCode,
+    pub left: KeyCode,
+    pub right: KeyCode,
+    pub up: KeyCode,
+    pub down: KeyCode,
+    pub dig: MouseButton,
+    pub place: MouseButton,
+    pub sensitivity: f32,
+    pub reach: f64,
+}
+
+impl Default for LudifexInputMap {
+    fn default() -> Self {
+        Self {
+            forward: KeyCode::KeyW,
+            back: KeyCode::KeyS,
+            left: KeyCode::KeyA,
+            right: KeyCode::KeyD,
+            up: KeyCode::Space,
+            down: KeyCode::ShiftLeft,
+            dig: MouseButton::Left,
+            place: MouseButton::Right,
+            sensitivity: 0.002,
+            reach: 8.0,
+        }
+    }
 }
 
 /// Optional terrain generator installed by `LudifexPlugin::with_terrain`.
@@ -346,6 +381,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
         app.add_message::<LudifexEdit>()
             .add_message::<LudifexPreview>()
             .add_message::<LudifexTool>()
+            .add_message::<MouseMotion>()
             .init_resource::<LudifexWorld>()
             .init_resource::<CommandOut<Envelope>>()
             .init_resource::<Assets<BevyMesh>>()
@@ -355,6 +391,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<ChunkVisibility>()
             .init_resource::<ChunkStreaming>()
             .init_resource::<PlayerInput>()
+            .init_resource::<LudifexInputMap>()
             .insert_resource(WorldTerrain(self.terrain))
             .init_resource::<ChunkStreamAssets>()
             .init_resource::<SharedMeshCache>()
@@ -370,7 +407,9 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .add_systems(
                 Update,
                 (
+                    read_keyboard_mouse,
                     drive_player,
+                    apply_voxel_picking,
                     generate_terrain_around_view,
                     sync_chunk_streaming,
                     update_chunk_visibility,
@@ -687,6 +726,116 @@ fn generate_terrain_around_view(
     };
     let origin_chunk = chunk_of_point(origin);
     generator.ensure_around(&mut world.0, origin_chunk, streaming.load_radius_chunks);
+}
+
+/// Reads keyboard movement and mouse look into [`PlayerInput`].
+fn read_keyboard_mouse(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    mut motion: MessageReader<MouseMotion>,
+    map: Res<LudifexInputMap>,
+    mut input: ResMut<PlayerInput>,
+) {
+    let motions: Vec<MouseMotion> = motion.read().copied().collect();
+    if keys.is_none() && motions.is_empty() {
+        // Headless tests and direct callers drive `PlayerInput` themselves.
+        return;
+    }
+    let mut axis = [0.0f32; 3];
+    if let Some(keys) = keys {
+        if keys.pressed(map.forward) {
+            axis[2] += 1.0;
+        }
+        if keys.pressed(map.back) {
+            axis[2] -= 1.0;
+        }
+        if keys.pressed(map.right) {
+            axis[0] += 1.0;
+        }
+        if keys.pressed(map.left) {
+            axis[0] -= 1.0;
+        }
+        if keys.pressed(map.up) {
+            axis[1] += 1.0;
+        }
+        if keys.pressed(map.down) {
+            axis[1] -= 1.0;
+        }
+    }
+    let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    if length > 1.0 {
+        for value in &mut axis {
+            *value /= length;
+        }
+    }
+    let mut look = [0.0f32; 2];
+    for motion in motions {
+        look[0] += motion.delta.x * map.sensitivity;
+        look[1] -= motion.delta.y * map.sensitivity;
+    }
+    input.move_axis = axis;
+    input.look_delta = look;
+}
+
+/// Left click digs the picked voxel, right click places a voxel on the face
+/// next to the picked voxel. The ray starts at the player transform.
+fn apply_voxel_picking(
+    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    map: Res<LudifexInputMap>,
+    players: Query<&Transform, With<LudifexPlayer>>,
+    mut world: ResMut<LudifexWorld>,
+) {
+    let Some(buttons) = buttons else {
+        return;
+    };
+    let dig = buttons.just_pressed(map.dig);
+    let place = buttons.just_pressed(map.place);
+    if !dig && !place {
+        return;
+    }
+    let Some(transform) = players.iter().next() else {
+        return;
+    };
+    let origin = [
+        transform.translation.x as f64,
+        transform.translation.y as f64,
+        transform.translation.z as f64,
+    ];
+    let forward = transform.rotation * Vec3::NEG_Z;
+    let direction = [forward.x as f64, forward.y as f64, forward.z as f64];
+    let Some(hit) = world.0.raycast_voxel(origin, direction, map.reach) else {
+        return;
+    };
+    if dig {
+        if let Err(error) = apply(
+            &mut world.0,
+            Command::SetVoxel {
+                chunk: hit.chunk,
+                at: hit.at,
+                solid: false,
+            },
+        ) {
+            warn!(%error, "ludifex dig refused");
+        }
+    } else if place && hit.normal != [0, 0, 0] {
+        let adjacent = [
+            hit.world[0] + i64::from(hit.normal[0]),
+            hit.world[1] + i64::from(hit.normal[1]),
+            hit.world[2] + i64::from(hit.normal[2]),
+        ];
+        let Some((chunk, at)) = world.0.voxel_location(adjacent) else {
+            return;
+        };
+        if let Err(error) = apply(
+            &mut world.0,
+            Command::SetVoxel {
+                chunk,
+                at,
+                solid: true,
+            },
+        ) {
+            warn!(%error, "ludifex place refused");
+        }
+    }
 }
 
 const MAX_PITCH: f32 = 1.553_343; // 89 degrees

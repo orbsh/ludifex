@@ -17,6 +17,7 @@ mod command;
 mod conduit;
 mod envelope;
 mod naming;
+mod pick;
 mod reaction;
 mod root;
 mod sampling;
@@ -41,6 +42,7 @@ pub use envelope::{
     encode_envelope,
 };
 pub use naming::{terrain_chunk_from_name, terrain_chunk_name};
+pub use pick::VoxelHit;
 pub use reaction::{EvaluationPoint, Modifier, Reaction, ReactionTable, Rule, Verdict};
 pub use root::{BlueprintId, MaterialId, Recipe, RootOrigin, SpawnRefusal, spawn_root};
 pub use sampling::{

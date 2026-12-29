@@ -1,5 +1,8 @@
 use avian3d::prelude::Collider;
 use bevy::asset::RenderAssetUsages;
+use bevy::input::ButtonInput;
+use bevy::input::keyboard::KeyCode;
+use bevy::input::mouse::{MouseButton, MouseMotion};
 use bevy::mesh::{Mesh as BevyMesh, Mesh3d, PrimitiveTopology};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
@@ -1146,5 +1149,78 @@ fn terrain_generation_streams_chunks_around_the_camera() {
                 .is_solid(0, y as usize, 0)
         );
         assert_eq!(world.voxel_chunks().count(), 9);
+    }
+}
+
+#[test]
+fn keyboard_and_mouse_drive_the_player() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let player = app
+        .world_mut()
+        .spawn((Transform::default(), LudifexPlayer::default()))
+        .id();
+    app.insert_resource(ButtonInput::<KeyCode>::default());
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyW);
+    app.world_mut().resource_mut::<PlayerInput>().delta_seconds = 1.0;
+    app.update();
+    let transform = app.world().get::<Transform>(player).unwrap();
+    assert!(
+        (transform.translation - Vec3::new(0.0, 0.0, -8.0)).length() < 1e-4,
+        "W moves forward along -Z: {:?}",
+        transform.translation
+    );
+
+    app.world_mut().write_message(MouseMotion {
+        delta: Vec2::new(50.0, 0.0),
+    });
+    app.update();
+    let player = app.world().get::<LudifexPlayer>(player).unwrap();
+    assert!((player.yaw - 0.1).abs() < 1e-4, "yaw {}", player.yaw);
+    assert_eq!(app.world().resource::<PlayerInput>().look_delta, [0.1, 0.0]);
+}
+
+#[test]
+fn mouse_click_digs_and_places_voxels() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let chunk = ChunkId(0);
+    {
+        let mut world = app.world_mut().resource_mut::<LudifexWorld>();
+        let mut voxels = VoxelChunk::new([2, 2, 2]);
+        voxels.fill(true);
+        world.0.set_chunk_voxels(chunk, voxels);
+    }
+    app.world_mut().spawn((
+        Transform::from_xyz(-2.0, 0.5, 0.5),
+        LudifexPlayer {
+            yaw: -std::f32::consts::FRAC_PI_2,
+            pitch: 0.0,
+            speed: 8.0,
+        },
+    ));
+    app.insert_resource(ButtonInput::<MouseButton>::default());
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.update();
+    {
+        let world = &app.world().resource::<LudifexWorld>().0;
+        assert!(!world.chunk_voxels(chunk).unwrap().is_solid(0, 0, 0));
+        assert_eq!(world.journal().len(), 1);
+    }
+
+    {
+        let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        buttons.clear();
+        buttons.press(MouseButton::Right);
+    }
+    app.update();
+    {
+        let world = &app.world().resource::<LudifexWorld>().0;
+        assert!(world.chunk_voxels(chunk).unwrap().is_solid(0, 0, 0));
+        assert_eq!(world.journal().len(), 2);
     }
 }
