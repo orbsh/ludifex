@@ -21,6 +21,7 @@ mod reaction;
 mod root;
 mod sampling;
 mod scope;
+mod terrain;
 mod tree;
 mod visibility;
 mod voxel;
@@ -42,8 +43,12 @@ pub use envelope::{
 pub use naming::{terrain_chunk_from_name, terrain_chunk_name};
 pub use reaction::{EvaluationPoint, Modifier, Reaction, ReactionTable, Rule, Verdict};
 pub use root::{BlueprintId, MaterialId, Recipe, RootOrigin, SpawnRefusal, spawn_root};
-pub use sampling::{CHUNK_SIZE, TargetSample, chunk_of_point, chunk_origin, offset_2d};
+pub use sampling::{
+    CHUNK_SIZE, TargetSample, chunk_coords, chunk_from_coords, chunk_of_point, chunk_origin,
+    offset_2d,
+};
 pub use scope::{Aabb, ModuleName, Scope, ScopeId, ScopeKind, Tag, Tags};
+pub use terrain::TerrainGenerator;
 pub use tree::{Anchor, Forest, Transform, Tree, TreeId, TreeKind, TreeMode};
 pub use visibility::visible_chunks;
 pub use voxel::{VoxelChunk, hlod_proxy_mesh};

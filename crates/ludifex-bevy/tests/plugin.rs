@@ -18,7 +18,8 @@ use ludifex_op::{Axis, BoolOp, NodeId, Op, Plane, Primitive};
 use ludifex_world::{
     Aabb, Affordance, Affordances, ChunkId, ClientId, Command, DecorationKind, Envelope, Offer,
     ReferenceStrength, Region, RootOrigin, Scope, ScopeId, ScopeKind, Tags, TargetId, TargetKind,
-    Transform as LudifexTransform, TreeKind, TreeMode, VoxelChunk, encode_envelope, spawn_root,
+    TerrainGenerator, Transform as LudifexTransform, TreeKind, TreeMode, VoxelChunk,
+    encode_envelope, spawn_root,
 };
 
 #[derive(Clone)]
@@ -1085,4 +1086,65 @@ fn a_place_tool_attaches_an_item_at_an_anchor() {
         .expect("placement record");
     assert_eq!(placement.target, target);
     assert_eq!(placement.anchor, "top");
+}
+
+#[test]
+fn terrain_generation_streams_chunks_around_the_camera() {
+    let generator = TerrainGenerator::new(11);
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend).with_terrain(generator));
+    {
+        let mut streaming = app.world_mut().resource_mut::<ChunkStreaming>();
+        streaming.load_radius_chunks = 1;
+        streaming.lod_distance = 1024.0;
+        streaming.unload_distance = 1024.0;
+    }
+    {
+        let mut view = app.world_mut().resource_mut::<ChunkVisibility>();
+        view.origin = Some([0.0, 0.0, 0.0]);
+        view.radius_chunks = 1;
+        view.max_distance = 1024.0;
+    }
+    app.update();
+    app.update();
+    app.update();
+
+    {
+        let world = &app.world().resource::<LudifexWorld>().0;
+        assert_eq!(world.voxel_chunks().count(), 9);
+        assert!(world.chunk_voxels(ChunkId(0)).is_some());
+    }
+    let mut query = app.world_mut().query::<(&StreamedChunk, &Mesh3d)>();
+    let streamed: Vec<_> = query
+        .iter(app.world())
+        .map(|(chunk, mesh)| (chunk.chunk, mesh.0.clone()))
+        .collect();
+    assert_eq!(streamed.len(), 9);
+    let meshes = app.world().resource::<Assets<BevyMesh>>();
+    assert!(
+        streamed.iter().any(|(chunk, handle)| *chunk == ChunkId(0)
+            && triangle_count(meshes.get(handle).expect("mesh")) > 0),
+        "generated terrain chunk has a mesh"
+    );
+
+    // A voxel dig is not overwritten by the next terrain pass.
+    let height = generator.height_at(0, 0);
+    let y = height.saturating_sub(1) as i32;
+    app.world_mut().write_message(LudifexTool::Voxel {
+        chunk: ChunkId(0),
+        at: [0, y, 0],
+        solid: false,
+    });
+    app.update();
+    app.update();
+    {
+        let world = &app.world().resource::<LudifexWorld>().0;
+        assert!(
+            !world
+                .chunk_voxels(ChunkId(0))
+                .unwrap()
+                .is_solid(0, y as usize, 0)
+        );
+        assert_eq!(world.voxel_chunks().count(), 9);
+    }
 }

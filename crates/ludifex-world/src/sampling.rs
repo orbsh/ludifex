@@ -40,11 +40,26 @@ pub fn offset_2d(sample: &TargetSample, offset: [f64; 2]) -> [f64; 3] {
     ]
 }
 
+/// Signed 32-bit grid coordinates of a chunk.
+pub fn chunk_coords(chunk: ChunkId) -> (i32, i32) {
+    ((chunk.0 as u32) as i32, ((chunk.0 >> 32) as u32) as i32)
+}
+
+/// Builds a chunk id from signed 32-bit grid coordinates.
+pub fn chunk_from_coords(x: i32, z: i32) -> ChunkId {
+    chunk_id_from_i64(x as i64, z as i64)
+}
+
+fn chunk_id_from_i64(x: i64, z: i64) -> ChunkId {
+    let x = (x as i32 as u32) as u64;
+    let z = (z as i32 as u32) as u64;
+    ChunkId(x | (z << 32))
+}
+
 /// The world-space origin of a chunk.
 pub fn chunk_origin(chunk: ChunkId) -> [f64; 3] {
-    let x = (chunk.0 as u32) as i32 as f64;
-    let z = ((chunk.0 >> 32) as u32) as i32 as f64;
-    [x * CHUNK_SIZE, 0.0, z * CHUNK_SIZE]
+    let (x, z) = chunk_coords(chunk);
+    [x as f64 * CHUNK_SIZE, 0.0, z as f64 * CHUNK_SIZE]
 }
 
 /// The chunk containing a world-space point.

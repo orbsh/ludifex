@@ -36,8 +36,8 @@ use ludifex_logic::LogicHost;
 use ludifex_op::{NodeId, Op, SubtreeHash};
 use ludifex_world::{
     CHUNK_SIZE, ChunkId, ColliderSink, Command, CommandOutcome, Envelope, ReferenceStrength,
-    Region, TargetId, Transform as LudifexTransform, TreeId, VoxelChunk, World, apply, apply_from,
-    chunk_of_point, chunk_origin, hlod_proxy_mesh, visible_chunks,
+    Region, TargetId, TerrainGenerator, Transform as LudifexTransform, TreeId, VoxelChunk, World,
+    apply, apply_from, chunk_of_point, chunk_origin, hlod_proxy_mesh, visible_chunks,
 };
 
 /// A tree of the ludifex world attached to this entity.
@@ -181,6 +181,10 @@ pub struct PlayerInput {
     pub delta_seconds: f32,
 }
 
+/// Optional terrain generator installed by `LudifexPlugin::with_terrain`.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct WorldTerrain(pub Option<TerrainGenerator>);
+
 /// Gameplay tool messages translated into world commands.
 #[derive(Message, Debug, Clone)]
 pub enum LudifexTool {
@@ -293,6 +297,7 @@ pub struct LudifexPlugin<B: GeometryBackend + Clone + Send + Sync + 'static> {
     tolerance: f64,
     lod: LodPolicy,
     gpu_occlusion_culling: bool,
+    terrain: Option<TerrainGenerator>,
     logic: Arc<Mutex<LogicHost>>,
 }
 
@@ -303,6 +308,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> LudifexPlugin<B> {
             tolerance: 0.01,
             lod: LodPolicy::new(32.0, 0.01),
             gpu_occlusion_culling: false,
+            terrain: None,
             logic: Arc::new(Mutex::new(LogicHost::new())),
         }
     }
@@ -320,6 +326,11 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> LudifexPlugin<B> {
 
     pub fn with_gpu_occlusion_culling(mut self, enabled: bool) -> Self {
         self.gpu_occlusion_culling = enabled;
+        self
+    }
+
+    pub fn with_terrain(mut self, terrain: TerrainGenerator) -> Self {
+        self.terrain = Some(terrain);
         self
     }
 
@@ -344,6 +355,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<ChunkVisibility>()
             .init_resource::<ChunkStreaming>()
             .init_resource::<PlayerInput>()
+            .insert_resource(WorldTerrain(self.terrain))
             .init_resource::<ChunkStreamAssets>()
             .init_resource::<SharedMeshCache>()
             .insert_resource(GpuOcclusionCulling(self.gpu_occlusion_culling))
@@ -359,6 +371,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
                 Update,
                 (
                     drive_player,
+                    generate_terrain_around_view,
                     sync_chunk_streaming,
                     update_chunk_visibility,
                     apply_edits::<B>,
@@ -661,6 +674,21 @@ fn update_chunk_visibility(
     view.visible = visible;
 }
 
+/// Generates terrain chunks around the view origin when a terrain generator
+/// is installed; existing chunks (including player edits) are left untouched.
+fn generate_terrain_around_view(
+    mut world: ResMut<LudifexWorld>,
+    view: Res<ChunkVisibility>,
+    streaming: Res<ChunkStreaming>,
+    terrain: Res<WorldTerrain>,
+) {
+    let (Some(generator), Some(origin)) = (terrain.0, view.origin) else {
+        return;
+    };
+    let origin_chunk = chunk_of_point(origin);
+    generator.ensure_around(&mut world.0, origin_chunk, streaming.load_radius_chunks);
+}
+
 const MAX_PITCH: f32 = 1.553_343; // 89 degrees
 
 /// Drives first-person camera/player transforms from [`PlayerInput`] and keeps
@@ -893,10 +921,15 @@ fn sync_chunk_colliders(
     streaming: Res<ChunkStreaming>,
     chunks: Query<(Entity, &LudifexChunk)>,
 ) {
-    let meshes: BTreeMap<ChunkId, KernelMesh> = world
-        .0
-        .voxel_chunks()
-        .map(|(chunk, voxels)| (chunk, voxels.greedy_mesh(streaming.voxel_size)))
+    let dirty = world.0.dirty_chunks();
+    let meshes: BTreeMap<ChunkId, KernelMesh> = dirty
+        .iter()
+        .filter_map(|&chunk| {
+            world
+                .0
+                .chunk_voxels(chunk)
+                .map(|voxels| (chunk, voxels.greedy_mesh(streaming.voxel_size)))
+        })
         .collect();
     let mut rebuilt = RebuiltChunks::default();
     world.0.rebuild_dirty_if(

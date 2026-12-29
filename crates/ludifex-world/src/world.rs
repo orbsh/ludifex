@@ -370,6 +370,11 @@ impl World {
         self.journal.push(Envelope { issuer, command });
     }
 
+    /// Chunks marked dirty since the last collider/mesh rebuild pass.
+    pub fn dirty_chunks(&self) -> Vec<ChunkId> {
+        self.dirty.iter().copied().collect()
+    }
+
     /// Stores a chunk's voxel content and marks the chunk dirty for mesh and
     /// collider rebuilds. Does not write the journal.
     pub fn set_chunk_voxels(&mut self, chunk: ChunkId, voxels: VoxelChunk) {
