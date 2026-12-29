@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）与 Phase 23（可拖动/缩放/旋转视口框）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）、Phase 23（可拖动/缩放/旋转视口框）与 Phase 24（地形绕序修复与程序化低多边体模型）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -477,6 +477,17 @@ Commit: `feat(app): wheel zoom, free viewport controls and compact crosshair HUD
 - [x] 23.4 测试：app 8（框命中/旋转映射测试及原有 HUD/rig/pick 测试）；bevy console 8，plugin 27（移除平移测试）；gate 全绿。
 Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
 Commit: `feat(app): movable render-to-texture viewport frame`。
+
+
+## Phase 24 —— 地形绕序修复与程序化低多边体模型 — 已落地 2026-12-29
+
+- [x] 24.1 修 `HeightMap::chunk_mesh` 第二个地形/水面三角形绕序（`[p1,p3,p2]`、`[base+1,base+3,base+2]`）：所有面朝 +Y，不再出现被背面剔除的半透明半块/法线抵消；回归测试 `terrain_mesh_triangles_all_face_upward`（world heightmap 6）。
+- [x] 24.2 `lowpoly.rs`：平面着色 `FlatMesh`（复制顶点、逐面外指法线）、确定性 splitmix64 抖动；参数化 `LimbParams`/`TreeParams`；最终形状不用规则基本体。
+- [x] 24.3 植被：树 = 树干 + 树冠（阔叶/柳树的变形低模叶团簇，针叶的不规则堆叠锥层），芦苇/蕨/花/草丛程序化叶片/茎/花瓣；每类两个种子变体；树皮/茎/树冠材质；实例按哈希选变体、站地面、统一缩放。
+- [x] 24.4 角色：同一套生成器输出程序化低模身体/手臂/头/帽；选择圆盘保留为指示件。
+- [x] 24.5 测试：app 10（`plant_variants_are_nonempty_flat_shaded_meshes`、`flat_mesh_orients_faces_by_hint_and_parameters_change_shape`），world heightmap 6，bevy console 8，plugin 27；gate 全绿。
+Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
+Commit: `fix(world): terrain winding; feat(app): procedural low-poly models`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

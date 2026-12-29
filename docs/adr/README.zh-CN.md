@@ -12,6 +12,7 @@
 | [0004](0004-evaluation-cache-retention.zh-CN.md) | 求值、缓存、失效与保留 | Accepted 2026-12-16 |
 | [0005](0005-kernel-op-set-and-backend-seam.zh-CN.md) | 内核 op 集合与几何后端缝 | Accepted 2026-12-16（2026-12-28 修订） |
 | [0006](0006-module-extension-architecture-on-bevy.zh-CN.md) | 基于 Bevy 的模块扩展架构 | Accepted 2026-12-19（2026-12-21 修订） |
+| [0016](0016-terrain-normals-and-lowpoly-models.zh-CN.md) | 地形绕序修复与程序化低多边体模型 | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.zh-CN.md) | 可拖动、可缩放、可旋转的离屏渲染视口框 | Accepted 2026-12-29 |
 | [0014](0014-zoom-free-viewport-and-hud-polish.zh-CN.md) | 滚轮缩放、自由视口操作与紧凑准星 HUD | Accepted 2026-12-29 |
 | [0013](0013-lock-hotkeys-and-hud.zh-CN.md) | 统一 F 键锁定热键、上帝/游戏模式规则与锁定 HUD | Accepted 2026-12-29 |
