@@ -19,6 +19,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
+pub mod console;
+pub use console::{
+    ConsoleContext, HelpTab, LudifexConsole, LudifexInputCapture, LudifexRenderSettings, Selection,
+    execute_console_line,
+};
+
 use avian3d::prelude::Collider;
 use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::prepass::DepthPrepass;
@@ -35,7 +41,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, block_on};
 use ludifex_eval::{Evaluator, LodPolicy, Tessellation};
 use ludifex_ext::{CommandOut, LudifexSet, Snapshot, Tick, configure_kernel_schedule};
 use ludifex_kernel::{GeometryBackend, Mesh as KernelMesh};
-use ludifex_logic::LogicHost;
+use ludifex_logic::{LogicHost, ProcessLogicHost};
 use ludifex_op::{NodeId, Op, SubtreeHash};
 use ludifex_world::{
     CHUNK_SIZE, ChunkId, ColliderSink, Command, CommandOutcome, Envelope, ReferenceStrength,
@@ -81,6 +87,10 @@ pub struct LudifexSnapshot {
 /// after the plugin is added, through this handle.
 #[derive(Resource, Clone)]
 pub struct LudifexLogic(pub Arc<Mutex<LogicHost>>);
+
+/// The installed induction-style resident stdio child host.
+#[derive(Resource, Clone)]
+pub struct LudifexProcessLogic(pub Arc<Mutex<ProcessLogicHost>>);
 
 /// The chunk visibility pass state. `origin = None` disables chunk culling
 /// (every chunk is visible); when an origin is set, the visible set is the
@@ -403,6 +413,7 @@ pub struct LudifexPlugin<B: GeometryBackend + Clone + Send + Sync + 'static> {
     gpu_occlusion_culling: bool,
     terrain: Option<TerrainGenerator>,
     logic: Arc<Mutex<LogicHost>>,
+    process_logic: Option<Arc<Mutex<ProcessLogicHost>>>,
 }
 
 impl<B: GeometryBackend + Clone + Send + Sync + 'static> LudifexPlugin<B> {
@@ -414,6 +425,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> LudifexPlugin<B> {
             gpu_occlusion_culling: false,
             terrain: None,
             logic: Arc::new(Mutex::new(LogicHost::new())),
+            process_logic: None,
         }
     }
 
@@ -442,11 +454,22 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> LudifexPlugin<B> {
         self.logic = Arc::new(Mutex::new(logic));
         self
     }
+
+    /// Installs an induction-style resident stdio child logic host; it is
+    /// ticked in the same Emit stage as the Wasm host and its command
+    /// envelopes go through the same authority check.
+    pub fn with_process_logic(mut self, host: ProcessLogicHost) -> Self {
+        self.process_logic = Some(Arc::new(Mutex::new(host)));
+        self
+    }
 }
 
 impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugin<B> {
     fn build(&self, app: &mut App) {
         configure_kernel_schedule(app);
+        if let Some(host) = &self.process_logic {
+            app.insert_resource(LudifexProcessLogic(Arc::clone(host)));
+        }
         app.add_message::<LudifexEdit>()
             .add_message::<LudifexPreview>()
             .add_message::<LudifexTool>()
@@ -463,6 +486,9 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<LudifexInputMap>()
             .init_resource::<LudifexCamera>()
             .init_resource::<SculptTool>()
+            .init_resource::<LudifexConsole>()
+            .init_resource::<LudifexRenderSettings>()
+            .init_resource::<LudifexInputCapture>()
             .init_resource::<HeightMapAssets>()
             .insert_resource(WorldTerrain(self.terrain))
             .init_resource::<ChunkStreamAssets>()
@@ -506,6 +532,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
 fn tick_logic(
     tick: Res<Tick>,
     logic: Res<LudifexLogic>,
+    process: Option<Res<LudifexProcessLogic>>,
     snapshot: Res<Snapshot<LudifexSnapshot>>,
     mut out: ResMut<CommandOut<Envelope>>,
 ) {
@@ -521,6 +548,20 @@ fn tick_logic(
     }
     for envelope in report.commands {
         out.emit(envelope);
+    }
+    drop(host);
+    if let Some(process) = process {
+        let Ok(mut host) = process.0.lock() else {
+            warn!("ludifex child logic host lock is poisoned");
+            return;
+        };
+        let report = host.tick(next.0, &bytes);
+        for error in &report.errors {
+            warn!(%error, "ludifex child extension error");
+        }
+        for envelope in report.commands {
+            out.emit(envelope);
+        }
     }
 }
 
@@ -818,9 +859,15 @@ fn read_keyboard_mouse(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     mut motion: MessageReader<MouseMotion>,
     map: Res<LudifexInputMap>,
+    capture: Option<Res<LudifexInputCapture>>,
     mut input: ResMut<PlayerInput>,
 ) {
     let motions: Vec<MouseMotion> = motion.read().copied().collect();
+    if capture.is_some_and(|capture| capture.0) {
+        input.move_axis = [0.0; 3];
+        input.look_delta = [0.0; 2];
+        return;
+    }
     if keys.is_none() && motions.is_empty() {
         // Headless tests and direct callers drive `PlayerInput` themselves.
         return;
@@ -865,10 +912,14 @@ fn read_keyboard_mouse(
 /// next to the picked voxel. The ray starts at the player transform.
 fn apply_voxel_picking(
     buttons: Option<Res<ButtonInput<MouseButton>>>,
+    capture: Option<Res<LudifexInputCapture>>,
     map: Res<LudifexInputMap>,
     players: Query<&Transform, With<LudifexPlayer>>,
     mut world: ResMut<LudifexWorld>,
 ) {
+    if capture.is_some_and(|capture| capture.0) {
+        return;
+    }
     let Some(buttons) = buttons else {
         return;
     };
@@ -969,7 +1020,14 @@ fn drive_player(
 }
 
 /// Keys 1-4 select Raise / Lower / Smooth / Flatten sculpt brush modes.
-fn select_sculpt_mode(keys: Option<Res<ButtonInput<KeyCode>>>, mut tool: ResMut<SculptTool>) {
+fn select_sculpt_mode(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    capture: Option<Res<LudifexInputCapture>>,
+    mut tool: ResMut<SculptTool>,
+) {
+    if capture.is_some_and(|capture| capture.0) {
+        return;
+    }
     let Some(keys) = keys else {
         return;
     };
@@ -989,10 +1047,14 @@ fn select_sculpt_mode(keys: Option<Res<ButtonInput<KeyCode>>>, mut tool: ResMut<
 /// only touch voxel chunks.
 fn apply_sculpt_picking(
     buttons: Option<Res<ButtonInput<MouseButton>>>,
+    capture: Option<Res<LudifexInputCapture>>,
     tool: Res<SculptTool>,
     players: Query<&Transform, With<LudifexPlayer>>,
     mut world: ResMut<LudifexWorld>,
 ) {
+    if capture.is_some_and(|capture| capture.0) {
+        return;
+    }
     let Some(buttons) = buttons else {
         return;
     };

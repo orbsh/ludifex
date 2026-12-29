@@ -12,4 +12,5 @@ workspace = true
 ludifex-ext = { path = "../ludifex-ext" }
 ludifex-world = { path = "../ludifex-world" }
 thiserror.workspace = true
+serde_json.workspace = true
 wasmtime = { version = "41.0.3", default-features = false, features = ["std", "runtime", "cranelift", "wat"] }

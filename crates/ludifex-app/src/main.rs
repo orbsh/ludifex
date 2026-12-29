@@ -1,17 +1,21 @@
 //! The ludifex window application: a roaming camera over the default showcase
 //! heightfield valley (mountains, carved rivers, rule-based vegetation), with
-//! sculpt brushes for terrain and a fly-mode toggle.
+//! sculpt brushes for terrain, the `?` help overlay and the `:` command console.
 //!
 //! Run with `cargo run -p ludifex-app -- [seed]`.
+
+mod ui;
 
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::mesh::Mesh as BevyMesh;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
-use bevy::window::{CursorGrabMode, CursorOptions, WindowPlugin};
-use ludifex_bevy::{CameraMode, LudifexCamera, LudifexPlayer, LudifexPlugin, LudifexWorld};
+use bevy::window::WindowPlugin;
+use ludifex_bevy::{LudifexPlayer, LudifexPlugin, LudifexWorld};
 use ludifex_kernel::MeshBackend;
+use ludifex_logic::{ChildSpec, ProcessLogicHost};
 use ludifex_world::{HeightMap, VegetationKind};
+use ui::LudifexUiPlugin;
 
 const DEFAULT_SEED: u64 = 2026;
 
@@ -29,43 +33,34 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: format!(
-                    "ludifex — seed {seed} | WASD walk, mouse look, F roam/fly, 1-4 sculpt mode, LMB sculpt / RMB lower, Esc release cursor"
+                    "ludifex — seed {seed} | WASD walk, F roam/fly, 1-4 sculpt, LMB/RMB sculpt, ? help, : command, Esc release"
                 ),
                 resolution: (1280, 720).into(),
                 ..default()
             }),
             ..default()
         }))
-        .add_plugins(LudifexPlugin::new(MeshBackend::new()).with_gpu_occlusion_culling(true))
-        .add_systems(Startup, (grab_cursor, setup_scene))
-        .add_systems(Update, (toggle_cursor_lock, toggle_camera_mode))
+        .add_plugins((
+            LudifexPlugin::new(MeshBackend::new())
+                .with_gpu_occlusion_culling(true)
+                .with_process_logic(build_process_logic()),
+            LudifexUiPlugin,
+        ))
+        .add_systems(Startup, setup_scene)
         .run();
 }
 
-fn grab_cursor(mut cursor: Single<&mut CursorOptions>) {
-    cursor.grab_mode = CursorGrabMode::Locked;
-    cursor.visible = false;
-}
-
-fn toggle_cursor_lock(keys: Res<ButtonInput<KeyCode>>, mut cursor: Single<&mut CursorOptions>) {
-    if keys.just_pressed(KeyCode::Escape) {
-        let locked = cursor.grab_mode != CursorGrabMode::None;
-        cursor.grab_mode = if locked {
-            CursorGrabMode::None
-        } else {
-            CursorGrabMode::Locked
-        };
-        cursor.visible = locked;
+/// `LUDIFEX_CHILD_EXT=/path/to/guest` installs one induction-style resident
+/// stdio logic extension; `LUDIFEX_CHILD_NAME` names it (default `child`).
+fn build_process_logic() -> ProcessLogicHost {
+    let mut host = ProcessLogicHost::new();
+    if let Ok(path) = std::env::var("LUDIFEX_CHILD_EXT") {
+        let name = std::env::var("LUDIFEX_CHILD_NAME").unwrap_or_else(|_| "child".to_string());
+        if let Err(error) = host.add(&ChildSpec::executable(name, path)) {
+            eprintln!("ludifex child extension refused: {error}");
+        }
     }
-}
-
-fn toggle_camera_mode(keys: Res<ButtonInput<KeyCode>>, mut camera: ResMut<LudifexCamera>) {
-    if keys.just_pressed(KeyCode::KeyF) {
-        camera.mode = match camera.mode {
-            CameraMode::Roam => CameraMode::Fly,
-            CameraMode::Fly => CameraMode::Roam,
-        };
-    }
+    host
 }
 
 fn setup_scene(
@@ -84,6 +79,7 @@ fn setup_scene(
 
     commands.spawn((
         Camera3d::default(),
+        IsDefaultUiCamera,
         Transform::from_xyz(spawn_x, spawn_y, spawn_z),
         LudifexPlayer {
             yaw: 0.0,

@@ -1,0 +1,505 @@
+//! Command console, config/debug selection and render settings shared by the
+//! help overlay and the `:` command line. The parser is pure and runs headless
+//! in tests; the app only forwards text lines and renders the output.
+
+use bevy::ecs::prelude::Resource;
+use ludifex_op::NodeId;
+use ludifex_world::{Command, SculptMode, TreeId, World, apply, chunk_coords, chunk_from_coords};
+
+use crate::{CameraMode, LudifexCamera, SculptTool};
+
+/// Tabs in the `?` help overlay; each config tab exposes commands as buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelpTab {
+    Keys,
+    Camera,
+    Render,
+    Sculpt,
+    Extensions,
+}
+
+impl HelpTab {
+    pub const ALL: [HelpTab; 5] = [
+        HelpTab::Keys,
+        HelpTab::Camera,
+        HelpTab::Render,
+        HelpTab::Sculpt,
+        HelpTab::Extensions,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HelpTab::Keys => "Keys",
+            HelpTab::Camera => "Camera",
+            HelpTab::Render => "Render",
+            HelpTab::Sculpt => "Sculpt",
+            HelpTab::Extensions => "Extensions",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.to_ascii_lowercase().as_str() {
+            "keys" | "keyboard" => Some(HelpTab::Keys),
+            "camera" | "view" => Some(HelpTab::Camera),
+            "render" | "renderer" | "light" => Some(HelpTab::Render),
+            "sculpt" | "terrain" | "tool" => Some(HelpTab::Sculpt),
+            "extensions" | "ext" => Some(HelpTab::Extensions),
+            _ => None,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let index = Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0);
+        Self::ALL[(index + 1) % Self::ALL.len()]
+    }
+
+    pub fn previous(self) -> Self {
+        let index = Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0);
+        Self::ALL[(index + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+}
+
+/// Debug selection: chunks, trees or nodes; used by `inspect` and future
+/// object-scoped debug commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Selection {
+    Chunk(ludifex_world::ChunkId),
+    Tree(TreeId),
+    Node { tree: TreeId, node: NodeId },
+}
+
+impl Selection {
+    pub fn label(&self) -> String {
+        match self {
+            Selection::Chunk(chunk) => {
+                let (x, z) = chunk_coords(*chunk);
+                format!("chunk <{x}, {z}>")
+            }
+            Selection::Tree(tree) => format!("tree {}", tree.0),
+            Selection::Node { tree, node } => format!("node {}/{}", tree.0, node.0),
+        }
+    }
+}
+
+/// Console and help-overlay state. `revision` bumps on accepted command lines
+/// and UI actions, not on typing, so the view rebuilds on changes only.
+#[derive(Resource, Debug, Clone)]
+pub struct LudifexConsole {
+    pub open: bool,
+    pub input: String,
+    pub output: Vec<String>,
+    pub help_open: bool,
+    pub tab: HelpTab,
+    pub selected: Option<Selection>,
+    pub revision: u64,
+}
+
+impl Default for LudifexConsole {
+    fn default() -> Self {
+        Self {
+            open: false,
+            input: String::new(),
+            output: vec![
+                "command console: type a command and press Enter; `help` lists commands"
+                    .to_string(),
+            ],
+            help_open: false,
+            tab: HelpTab::Keys,
+            selected: None,
+            revision: 0,
+        }
+    }
+}
+
+impl LudifexConsole {
+    pub fn log(&mut self, line: impl Into<String>) {
+        self.output.push(line.into());
+        if self.output.len() > 120 {
+            let drop = self.output.len() - 120;
+            self.output.drain(0..drop);
+        }
+    }
+
+    pub fn tail(&self, count: usize) -> Vec<String> {
+        let start = self.output.len().saturating_sub(count);
+        self.output[start..].to_vec()
+    }
+}
+
+/// Rendering knobs editable from the console and the Render config tab.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct LudifexRenderSettings {
+    pub sun_illuminance: f32,
+    pub ambient_brightness: f32,
+    pub fog_start: f32,
+    pub fog_end: f32,
+}
+
+impl Default for LudifexRenderSettings {
+    fn default() -> Self {
+        Self {
+            sun_illuminance: 6_500.0,
+            ambient_brightness: 120.0,
+            fog_start: 64.0,
+            fog_end: 160.0,
+        }
+    }
+}
+
+/// When true the world input readers (movement, sculpt keys, picking) ignore
+/// keys and buttons because a UI surface owns the input.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LudifexInputCapture(pub bool);
+
+/// Everything a console line can read or mutate.
+pub struct ConsoleContext<'a> {
+    pub world: &'a mut World,
+    pub camera: &'a mut LudifexCamera,
+    pub tool: &'a mut SculptTool,
+    pub render: &'a mut LudifexRenderSettings,
+    pub console: &'a mut LudifexConsole,
+}
+
+const HELP_TEXT: &str = "commands: help | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select clear | inspect | camera mode roam|fly | camera eye <h> | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
+
+/// Executes one command line, logs the echo and reply to the console and
+/// returns the reply. Empty lines do nothing.
+pub fn execute_console_line(ctx: &mut ConsoleContext<'_>, line: &str) -> String {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let reply = dispatch(ctx, trimmed);
+    ctx.console.output.push(format!("> {trimmed}"));
+    if !reply.is_empty() {
+        ctx.console.log(reply.clone());
+    }
+    if ctx.console.output.len() > 120 {
+        let drop = ctx.console.output.len() - 120;
+        ctx.console.output.drain(0..drop);
+    }
+    ctx.console.revision = ctx.console.revision.wrapping_add(1);
+    reply
+}
+
+fn dispatch(ctx: &mut ConsoleContext<'_>, line: &str) -> String {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    match parts.first().copied().unwrap_or("") {
+        "help" | "?" => HELP_TEXT.to_string(),
+        "clear" => {
+            ctx.console.output.clear();
+            String::new()
+        }
+        "ext" | "extensions" => {
+            "logic extensions: wasm (built-in sandboxed host, fuel-limited) + induction-style resident stdio child (ProcessLogicHost); both read the snapshot and emit command envelopes on the command bus".to_string()
+        }
+        "select" => command_select(ctx, &parts[1..]),
+        "inspect" => command_inspect(ctx),
+        "camera" => command_camera(ctx, &parts[1..]),
+        "tool" => command_tool(ctx, &parts[1..]),
+        "sculpt" => command_sculpt(ctx, &parts[1..]),
+        "sun" => {
+            let Some(value) = parse_f32(parts.get(1)) else {
+                return "usage: sun <illuminance>".to_string();
+            };
+            ctx.render.sun_illuminance = value.clamp(100.0, 30_000.0);
+            format!("sun illuminance = {}", ctx.render.sun_illuminance)
+        }
+        "ambient" => {
+            let Some(value) = parse_f32(parts.get(1)) else {
+                return "usage: ambient <brightness>".to_string();
+            };
+            ctx.render.ambient_brightness = value.clamp(0.0, 2_000.0);
+            format!("ambient brightness = {}", ctx.render.ambient_brightness)
+        }
+        "fog" => {
+            let (Some(start), Some(end)) = (parse_f32(parts.get(1)), parse_f32(parts.get(2))) else {
+                return "usage: fog <start> <end>".to_string();
+            };
+            let start = start.max(0.0);
+            let end = end.max(start + 1.0);
+            ctx.render.fog_start = start;
+            ctx.render.fog_end = end;
+            format!("fog = {start}..{end}")
+        }
+        "journal" => {
+            let count = parts
+                .get(1)
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(5);
+            let journal = ctx.world.journal();
+            let start = journal.len().saturating_sub(count);
+            let rows: Vec<String> = journal[start..]
+                .iter()
+                .map(|envelope| format!("{:?}", envelope.command))
+                .collect();
+            format!("journal ({} rows): {}", journal.len(), rows.join(" | "))
+        }
+        "dirty" => {
+            let dirty = ctx.world.dirty_chunks();
+            let labels: Vec<String> = dirty
+                .iter()
+                .take(24)
+                .map(|chunk| {
+                    let (x, z) = chunk_coords(*chunk);
+                    format!("{x}/{z}")
+                })
+                .collect();
+            format!("dirty chunks ({}): {}", dirty.len(), labels.join(", "))
+        }
+        "ui" => command_ui(ctx, &parts[1..]),
+        other => format!("unknown command `{other}`; type `help`"),
+    }
+}
+
+fn command_select(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
+    match args.first().copied() {
+        Some("clear") | None => {
+            ctx.console.selected = None;
+            "selection cleared".to_string()
+        }
+        Some("chunk") => {
+            let (Some(x), Some(z)) = (
+                args.get(1).and_then(|v| v.parse::<i32>().ok()),
+                args.get(2).and_then(|v| v.parse::<i32>().ok()),
+            ) else {
+                return "usage: select chunk <x> <z>".to_string();
+            };
+            let chunk = chunk_from_coords(x, z);
+            if let Some(map) = ctx.world.heightmap()
+                && !map.contains_chunk(chunk)
+            {
+                return format!("chunk <{x}, {z}> is outside the heightfield map");
+            }
+            ctx.console.selected = Some(Selection::Chunk(chunk));
+            format!("selected chunk <{x}, {z}>")
+        }
+        Some("tree") => {
+            let Some(id) = args.get(1).and_then(|v| v.parse::<u64>().ok()) else {
+                return "usage: select tree <id>".to_string();
+            };
+            let tree = TreeId(id);
+            if ctx.world.tree(tree).is_none() {
+                return format!("tree {id} does not exist");
+            }
+            ctx.console.selected = Some(Selection::Tree(tree));
+            format!("selected tree {id}")
+        }
+        Some("node") => {
+            let (Some(tree), Some(node)) = (
+                args.get(1).and_then(|v| v.parse::<u64>().ok()),
+                args.get(2).and_then(|v| v.parse::<u64>().ok()),
+            ) else {
+                return "usage: select node <tree> <node>".to_string();
+            };
+            let tree = TreeId(tree);
+            let node = NodeId(node);
+            if ctx.world.tree(tree).is_none() {
+                return format!("tree {} does not exist", tree.0);
+            }
+            ctx.console.selected = Some(Selection::Node { tree, node });
+            format!("selected node {}/{}", tree.0, node.0)
+        }
+        Some(other) => format!("unknown select target `{other}`"),
+    }
+}
+
+fn command_inspect(ctx: &mut ConsoleContext<'_>) -> String {
+    let Some(selection) = ctx.console.selected else {
+        return "nothing selected; use `select chunk <x> <z>`, `select tree <id>` or `select node <tree> <node>`".to_string();
+    };
+    match selection {
+        Selection::Chunk(chunk) => {
+            let (cx, cz) = chunk_coords(chunk);
+            let center_x = cx as f32 * 16.0 + 8.0;
+            let center_z = cz as f32 * 16.0 + 8.0;
+            let height = ctx
+                .world
+                .heightmap()
+                .map(|map| format!("{:.2}", map.height_at(center_x, center_z)))
+                .unwrap_or_else(|| "no heightmap".to_string());
+            let voxels = ctx
+                .world
+                .chunk_voxels(chunk)
+                .map(|chunk| {
+                    let mut count = 0;
+                    for y in 0..chunk.dims[1] {
+                        for z in 0..chunk.dims[2] {
+                            for x in 0..chunk.dims[0] {
+                                count += usize::from(chunk.is_solid(x, y, z));
+                            }
+                        }
+                    }
+                    format!("{count} voxels")
+                })
+                .unwrap_or_else(|| "no voxels".to_string());
+            format!(
+                "chunk <{cx}, {cz}> origin ({}, 0, {}) centre-height {height} {voxels}",
+                cx * 16,
+                cz * 16
+            )
+        }
+        Selection::Tree(tree) => {
+            let Some(info) = ctx.world.tree(tree) else {
+                return "selected tree no longer exists".to_string();
+            };
+            format!(
+                "tree {} kind {:?} mode {:?} nodes {} anchors {}",
+                tree.0,
+                info.kind(),
+                info.mode(),
+                info.dag().nodes().count(),
+                info.anchors().count()
+            )
+        }
+        Selection::Node { tree, node } => {
+            let Some(info) = ctx.world.tree(tree) else {
+                return "selected tree no longer exists".to_string();
+            };
+            match info.dag().node(node) {
+                Some(node_info) => format!(
+                    "node {}/{} op {:?} anchors {}",
+                    tree.0,
+                    node.0,
+                    node_info.op(),
+                    info.anchors().count()
+                ),
+                None => format!("node {}/{} does not exist", tree.0, node.0),
+            }
+        }
+    }
+}
+
+fn command_camera(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
+    match args.first().copied() {
+        Some("mode") => match args.get(1).copied().map(str::to_ascii_lowercase).as_deref() {
+            Some("roam") => {
+                ctx.camera.mode = CameraMode::Roam;
+                "camera mode = roam".to_string()
+            }
+            Some("fly") => {
+                ctx.camera.mode = CameraMode::Fly;
+                "camera mode = fly".to_string()
+            }
+            _ => "usage: camera mode roam|fly".to_string(),
+        },
+        Some("eye") => {
+            let Some(value) = parse_f32(args.get(1)) else {
+                return "usage: camera eye <height>".to_string();
+            };
+            ctx.camera.eye_height = value.clamp(0.2, 20.0);
+            format!("camera eye height = {}", ctx.camera.eye_height)
+        }
+        _ => format!(
+            "camera mode {:?} eye height {}",
+            ctx.camera.mode, ctx.camera.eye_height
+        ),
+    }
+}
+
+fn command_tool(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
+    match args.first().copied() {
+        Some("mode") => match parse_sculpt_mode(args.get(1)) {
+            Some(mode) => {
+                ctx.tool.mode = mode;
+                format!("sculpt tool mode = {mode:?}")
+            }
+            None => "usage: tool mode raise|lower|smooth|flatten".to_string(),
+        },
+        Some("radius") => {
+            let Some(value) = parse_f32(args.get(1)) else {
+                return "usage: tool radius <r>".to_string();
+            };
+            ctx.tool.radius = value.clamp(0.5, 32.0) as f64;
+            format!("sculpt tool radius = {}", ctx.tool.radius)
+        }
+        Some("strength") => {
+            let Some(value) = parse_f32(args.get(1)) else {
+                return "usage: tool strength <s>".to_string();
+            };
+            ctx.tool.strength = value.clamp(0.01, 8.0);
+            format!("sculpt tool strength = {}", ctx.tool.strength)
+        }
+        _ => format!(
+            "sculpt tool mode {:?} radius {} strength {}",
+            ctx.tool.mode, ctx.tool.radius, ctx.tool.strength
+        ),
+    }
+}
+
+fn command_sculpt(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
+    let Some(mode) = parse_sculpt_mode(args.first()) else {
+        return "usage: sculpt <raise|lower|smooth|flatten> <x> <z> <radius> <strength>"
+            .to_string();
+    };
+    let (Some(x), Some(z), Some(radius), Some(strength)) = (
+        parse_f32(args.get(1)),
+        parse_f32(args.get(2)),
+        parse_f32(args.get(3)),
+        parse_f32(args.get(4)),
+    ) else {
+        return "usage: sculpt <mode> <x> <z> <radius> <strength>".to_string();
+    };
+    match apply(
+        ctx.world,
+        Command::SculptTerrain {
+            center: [x as f64, z as f64],
+            radius: radius as f64,
+            strength,
+            mode,
+        },
+    ) {
+        Ok(ludifex_world::CommandOutcome::TerrainSculpted(chunks)) => {
+            format!(
+                "sculpt {mode:?} at ({x}, {z}) touched {} chunks",
+                chunks.len()
+            )
+        }
+        Ok(other) => format!("sculpt outcome {other:?}"),
+        Err(error) => format!("sculpt refused: {error}"),
+    }
+}
+
+fn command_ui(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
+    match args.first().copied() {
+        Some("open") | Some("help") => {
+            ctx.console.help_open = true;
+            if let Some(tab) = args.get(1).and_then(|name| HelpTab::parse(name)) {
+                ctx.console.tab = tab;
+            }
+            format!("help open ({:?})", ctx.console.tab)
+        }
+        Some("close") => {
+            ctx.console.help_open = false;
+            ctx.console.open = false;
+            "closed".to_string()
+        }
+        Some("tab") => {
+            if let Some(tab) = args.get(1).and_then(|name| HelpTab::parse(name)) {
+                ctx.console.tab = tab;
+                ctx.console.help_open = true;
+                format!("help tab = {:?}", ctx.console.tab)
+            } else {
+                "usage: ui tab keys|camera|render|sculpt|extensions".to_string()
+            }
+        }
+        _ => "usage: ui help [tab] | ui tab <name> | ui close".to_string(),
+    }
+}
+
+fn parse_f32(value: Option<&&str>) -> Option<f32> {
+    value?
+        .parse::<f32>()
+        .ok()
+        .filter(|number| number.is_finite())
+}
+
+fn parse_sculpt_mode(value: Option<&&str>) -> Option<SculptMode> {
+    match value?.to_ascii_lowercase().as_str() {
+        "raise" | "up" => Some(SculptMode::Raise),
+        "lower" | "down" => Some(SculptMode::Lower),
+        "smooth" => Some(SculptMode::Smooth),
+        "flatten" | "flat" => Some(SculptMode::Flatten),
+        _ => None,
+    }
+}

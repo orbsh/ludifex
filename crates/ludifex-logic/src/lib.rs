@@ -15,6 +15,9 @@
 
 use std::sync::Arc;
 
+pub mod child;
+pub use child::{ChildSpec, ProcessLogicHost, envelope_hex};
+
 use ludifex_ext::{PackId, PackManifest, PackRefusal, PackVersion, admit};
 use ludifex_world::{Envelope, decode_envelope};
 use thiserror::Error;
@@ -37,6 +40,14 @@ pub enum LogicError {
     Trap { extension: PackId, message: String },
     #[error("extension {extension} emitted a malformed command: {message}")]
     MalformedCommand { extension: PackId, message: String },
+    #[error("child extension {extension} failed to spawn: {message}")]
+    Spawn { extension: PackId, message: String },
+    #[error("child extension {extension} handshake failed: {message}")]
+    Handshake { extension: PackId, message: String },
+    #[error("child extension {extension} io error: {message}")]
+    Io { extension: PackId, message: String },
+    #[error("child extension {extension} protocol error: {message}")]
+    Protocol { extension: PackId, message: String },
 }
 
 /// What one tick of the host produced.

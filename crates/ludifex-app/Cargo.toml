@@ -18,11 +18,20 @@ bevy = { workspace = true, features = [
     "bevy_asset",
     "bevy_core_pipeline",
     "bevy_log",
+    "bevy_input_focus",
     "bevy_mesh",
     "bevy_pbr",
+    "bevy_picking",
     "bevy_render",
+    "bevy_sprite",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_ui_widgets",
     "bevy_window",
     "bevy_winit",
+    "default_font",
+    "ui_picking",
     "keyboard",
     "mouse",
     "multi_threaded",
@@ -31,5 +40,6 @@ bevy = { workspace = true, features = [
 ] }
 ludifex-bevy = { path = "../ludifex-bevy" }
 ludifex-kernel = { path = "../ludifex-kernel", features = ["mesh-backend"] }
+ludifex-logic = { path = "../ludifex-logic" }
 ludifex-world = { path = "../ludifex-world" }
 winit = { version = "0.30.13", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "rwh_06"] }

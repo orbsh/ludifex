@@ -16,7 +16,7 @@ use ludifex_ext::{PackId, PackManifest, PackVersion, Snapshot, VersionRange};
 use ludifex_kernel::{
     Bounds, GeometryBackend, KernelError, KernelVersion, Measure, Mesh, Profile2D,
 };
-use ludifex_logic::LogicHost;
+use ludifex_logic::{ChildSpec, LogicHost, ProcessLogicHost, envelope_hex};
 use ludifex_op::{Axis, BoolOp, NodeId, Op, Plane, Primitive};
 use ludifex_world::{
     Aabb, Affordance, Affordances, ChunkId, ClientId, Command, DecorationKind, Envelope, HeightMap,
@@ -1367,4 +1367,76 @@ fn a_sculpt_tool_raises_terrain_and_refreshes_chunk_meshes() {
             .all(|streamed| streamed.version != version),
         "streamed terrain chunk meshes refresh after sculpting"
     );
+}
+
+const CHILD_GUEST: &str = r#"
+import json, os, sys
+hex_cmd = os.environ.get("LUDIFEX_TEST_CMD", "")
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg.get("type") == "initialize":
+        print(json.dumps({"type": "hello", "name": msg.get("name")}), flush=True)
+    elif msg.get("type") == "call":
+        print(json.dumps({"type": "result", "id": msg.get("id"), "result": {"commands": [hex_cmd]}}), flush=True)
+"#;
+
+#[test]
+fn a_child_logic_extension_command_lands_in_the_same_tick_chain() {
+    let envelope = Envelope {
+        issuer: ClientId(7),
+        command: Command::AddScope {
+            scope: Scope {
+                kind: ScopeKind::Domain,
+                volume: Aabb::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+                tags: Tags::new(),
+                modules: Vec::new(),
+            },
+        },
+    };
+    let mut host = ProcessLogicHost::new();
+    host.add(
+        &ChildSpec::new(
+            "py-emitter",
+            [
+                "python3".to_string(),
+                "-c".to_string(),
+                CHILD_GUEST.to_string(),
+            ],
+        )
+        .with_env("LUDIFEX_TEST_CMD", envelope_hex(&envelope)),
+    )
+    .unwrap();
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend).with_process_logic(host));
+    app.world_mut().run_schedule(FixedUpdate);
+    let world = &app.world().resource::<LudifexWorld>().0;
+    assert!(world.scope(ScopeId(0)).is_some());
+    assert_eq!(world.journal().len(), 1);
+    assert_eq!(world.journal()[0].issuer, ClientId(7));
+}
+
+#[test]
+fn captured_input_zeroes_player_movement() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    app.insert_resource(ludifex_bevy::LudifexInputCapture(true));
+    let player = app
+        .world_mut()
+        .spawn((
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            LudifexPlayer {
+                yaw: 0.0,
+                pitch: 0.0,
+                speed: 8.0,
+            },
+        ))
+        .id();
+    {
+        let mut input = app.world_mut().resource_mut::<PlayerInput>();
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.delta_seconds = 1.0;
+    }
+    app.update();
+    let transform = app.world().get::<Transform>(player).unwrap();
+    assert!(transform.translation.length() < 1e-6);
 }
