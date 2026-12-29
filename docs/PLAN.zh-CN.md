@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）、Phase 23（可拖动/缩放/旋转视口框）、Phase 24（程序化低多边体模型）与 Phase 25（地形可见性）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）、Phase 23（可拖动/缩放/旋转视口框）、Phase 24（程序化低多边体模型）、Phase 25（地形可见性）与 Phase 26（CC0 木质人偶 glTF 角色）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -498,6 +498,16 @@ Commit: `fix(world): terrain winding; feat(app): procedural low-poly models`。
 - [x] 25.4 根因：三角形对用了不同对角线（每格有缺口且重叠）——地形与水都改成同一对角线配对（地形 `[p0,p2,p1]` + `[p0,p3,p2]`，水 `[base,base+2,base+1]` + `[base,base+3,base+2]`），新增 `terrain_and_water_triangle_pairs_tile_each_cell`；gate 全绿（heightmap 7）。
 Gate: `nu scripts/gate.nu` 全绿。
 Commit: `fix(app): full-map terrain visibility, double-sided terrain and lighter fog`。
+
+
+## Phase 26 —— CC0 木质人偶 glTF 角色模型 — 已落地 2026-12-29
+
+- [x] 26.1 程序化低多边体角色换成 CC0 的 Grab3D 绑定人偶 GLB（`assets/wooden-mannequin/stylized-mannequin-rigged.glb`；淡白蜡木纹、胡桃木球关节、黄铜销、24 关节骨架、`walk`/`run` 动画）。
+- [x] 26.2 启用 Bevy glTF 动画特性（`bevy_gltf`、`bevy_scene`、`bevy_animation`、`gltf_animation`、`jpeg`、`reflect_auto_register`），`AssetPlugin.file_path` 指向仓库 `assets/`；每个 `CharacterActor` 下挂 `WorldAssetRoot` 并绕 Y 转 π 使其面朝 -Z。
+- [x] 26.3 每个角色启动循环 `walk` 动画，按根节点位移调播放速度（静止 0.15，行走最高 1.30）；删除 `lowpoly.rs` 的程序化 `character_*` 生成器与测试。
+- [x] 26.4 资产来源/许可说明写入 `assets/wooden-mannequin/README.md`；ADR-0018；gate 全绿（app 10、heightmap 7、console 8、plugin 27）；实际画面核对模型加载与动画。
+Gate: `nu scripts/gate.nu` 全绿。
+Commit: `feat(app): replace procedural characters with rigged CC0 wooden mannequin GLB`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

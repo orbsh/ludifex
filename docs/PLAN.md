@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) and Phase 25 (terrain visibility) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) Phase 25 (terrain visibility) and Phase 26 (CC0 wooden mannequin glTF characters) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -504,6 +504,16 @@ Commit: `fix(world): terrain winding; feat(app): procedural low-poly models`.
 - [x] 25.4 Root cause: triangle pairs shared different diagonals (gap + overlap per cell) in terrain and water; pair them on one diagonal (`[p0,p2,p1]` + `[p0,p3,p2]`, water `[base,base+2,base+1]` + `[base,base+3,base+2]`), add `terrain_and_water_triangle_pairs_tile_each_cell`; gate green (heightmap 7).
 Gate: `nu scripts/gate.nu` all green.
 Commit: `fix(app): full-map terrain visibility, double-sided terrain and lighter fog`.
+
+
+## Phase 26 — CC0 wooden mannequin glTF characters — landed 2026-12-29
+
+- [x] 26.1 Replace procedural low-poly characters with the CC0 Grab3D rigged mannequin GLB (`assets/wooden-mannequin/stylized-mannequin-rigged.glb`; subtle pale ash grain, walnut ball joints, brass pins, 24-joint skeleton, `walk`/`run` clips).
+- [x] 26.2 Enable Bevy glTF animation features (`bevy_gltf`, `bevy_scene`, `bevy_animation`, `gltf_animation`, `jpeg`, `reflect_auto_register`), point `AssetPlugin.file_path` at the repo `assets/`; spawn `WorldAssetRoot` under each `CharacterActor` rotated π so it faces -Z.
+- [x] 26.3 Start the looping `walk` clip per character and scale playback speed from root displacement (0.15 idle, up to 1.30 walking); delete procedural `character_*` generators/tests from `lowpoly.rs`.
+- [x] 26.4 Asset source/license note in `assets/wooden-mannequin/README.md`; ADR-0018; gate green (app 10, heightmap 7, console 8, plugin 27); visual check of loaded model and animation.
+Gate: `nu scripts/gate.nu` all green.
+Commit: `feat(app): replace procedural characters with rigged CC0 wooden mannequin GLB`.
 
 ## Numbers to capture (no optimisation before these exist)
 
