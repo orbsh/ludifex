@@ -10,3 +10,4 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0004](0004-evaluation-cache-retention.md) | Evaluation, cache, invalidation, and retention | Accepted 2026-12-16 |
 | [0005](0005-kernel-op-set-and-backend-seam.md) | Kernel op set and the geometry backend seam | Accepted 2026-12-16 |
 | [0006](0006-module-extension-architecture-on-bevy.md) | Module extension architecture on Bevy | Accepted 2026-12-19 (amended 2026-12-21) |
+| [0007](0007-performance-route-chunks-and-procedural-geometry.md) | Performance route for chunks and procedural geometry | Accepted 2026-12-28 (route only; Phase 10) |

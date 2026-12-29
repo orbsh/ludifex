@@ -4,7 +4,7 @@
 
 A layered, extensible sandbox engine: an enhanced Minecraft-style block sandbox as the base, with pluggable gameplay modules — combat, barracks, building, magic, heavy firepower, vehicles — stacked on it to compose different games; a domain selects which modules and rules apply within it. The editor is part of the game. `world tree` in these documents names only the model's data structure (the world tree beside item trees of the forest), not the product.
 
-**Status: pre-alpha. Phases 0a, 0, 1, 2, 2.5, 3, 4, 5, 6, 7 and 8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9e are landed; 9f in PLAN.md has not started (the kernel licence ruling comes first).** The order of work is [docs/PLAN.md](docs/PLAN.md); the rulings are [docs/adr/](docs/adr/README.md).
+**Status: pre-alpha. Phases 0a, 0, 1, 2, 2.5, 3, 4, 5, 6, 7 and 8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9e are landed; 9f in PLAN.md has not started (the kernel licence ruling comes first); Phase 10 (performance route, ADR-0007) is recorded but not started.** The order of work is [docs/PLAN.md](docs/PLAN.md); the rulings are [docs/adr/](docs/adr/README.md).
 
 ## Shape
 
@@ -43,5 +43,6 @@ Every document has an English primary file and a `.zh-CN.md` Chinese twin beside
 | [docs/adr/0004](docs/adr/0004-evaluation-cache-retention.md) | cache key, invalidation, checkpoints and flattening, runtime vs author retention |
 | [docs/adr/0005](docs/adr/0005-kernel-op-set-and-backend-seam.md) | the op set, why fillet is out, backend trait, tool status |
 | [docs/adr/0006](docs/adr/0006-module-extension-architecture-on-bevy.md) | module manifest, selection resolution, kernel schedule sets, one app per world with domain-selected modules |
+| [docs/adr/0007](docs/adr/0007-performance-route-chunks-and-procedural-geometry.md) | performance route: chunk visibility, greedy meshing, LOD/HLOD, shared meshes, simple colliders |
 
 Design discussion lives in the wiki: `game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」 (Chinese).

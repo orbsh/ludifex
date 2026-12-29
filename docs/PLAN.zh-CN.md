@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a、9b 与 9c 已落地；9d–9f 尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9e 已落地；9f 尚未开始；Phase 10（性能路线，ADR-0007）尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -320,6 +320,18 @@ Commit: `feat(eval): draft preview tolerance and settle-to-commit in the plugin`
 
 Gate: 许可 ADR 已修订；`cargo test -p ludifex-kernel --features brep-backend`；`cargo test -p ludifex-world`。
 Commit: `feat(kernel): second authoring backend and reference sampling helpers`。
+
+## Phase 10 —— 性能路线：区块可见性、LOD/HLOD、网格共享与简单 collider（ADR-0007）— 未开始
+
+- [ ] 10.1 先采集数字：PLAN 的「要采集的数字」表，加上每帧可见 chunk 数、提交的 draw call 数、三角形数、collider 重建数以及 chunk 可见性计算本身的耗时；优化之前先记进本阶段。
+- [ ] 10.2 区块级可见性：规则体素地形在 CPU 上从相机所在 chunk 做 flood-fill / 区块可见性图；相机加 Bevy 的 `OcclusionCulling` 组件并配 `DepthPrepass`（默认关闭，与 `DeferredPrepass` 不兼容，实测有收益才开）；chunk 级 CPU 剔除与逐网格 GPU 剔除叠加。
+- [ ] 10.3 距离剔除与远景区块：超出可配置距离的区块不渲染；远景区块合并成简化代理网格（HLOD 思路）；重复方块模式用贪心网格合并；流式加载/卸载留到后续。
+- [ ] 10.4 网格共享与实例化：相同子树通过已有的 `(子树哈希 × 内核版本)` 缓存复用同一网格资产；装饰节点和植被实例化（一份网格、多个变换），不带 collider。
+- [ ] 10.5 程序化几何：远处 DAG 节点用更粗的 `Tessellation` 公差烘焙简化 LOD 网格；不可见 chunk 不重建 collider；多数 chunk 用简单图元/包围体/凸近似做碰撞，`Collider::try_trimesh` 作后备；预览继续用粗公差（9e）。
+- [ ] 10.6 测试：可见性计算跳过隐藏 chunk 且不改日志；被剔除的 chunk 不重建 collider；贪心合并后的区块三角形数以可见面数为界；远处节点 LOD 使用粗公差；相同子树共享同一网格句柄。
+
+Gate: 10.1 的数字已记录且 10.6 测试全绿；`cargo test -p ludifex-bevy`（以及改动涉及的 world/eval 测试）。
+Commit: `feat(bevy): chunk visibility, LOD and shared mesh caching`（代码落地时按子主题拆分提交）。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

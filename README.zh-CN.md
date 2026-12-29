@@ -4,7 +4,7 @@
 
 分层、可扩展的沙盒引擎：底子是增强版 Minecraft 式方块沙盒，上面叠加可插拔的玩法模块——格斗、军营、建造、魔法、重型火力、载具——组合成不同的游戏；领域选定其范围内启用的模块与规则。编辑器是游戏的一部分。这些文档里的 `world tree` 只指模型的数据结构（森林里物品树旁边的那棵世界树），不是产品。
 
-**状态：pre-alpha。Phase 0a、0、1、2、2.5、3、4、5、6、7、8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9e 已落地；9f 尚未开始（先做内核许可裁决）。** 实施顺序见 [docs/PLAN.md](docs/PLAN.zh-CN.md)；裁决见 [docs/adr/](docs/adr/README.zh-CN.md)。
+**状态：pre-alpha。Phase 0a、0、1、2、2.5、3、4、5、6、7、8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9e 已落地；9f 尚未开始（先做内核许可裁决）；Phase 10（性能路线，ADR-0007）已记录但尚未开始。** 实施顺序见 [docs/PLAN.md](docs/PLAN.zh-CN.md)；裁决见 [docs/adr/](docs/adr/README.zh-CN.md)。
 
 ## 形态
 
@@ -43,5 +43,6 @@ world tree ── instance node ── item tree (workshop / author / import)
 | [docs/adr/0004](docs/adr/0004-evaluation-cache-retention.zh-CN.md) | cache key、失效、检查点与展平、运行时与作者的保留策略 |
 | [docs/adr/0005](docs/adr/0005-kernel-op-set-and-backend-seam.zh-CN.md) | op 集合、为何不要倒圆、后端 trait、工具状态 |
 | [docs/adr/0006](docs/adr/0006-module-extension-architecture-on-bevy.zh-CN.md) | 模块清单、选择解析、内核 schedule 集合、一个世界一个 app 与领域选择的模块 |
+| [docs/adr/0007](docs/adr/0007-performance-route-chunks-and-procedural-geometry.zh-CN.md) | 性能路线：区块可见性、贪心网格合并、LOD/HLOD、网格共享、简单 collider |
 
 设计讨论在 wiki：`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」（中文）。
