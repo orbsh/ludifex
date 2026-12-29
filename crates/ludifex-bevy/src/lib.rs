@@ -38,7 +38,6 @@ use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, block_on};
-use bevy::window::PrimaryWindow;
 use ludifex_eval::{Evaluator, LodPolicy, Tessellation};
 use ludifex_ext::{CommandOut, LudifexSet, Snapshot, Tick, configure_kernel_schedule};
 use ludifex_kernel::{GeometryBackend, Mesh as KernelMesh};
@@ -193,9 +192,6 @@ impl Default for LudifexPlayer {
 pub struct PlayerInput {
     pub move_axis: [f32; 3],
     pub look_delta: [f32; 2],
-    /// Screen-space pan delta in logical pixels for the free (unlocked)
-    /// viewport; applied in `drive_player` along camera right/forward.
-    pub pan_delta: [f32; 2],
     pub delta_seconds: f32,
 }
 
@@ -369,20 +365,9 @@ impl Default for LudifexCamera {
     }
 }
 
-/// Free-viewport frame inset and the band around the frame/window edges that
-/// counts as the draggable border.
-pub const FREE_VIEWPORT_INSET: f32 = 10.0;
-pub const FREE_VIEWPORT_BORDER_BAND: f32 = 22.0;
-
 pub const MIN_VIEW_DISTANCE: f32 = 0.0;
 pub const MAX_VIEW_DISTANCE: f32 = 24.0;
 const ZOOM_STEP: f32 = 0.9;
-
-/// True when a cursor position lies on the draggable free-viewport border band.
-pub fn viewport_border_zone(cursor: Vec2, size: Vec2) -> bool {
-    let band = FREE_VIEWPORT_INSET + FREE_VIEWPORT_BORDER_BAND;
-    cursor.x <= band || cursor.x >= size.x - band || cursor.y <= band || cursor.y >= size.y - band
-}
 
 /// Wheel zoom: positive scroll zooms in (reduces view distance); ignored while
 /// the view angle is locked (`view_lock`). Returns whether the distance changed.
@@ -1087,10 +1072,9 @@ fn read_mouse_wheel(
     apply_zoom(&mut camera, scroll);
 }
 
-/// Reads keyboard movement, mouse look and free-viewport pan into
-/// [`PlayerInput`]. In the unlocked viewport the cursor is visible: look only
-/// accumulates while the right button is held, and pan accumulates while the
-/// middle button is held or the left button drags the viewport border.
+/// Reads keyboard movement and mouse look into [`PlayerInput`]. In the
+/// unlocked viewport the cursor is visible, so look only accumulates while
+/// the right button is held; the locked viewport uses direct mouse look.
 #[allow(clippy::too_many_arguments)]
 fn read_keyboard_mouse(
     keys: Option<Res<ButtonInput<KeyCode>>>,
@@ -1099,55 +1083,18 @@ fn read_keyboard_mouse(
     capture: Option<Res<LudifexInputCapture>>,
     camera: Option<Res<LudifexCamera>>,
     buttons: Option<Res<ButtonInput<MouseButton>>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
     mut input: ResMut<PlayerInput>,
-    mut last_cursor: Local<Option<Vec2>>,
-    mut border_pan: Local<bool>,
 ) {
     let motions: Vec<MouseMotion> = motion.read().copied().collect();
     if capture.is_some_and(|capture| capture.0) {
         input.move_axis = [0.0; 3];
         input.look_delta = [0.0; 2];
-        input.pan_delta = [0.0; 2];
-        *last_cursor = None;
-        *border_pan = false;
         return;
-    }
-    let free_viewport = camera.as_ref().is_some_and(|camera| !camera.viewport_lock);
-    let mut pan = [0.0f32; 2];
-    if free_viewport {
-        if let (Some(window), Some(buttons)) = (windows.iter().next(), buttons.as_ref()) {
-            let cursor = window.cursor_position();
-            let size = Vec2::new(window.width(), window.height());
-            if buttons.just_pressed(MouseButton::Left) {
-                *border_pan = cursor.is_some_and(|cursor| viewport_border_zone(cursor, size));
-            }
-            if !buttons.pressed(MouseButton::Left) {
-                *border_pan = false;
-            }
-            let panning = buttons.pressed(MouseButton::Middle)
-                || (buttons.pressed(MouseButton::Left) && *border_pan);
-            if panning {
-                if let (Some(current), Some(last)) = (cursor, *last_cursor) {
-                    pan = [current.x - last.x, current.y - last.y];
-                }
-                *last_cursor = cursor;
-            } else {
-                *last_cursor = None;
-            }
-        } else {
-            *last_cursor = None;
-            *border_pan = false;
-        }
-    } else {
-        *last_cursor = None;
-        *border_pan = false;
     }
     if keys.is_none() && motions.is_empty() {
         // Headless tests and direct callers drive `PlayerInput` themselves.
         return;
     }
-    input.pan_delta = pan;
     let mut axis = [0.0f32; 3];
     if let Some(keys) = keys {
         if keys.pressed(map.forward) {
@@ -1175,6 +1122,7 @@ fn read_keyboard_mouse(
             *value /= length;
         }
     }
+    let free_viewport = camera.as_ref().is_some_and(|camera| !camera.viewport_lock);
     let rotate = !free_viewport
         || buttons
             .as_ref()
@@ -1283,11 +1231,6 @@ fn drive_player(
             player.pitch = (player.pitch + input.look_delta[1]).clamp(-MAX_PITCH, MAX_PITCH);
         }
         transform.rotation = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0);
-        let pan_scale = 0.02 * camera.view_distance.max(1.0);
-        let pan_right = Vec3::new(player.yaw.cos(), 0.0, -player.yaw.sin());
-        let pan_forward = Vec3::new(-player.yaw.sin(), 0.0, -player.yaw.cos());
-        let pan = (pan_right * -input.pan_delta[0] + pan_forward * input.pan_delta[1]) * pan_scale;
-        transform.translation += pan;
         if camera.mode == CameraMode::Roam
             && let Some(map) = world.0.heightmap()
         {

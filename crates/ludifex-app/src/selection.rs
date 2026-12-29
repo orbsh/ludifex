@@ -11,10 +11,11 @@
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use ludifex_bevy::{
-    ControlMode, LudifexCamera, LudifexConsole, LudifexInputCapture, viewport_border_zone,
-};
+use ludifex_bevy::{ControlMode, LudifexCamera, LudifexConsole, LudifexInputCapture};
 
+use crate::viewport_frame::{
+    ViewportFrame, frame_hit, ray_from_screen, screen_to_viewport_uv, world_to_frame_screen,
+};
 use crate::{CharacterActor, FollowCamera};
 
 const DRAG_THRESHOLD: f32 = 6.0;
@@ -123,23 +124,20 @@ pub(crate) fn pick_character(
     best
 }
 
-/// Projects characters to viewport coordinates and returns those inside the
-/// inclusive screen rectangle, ordered by id.
+/// Projects characters through the camera and the viewport frame transform,
+/// returning those whose torso lies inside the inclusive screen rectangle.
 pub(crate) fn box_selected(
+    frame: &ViewportFrame,
     camera: &Camera,
     camera_transform: &GlobalTransform,
     actors: &[(u32, Vec3)],
     rect_min: Vec2,
     rect_max: Vec2,
 ) -> Vec<u32> {
-    let forward = camera_transform.rotation() * Vec3::NEG_Z;
     let mut selected = Vec::new();
     for &(id, position) in actors {
         let center = position + Vec3::Y * TORSO_HEIGHT;
-        if (center - camera_transform.translation()).dot(forward) <= 0.0 {
-            continue;
-        }
-        let Ok(screen) = camera.world_to_viewport(camera_transform, center) else {
+        let Some(screen) = world_to_frame_screen(frame, camera, camera_transform, center) else {
             continue;
         };
         if screen.x >= rect_min.x
@@ -199,6 +197,7 @@ fn mouse_character_selection(
     camera_cfg: Res<LudifexCamera>,
     capture: Res<LudifexInputCapture>,
     window: Single<&Window, With<PrimaryWindow>>,
+    frame: Res<ViewportFrame>,
     cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
     actors: Query<(&CharacterActor, &Transform)>,
     mut console: ResMut<LudifexConsole>,
@@ -217,9 +216,9 @@ fn mouse_character_selection(
     };
     let additive = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if buttons.just_pressed(MouseButton::Left) {
-        let size = Vec2::new(window.width(), window.height());
-        if viewport_border_zone(cursor, size) {
-            // Dragging the unlocked viewport border pans the free camera.
+        if frame_hit(&frame, cursor).is_some() || screen_to_viewport_uv(&frame, cursor).is_none() {
+            // Frame border/handles are for moving/scaling/rotating the
+            // viewport; clicks outside the viewport do not select characters.
             drag.start = None;
             drag.dragging = false;
             return;
@@ -254,13 +253,14 @@ fn mouse_character_selection(
     if dragging {
         let min = start.min(cursor);
         let max = start.max(cursor);
-        let ids = box_selected(camera, camera_transform, &actor_list, min, max);
+        let ids = box_selected(&frame, camera, camera_transform, &actor_list, min, max);
         apply_choice(&mut console, ids, drag_additive);
     } else {
-        let Ok(ray) = camera.viewport_to_world(camera_transform, cursor) else {
+        let Some((origin, direction)) = ray_from_screen(&frame, camera, camera_transform, cursor)
+        else {
             return;
         };
-        let picked = pick_character(ray.origin, ray.direction.as_vec3(), &actor_list);
+        let picked = pick_character(origin, direction, &actor_list);
         toggle_choice(&mut console, picked.map(|(id, _)| id), drag_additive);
     }
 }

@@ -14,9 +14,9 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 use bevy::window::{CursorGrabMode, CursorOptions};
 use ludifex_bevy::{
-    ConsoleContext, ControlMode, FREE_VIEWPORT_INSET, HelpTab, LockKind, LudifexCamera,
-    LudifexCharacters, LudifexConsole, LudifexInputCapture, LudifexRenderSettings, LudifexWorld,
-    SculptTool, execute_console_line, toggle_lock,
+    ConsoleContext, ControlMode, HelpTab, LockKind, LudifexCamera, LudifexCharacters,
+    LudifexConsole, LudifexInputCapture, LudifexRenderSettings, LudifexWorld, SculptTool,
+    execute_console_line, toggle_lock,
 };
 
 #[derive(Component)]
@@ -24,9 +24,6 @@ struct HelpRoot;
 
 #[derive(Component)]
 struct ConsoleRoot;
-
-#[derive(Component)]
-struct FreeViewportBorder;
 
 #[derive(Component)]
 struct ConsoleInputText;
@@ -45,7 +42,7 @@ pub struct LudifexUiPlugin;
 impl Plugin for LudifexUiPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(CursorPreference { locked: true })
-            .add_systems(Startup, (spawn_console_ui, spawn_free_viewport_border))
+            .add_systems(Startup, spawn_console_ui)
             .add_systems(
                 PreUpdate,
                 (handle_ui_keys.after(InputSystems), sync_input_capture).chain(),
@@ -54,7 +51,6 @@ impl Plugin for LudifexUiPlugin {
                 Update,
                 (
                     sync_cursor,
-                    sync_free_viewport_border,
                     sync_render_settings,
                     sync_help_overlay,
                     sync_console_ui,
@@ -90,43 +86,6 @@ fn sync_cursor(
     } else {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
-    }
-}
-
-/// Thin frame shown only while the viewport is unlocked: the border band is
-/// draggable to pan the free camera (left-drag on the frame, middle-drag
-/// anywhere), wheel zooms (unless view-locked) and right-drag rotates.
-fn spawn_free_viewport_border(mut commands: Commands) {
-    commands.spawn((
-        FreeViewportBorder,
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(FREE_VIEWPORT_INSET),
-            right: px(FREE_VIEWPORT_INSET),
-            top: px(FREE_VIEWPORT_INSET),
-            bottom: px(FREE_VIEWPORT_INSET),
-            border: UiRect::all(px(1.5)),
-            border_radius: BorderRadius::all(px(3)),
-            ..default()
-        },
-        BorderColor::all(Color::srgba(0.72, 0.84, 0.98, 0.32)),
-        GlobalZIndex(40),
-        Visibility::Hidden,
-    ));
-}
-
-fn sync_free_viewport_border(
-    camera: Res<LudifexCamera>,
-    capture: Res<LudifexInputCapture>,
-    mut borders: Query<&mut Visibility, With<FreeViewportBorder>>,
-) {
-    let show = !camera.viewport_lock && !capture.0;
-    for mut visibility in &mut borders {
-        *visibility = if show {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
     }
 }
 
@@ -705,7 +664,7 @@ fn spawn_keys_tab(parent: &mut ChildSpawnerCommands) {
                 });
             }
             body.spawn((
-                Text::new("F view · Alt+F viewport · Ctrl+F character · Ctrl+Shift+F flight/ground · wheel zoom (blocked by view lock)\nWASD move · 1-4 sculpt · ? help · : command · Esc release cursor\nFree viewport: drag border/middle pan · right-drag rotate · wheel zoom\nRPG: LMB sculpts terrain · RTS: click character / drag box (Shift adds) · God: all locks toggleable"),
+                Text::new("F view · Alt+F viewport · Ctrl+F character · Ctrl+Shift+F flight/ground · wheel zoom (blocked by view lock)\nWASD move · 1-4 sculpt · ? help · : command · Esc release cursor\nUnlocked viewport frame: drag border to move · corner handles scale · top knob rotates\nRPG: LMB sculpts terrain · RTS: click character / drag box (Shift adds) · God: all locks toggleable"),
                 TextFont {
                     font_size: FontSize::Px(11.5),
                     ..default()
@@ -816,7 +775,7 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
     spawn_tab_heading(
         parent,
         "Camera",
-        "F view · Alt+F viewport · Ctrl+F character · Ctrl+Shift+F flight/ground · wheel zoom (view lock blocks) · unlocked viewport: drag border/middle pan, right-drag rotate · God toggles all",
+        "F view · Alt+F viewport · Ctrl+F character · Ctrl+Shift+F flight/ground · wheel zoom (view lock blocks) · unlocked viewport: drag border to move, corner handles scale, top knob rotates · God toggles all",
     );
     parent
         .spawn(Node {
@@ -1056,36 +1015,5 @@ mod tests {
         app.add_systems(Update, sync_console_ui);
         app.update();
         app.update();
-    }
-
-    #[test]
-    fn free_viewport_border_visibility_tracks_unlock_and_capture() {
-        let mut app = App::new();
-        app.init_resource::<LudifexCamera>()
-            .init_resource::<LudifexInputCapture>()
-            .add_systems(Update, sync_free_viewport_border);
-        let entity = app
-            .world_mut()
-            .spawn((FreeViewportBorder, Visibility::Hidden))
-            .id();
-        app.update();
-        assert_eq!(
-            app.world().get::<Visibility>(entity),
-            Some(&Visibility::Hidden)
-        );
-        app.world_mut()
-            .resource_mut::<LudifexCamera>()
-            .viewport_lock = false;
-        app.update();
-        assert_eq!(
-            app.world().get::<Visibility>(entity),
-            Some(&Visibility::Inherited)
-        );
-        app.world_mut().resource_mut::<LudifexInputCapture>().0 = true;
-        app.update();
-        assert_eq!(
-            app.world().get::<Visibility>(entity),
-            Some(&Visibility::Hidden)
-        );
     }
 }

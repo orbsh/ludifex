@@ -1,8 +1,7 @@
-use bevy::math::Vec2;
 use ludifex_bevy::{
     CharacterInfo, ConsoleContext, ControlMode, HelpTab, LockKind, LudifexCamera,
     LudifexCharacters, LudifexConsole, LudifexRenderSettings, SculptTool, Selection, apply_zoom,
-    execute_console_line, set_character_lock, toggle_lock, viewport_border_zone,
+    execute_console_line, set_character_lock, toggle_lock,
 };
 use ludifex_world::{HeightMap, World, chunk_from_coords};
 
@@ -500,15 +499,4 @@ fn wheel_zoom_respects_view_lock_and_clamps_distance() {
     assert_eq!(camera.view_distance, ludifex_bevy::MIN_VIEW_DISTANCE);
     assert!(apply_zoom(&mut camera, -100.0));
     assert_eq!(camera.view_distance, ludifex_bevy::MAX_VIEW_DISTANCE);
-}
-
-#[test]
-fn free_viewport_border_zone_matches_window_edges_not_centre() {
-    let size = Vec2::new(1280.0, 720.0);
-    assert!(viewport_border_zone(Vec2::new(6.0, 360.0), size));
-    assert!(viewport_border_zone(Vec2::new(1274.0, 360.0), size));
-    assert!(viewport_border_zone(Vec2::new(640.0, 8.0), size));
-    assert!(viewport_border_zone(Vec2::new(640.0, 712.0), size));
-    assert!(!viewport_border_zone(Vec2::new(640.0, 360.0), size));
-    assert!(!viewport_border_zone(Vec2::new(200.0, 200.0), size));
 }

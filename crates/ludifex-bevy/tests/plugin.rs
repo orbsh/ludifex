@@ -1469,31 +1469,3 @@ fn view_lock_pins_camera_orientation_and_ignores_mouse_look() {
         Quat::from_euler(EulerRot::YXZ, 0.5, -0.4, 0.0)
     );
 }
-
-#[test]
-fn free_viewport_pan_moves_the_focus_along_camera_plane() {
-    let mut app = App::new();
-    app.add_plugins(LudifexPlugin::new(TestBackend));
-    {
-        let mut camera = app.world_mut().resource_mut::<LudifexCamera>();
-        camera.viewport_lock = false;
-        camera.view_distance = 5.0;
-    }
-    let player = app
-        .world_mut()
-        .spawn((Transform::default(), LudifexPlayer::default()))
-        .id();
-    {
-        let mut input = app.world_mut().resource_mut::<PlayerInput>();
-        input.pan_delta = [10.0, 0.0];
-        input.look_delta = [0.0, 0.0];
-    }
-    app.update();
-    let transform = app.world().get::<Transform>(player).unwrap();
-    assert!(
-        (transform.translation.x + 1.0).abs() < 1e-3,
-        "pan right moves the focus left along camera right, got {}",
-        transform.translation.x
-    );
-    assert!(transform.translation.y.abs() < 1e-4);
-}

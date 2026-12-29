@@ -8,12 +8,16 @@
 mod lock_hud;
 mod selection;
 mod ui;
+mod viewport_frame;
 
+use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::ecs::system::SystemParam;
+use bevy::image::Image;
 use bevy::mesh::Mesh as BevyMesh;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
+use bevy::render::render_resource::TextureFormat;
 use bevy::window::WindowPlugin;
 use ludifex_bevy::{
     CharacterInfo, LudifexCharacters, LudifexConsole, LudifexPlayer, LudifexPlugin, LudifexWorld,
@@ -84,6 +88,7 @@ fn main() {
             LudifexUiPlugin,
             selection::LudifexSelectionPlugin,
             lock_hud::LudifexLockHudPlugin,
+            viewport_frame::LudifexViewportFramePlugin,
         ))
         .add_systems(Startup, setup_scene)
         .add_systems(
@@ -115,6 +120,7 @@ fn setup_scene(
     mut console: ResMut<LudifexConsole>,
     mut meshes: ResMut<Assets<BevyMesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     let map = HeightMap::dev(seed.0);
     let spawn_x = 64.0f32;
@@ -172,21 +178,45 @@ fn setup_scene(
             speed: 6.0,
         },
     ));
-    commands.spawn((
-        Camera3d::default(),
-        IsDefaultUiCamera,
-        FollowCamera,
-        Transform::from_xyz(spawn_x, spawn_y, spawn_z),
-        Tonemapping::KhronosPbrNeutral,
-        DistanceFog {
-            color: Color::srgb(0.62, 0.78, 0.92),
-            falloff: FogFalloff::Linear {
-                start: 64.0,
-                end: 160.0,
+    // The 3D scene renders to an offscreen image that the viewport frame
+    // draws; the 2D UI camera composites the frame, overlays and background.
+    let viewport_image = images.add(Image::new_target_texture(
+        1280,
+        720,
+        TextureFormat::Bgra8UnormSrgb,
+        None,
+    ));
+    let scene_camera = commands
+        .spawn((
+            Camera3d::default(),
+            Camera {
+                order: -1,
+                ..default()
             },
+            RenderTarget::Image(viewport_image.into()),
+            FollowCamera,
+            Transform::from_xyz(spawn_x, spawn_y, spawn_z),
+            Tonemapping::KhronosPbrNeutral,
+            DistanceFog {
+                color: Color::srgb(0.62, 0.78, 0.92),
+                falloff: FogFalloff::Linear {
+                    start: 64.0,
+                    end: 160.0,
+                },
+                ..default()
+            },
+        ))
+        .id();
+    commands.spawn((
+        Camera2d,
+        IsDefaultUiCamera,
+        Camera {
+            order: 1,
+            clear_color: Color::srgb(0.04, 0.055, 0.08).into(),
             ..default()
         },
     ));
+    viewport_frame::spawn_viewport_frame(&mut commands, scene_camera);
     commands.spawn((
         DirectionalLight {
             color: Color::srgb(1.0, 0.95, 0.84),
