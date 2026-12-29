@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) and Phase 22 (wheel zoom, free viewport, compact crosshair HUD) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) and Phase 23 (movable render-to-texture viewport frame) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -473,6 +473,16 @@ Commit: `feat(app): unified F lock hotkeys, god/game rules and lock HUD`.
 - [x] 22.5 Tests: bevy console 9 (new zoom + border-zone tests), plugin 28 (new free-viewport pan test), app 7 (new crosshair/layer/border tests); gate green.
 Gate: `nu scripts/gate.nu` all green; `cargo build -p ludifex-app`.
 Commit: `feat(app): wheel zoom, free viewport controls and compact crosshair HUD`.
+
+
+## Phase 23 — movable/scalable/rotatable viewport frame — landed 2026-12-29
+
+- [x] 23.1 3D `Camera3d` renders offscreen to `RenderTarget::Image` (order -1); new `Camera2d` UI camera (`IsDefaultUiCamera`, dark clear) composites the window; `ViewportNode::new(scene_camera)` draws the scene texture inside a UI rectangle sized by Bevy.
+- [x] 23.2 `ViewportFrame { center, size, rotation }` + `ViewportFrameNode` + four corner handles + top rotation knob; locked pins to full window with hidden border/handles; unlocked shrinks to centred 80% frame and shows cursor/controls (unless UI capture).
+- [x] 23.3 Left-drag border moves the frame (no camera pan), corner handles scale uniformly around centre (min 240×160, max 4×), top knob rotates; `screen_to_viewport_uv`/`ray_from_screen`/`world_to_frame_screen` map cursor and projections through the rotated frame; RTS picking/box selection skip frame controls/outside; wheel zoom (blocked by `view_lock`) and right-drag camera look kept, sculpt/voxel mouse picking off in unlocked viewport.
+- [x] 23.4 Tests: app 8 (frame hit + rotated mapping tests plus prior HUD/rig/pick/frame tests); bevy console 8, plugin 27 (removed pan test); gate green.
+Gate: `nu scripts/gate.nu` all green; `cargo build -p ludifex-app`.
+Commit: `feat(app): movable render-to-texture viewport frame`.
 
 ## Numbers to capture (no optimisation before these exist)
 

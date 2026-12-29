@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）与 Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）与 Phase 23（可拖动/缩放/旋转视口框）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -467,6 +467,16 @@ Commit: `feat(app): unified F lock hotkeys, god/game rules and lock HUD`。
 - [x] 22.5 测试：bevy console 9（新增缩放与边框带测试），plugin 28（新增自由视口平移测试），app 7（新增准星/图层/边框测试）；gate 全绿。
 Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
 Commit: `feat(app): wheel zoom, free viewport controls and compact crosshair HUD`。
+
+
+## Phase 23 —— 可拖动/缩放/旋转视口框 — 已落地 2026-12-29
+
+- [x] 23.1 3D `Camera3d` 离屏渲染到 `RenderTarget::Image`（order -1）；新增 `Camera2d` UI 相机（`IsDefaultUiCamera`，深色清屏）合成窗口；`ViewportNode::new(scene_camera)` 在 UI 矩形内绘制场景贴图（尺寸由 Bevy 自动跟随）。
+- [x] 23.2 `ViewportFrame { center, size, rotation }` + `ViewportFrameNode` + 四角手柄 + 顶部旋转柄；锁定时固定全窗口、隐藏边框/手柄；解锁时缩成居中 80% 框并显示鼠标/控件（UI 捕获时隐藏）。
+- [x] 23.3 左键拖边框移动框（不平移相机），角手柄绕中心等比缩放（最小 240×160，最大 4 倍），顶部旋柄旋转；`screen_to_viewport_uv`/`ray_from_screen`/`world_to_frame_screen` 把鼠标与投影经旋转框映射；RTS 点选/框选跳过框控件和框外；滚轮缩放（`view_lock` 禁止）与右键转相机保留，解锁视口禁用鼠标雕刻/体素拾取。
+- [x] 23.4 测试：app 8（框命中/旋转映射测试及原有 HUD/rig/pick 测试）；bevy console 8，plugin 27（移除平移测试）；gate 全绿。
+Gate: `nu scripts/gate.nu` 全绿；`cargo build -p ludifex-app`。
+Commit: `feat(app): movable render-to-texture viewport frame`。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

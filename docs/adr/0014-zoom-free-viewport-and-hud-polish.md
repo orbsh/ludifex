@@ -2,7 +2,7 @@
 
 > **Languages:** English (primary) · [中文](0014-zoom-free-viewport-and-hud-polish.zh-CN.md)
 
-**Status:** Accepted (2026-12-29).
+**Status:** Accepted (2026-12-29). The free-viewport panning in item 2 is superseded by ADR-0015 (movable/resizable/rotatable viewport frame); wheel zoom, right-drag look, crosshair and compact HUD remain.
 **Date:** 2026-12-29
 
 ## Context
