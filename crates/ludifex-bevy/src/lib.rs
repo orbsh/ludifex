@@ -14,22 +14,27 @@
 //! `LudifexPreview` message evaluates a draft mesh against a discarded copy of
 //! the world (coarse `Tessellation::Draft`) and never writes the world.
 
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use avian3d::prelude::Collider;
 use bevy::asset::RenderAssetUsages;
+use bevy::core_pipeline::prepass::DepthPrepass;
+use bevy::ecs::system::SystemParam;
 use bevy::log::warn;
 use bevy::mesh::{Indices, Mesh as BevyMesh, Mesh3d, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
+use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, block_on};
-use ludifex_eval::{Evaluator, Tessellation};
+use ludifex_eval::{Evaluator, LodPolicy, Tessellation};
 use ludifex_ext::{CommandOut, LudifexSet, Snapshot, Tick, configure_kernel_schedule};
 use ludifex_kernel::{GeometryBackend, Mesh as KernelMesh};
 use ludifex_logic::LogicHost;
-use ludifex_op::{NodeId, Op};
+use ludifex_op::{NodeId, Op, SubtreeHash};
 use ludifex_world::{
-    ChunkId, ColliderSink, Command, CommandOutcome, Envelope, TreeId, World, apply, apply_from,
+    CHUNK_SIZE, ChunkId, ColliderSink, Command, CommandOutcome, Envelope, TreeId, World, apply,
+    apply_from, chunk_of_point, chunk_origin, visible_chunks,
 };
 
 /// A tree of the ludifex world attached to this entity.
@@ -70,6 +75,67 @@ pub struct LudifexSnapshot {
 #[derive(Resource, Clone)]
 pub struct LudifexLogic(pub Arc<Mutex<LogicHost>>);
 
+/// The chunk visibility pass state. `origin = None` disables chunk culling
+/// (every chunk is visible); when an origin is set, the visible set is the
+/// chunk flood-fill around it, clipped by `max_distance` and blocked by
+/// `occluders` (which stay visible themselves).
+#[derive(Resource, Debug, Clone, PartialEq)]
+pub struct ChunkVisibility {
+    pub origin: Option<[f64; 3]>,
+    pub radius_chunks: u32,
+    pub max_distance: f64,
+    pub occluders: BTreeSet<ChunkId>,
+    pub visible: BTreeSet<ChunkId>,
+    pub checked: usize,
+}
+
+impl Default for ChunkVisibility {
+    fn default() -> Self {
+        Self {
+            origin: None,
+            radius_chunks: 2,
+            max_distance: 128.0,
+            occluders: BTreeSet::new(),
+            visible: BTreeSet::new(),
+            checked: 0,
+        }
+    }
+}
+
+impl ChunkVisibility {
+    pub fn culling_enabled(&self) -> bool {
+        self.origin.is_some()
+    }
+
+    pub fn is_visible(&self, chunk: ChunkId) -> bool {
+        !self.culling_enabled() || self.visible.contains(&chunk)
+    }
+}
+
+/// Enables Bevy's GPU occlusion culling on every [`Camera3d`] when true
+/// (off by default; requires `DepthPrepass`, incompatible with
+/// `DeferredPrepass`).
+#[derive(Resource, Debug, Clone, Copy, Default)]
+struct GpuOcclusionCulling(bool);
+
+/// Distance LOD policy installed on the plugin (`LudifexPlugin::with_lod`).
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct LudifexLodPolicy(pub LodPolicy);
+
+/// Shared mesh handles keyed by `(subtree hash, tolerance bits)`: equal
+/// subtrees reuse one GPU mesh asset.
+#[derive(Resource, Default)]
+struct SharedMeshCache {
+    handles: HashMap<(SubtreeHash, u64), Handle<BevyMesh>>,
+}
+
+#[derive(SystemParam)]
+struct EvalAssets<'w> {
+    cache: ResMut<'w, SharedMeshCache>,
+    meshes: ResMut<'w, Assets<BevyMesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+}
+
 /// One edit: apply `command` to the world, then evaluate `node` of `tree`.
 #[derive(Message, Debug, Clone)]
 pub struct LudifexEdit {
@@ -97,12 +163,15 @@ struct SharedEvaluator<B: GeometryBackend + Send + Sync + 'static> {
 #[derive(Component)]
 struct PendingEvaluation {
     task: Option<Task<Result<KernelMesh, String>>>,
+    key: Option<(SubtreeHash, u64)>,
 }
 
 /// The Bevy plugin over a geometry backend.
 pub struct LudifexPlugin<B: GeometryBackend + Clone + Send + Sync + 'static> {
     backend: B,
     tolerance: f64,
+    lod: LodPolicy,
+    gpu_occlusion_culling: bool,
     logic: Arc<Mutex<LogicHost>>,
 }
 
@@ -111,12 +180,25 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> LudifexPlugin<B> {
         Self {
             backend,
             tolerance: 0.01,
+            lod: LodPolicy::new(32.0, 0.01),
+            gpu_occlusion_culling: false,
             logic: Arc::new(Mutex::new(LogicHost::new())),
         }
     }
 
     pub fn with_tolerance(mut self, tolerance: f64) -> Self {
         self.tolerance = tolerance;
+        self.lod.near_tolerance = tolerance;
+        self
+    }
+
+    pub fn with_lod(mut self, lod: LodPolicy) -> Self {
+        self.lod = lod;
+        self
+    }
+
+    pub fn with_gpu_occlusion_culling(mut self, enabled: bool) -> Self {
+        self.gpu_occlusion_culling = enabled;
         self
     }
 
@@ -137,6 +219,10 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<Assets<StandardMaterial>>()
             .insert_resource(Snapshot::new(LudifexSnapshot::default()))
             .insert_resource(LudifexLogic(Arc::clone(&self.logic)))
+            .init_resource::<ChunkVisibility>()
+            .init_resource::<SharedMeshCache>()
+            .insert_resource(GpuOcclusionCulling(self.gpu_occlusion_culling))
+            .insert_resource(LudifexLodPolicy(self.lod))
             .insert_resource(SharedEvaluator {
                 evaluator: Arc::new(Mutex::new(Evaluator::new(self.backend.clone(), 256))),
                 tolerance: self.tolerance,
@@ -146,7 +232,14 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .add_systems(FixedUpdate, publish_snapshot.in_set(LudifexSet::Publish))
             .add_systems(
                 Update,
-                (apply_edits::<B>, apply_previews::<B>, poll_evaluations).chain(),
+                (
+                    update_chunk_visibility,
+                    apply_edits::<B>,
+                    apply_previews::<B>,
+                    poll_evaluations,
+                    install_gpu_occlusion_culling,
+                )
+                    .chain(),
             );
     }
 }
@@ -238,6 +331,7 @@ fn apply_edits<B: GeometryBackend + Send + Sync + 'static>(
         }
 
         let dag = tree.dag().clone();
+        let hash = tree.dag().node(edit.node).map(|node| node.hash());
         let evaluator = Arc::clone(&shared.evaluator);
         let tolerance = shared.tolerance;
         let root = edit.node;
@@ -256,9 +350,10 @@ fn apply_edits<B: GeometryBackend + Send + Sync + 'static>(
                 })
                 .id()
         });
-        commands
-            .entity(entity)
-            .insert(PendingEvaluation { task: Some(task) });
+        commands.entity(entity).insert(PendingEvaluation {
+            task: Some(task),
+            key: hash.map(|hash| (hash, tolerance.to_bits())),
+        });
     }
 }
 
@@ -270,8 +365,7 @@ fn apply_previews<B: GeometryBackend + Send + Sync + 'static>(
     world: Res<LudifexWorld>,
     shared: Res<SharedEvaluator<B>>,
     existing: Query<Entity, With<LudifexPreview>>,
-    mut meshes: ResMut<Assets<BevyMesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut assets: EvalAssets,
     mut commands: Commands,
 ) {
     for preview in previews.read() {
@@ -297,14 +391,23 @@ fn apply_previews<B: GeometryBackend + Send + Sync + 'static>(
             continue;
         };
         let dag = tree.dag().clone();
+        let hash = tree.dag().node(node).map(|n| n.hash());
         let mesh = {
             let mut evaluator = shared.evaluator.lock().expect("evaluator lock");
             evaluator.mesh(&dag, node, preview.tolerance)
         };
         match mesh {
             Ok(Some(mesh)) => {
-                let handle = meshes.add(to_bevy_mesh(&mesh));
-                let material = materials.add(StandardMaterial::default());
+                let handle = match hash {
+                    Some(hash) => shared_mesh_handle(
+                        &mut assets.cache,
+                        &mut assets.meshes,
+                        (hash, preview.tolerance.tolerance().to_bits()),
+                        &mesh,
+                    ),
+                    None => assets.meshes.add(to_bevy_mesh(&mesh)),
+                };
+                let material = assets.materials.add(StandardMaterial::default());
                 commands.spawn((
                     preview.clone(),
                     Mesh3d(handle),
@@ -321,9 +424,9 @@ fn apply_previews<B: GeometryBackend + Send + Sync + 'static>(
 fn poll_evaluations(
     mut commands: Commands,
     mut pending: Query<(Entity, &mut PendingEvaluation)>,
-    mut meshes: ResMut<Assets<BevyMesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut assets: EvalAssets,
     mut world: ResMut<LudifexWorld>,
+    visibility: Res<ChunkVisibility>,
     chunks: Query<(Entity, &LudifexChunk)>,
 ) {
     for (entity, mut evaluation) in &mut pending {
@@ -335,20 +438,28 @@ fn poll_evaluations(
             continue;
         }
         let task = evaluation.task.take().expect("task is present");
+        let key = evaluation.key;
         let result = block_on(task);
         commands.entity(entity).remove::<PendingEvaluation>();
         match result {
             Ok(mesh) => {
-                let handle = meshes.add(to_bevy_mesh(&mesh));
-                let material = materials.add(StandardMaterial::default());
+                let handle = match key {
+                    Some(key) => {
+                        shared_mesh_handle(&mut assets.cache, &mut assets.meshes, key, &mesh)
+                    }
+                    None => assets.meshes.add(to_bevy_mesh(&mesh)),
+                };
+                let material = assets.materials.add(StandardMaterial::default());
                 commands
                     .entity(entity)
                     .insert((Mesh3d(handle), MeshMaterial3d(material)));
                 let mut rebuilt = RebuiltChunks::default();
                 let mesh_for_chunks = mesh.clone();
-                world
-                    .0
-                    .rebuild_dirty(&mut rebuilt, |_| mesh_for_chunks.clone());
+                world.0.rebuild_dirty_if(
+                    &mut rebuilt,
+                    |_| mesh_for_chunks.clone(),
+                    |chunk| visibility.is_visible(chunk),
+                );
                 for (chunk, chunk_mesh) in rebuilt.0 {
                     let Some(collider) = to_collider(&chunk_mesh) else {
                         continue;
@@ -362,6 +473,82 @@ fn poll_evaluations(
             }
             Err(error) => warn!(%error, "ludifex evaluation failed"),
         }
+    }
+}
+
+fn shared_mesh_handle(
+    cache: &mut SharedMeshCache,
+    meshes: &mut Assets<BevyMesh>,
+    key: (SubtreeHash, u64),
+    mesh: &KernelMesh,
+) -> Handle<BevyMesh> {
+    if let Some(handle) = cache.handles.get(&key) {
+        return handle.clone();
+    }
+    let handle = meshes.add(to_bevy_mesh(mesh));
+    cache.handles.insert(key, handle.clone());
+    handle
+}
+
+/// CPU chunk visibility pass: flood-fill from the camera's chunk, clip by
+/// distance, then reflect the result on every chunk entity's `Visibility`.
+fn update_chunk_visibility(
+    mut view: ResMut<ChunkVisibility>,
+    mut commands: Commands,
+    mut chunks: Query<(Entity, &LudifexChunk, Option<&mut Visibility>)>,
+) {
+    let checked = chunks.iter().count();
+    view.checked = checked;
+    let visible: BTreeSet<ChunkId> = if let Some(origin) = view.origin {
+        let origin_chunk = chunk_of_point(origin);
+        let candidates = visible_chunks(origin_chunk, view.radius_chunks, &view.occluders);
+        let mut visible = BTreeSet::new();
+        for chunk in candidates {
+            let chunk_origin = chunk_origin(chunk);
+            let delta = [
+                chunk_origin[0] + CHUNK_SIZE / 2.0 - origin[0],
+                chunk_origin[1] + CHUNK_SIZE / 2.0 - origin[1],
+                chunk_origin[2] + CHUNK_SIZE / 2.0 - origin[2],
+            ];
+            let distance = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+            if view.max_distance <= 0.0 || distance <= view.max_distance {
+                visible.insert(chunk);
+            }
+        }
+        visible
+    } else {
+        chunks.iter().map(|(_, chunk, _)| chunk.chunk).collect()
+    };
+
+    for (entity, chunk, visibility) in &mut chunks {
+        let desired = if visible.contains(&chunk.chunk) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if let Some(mut visibility) = visibility {
+            if *visibility != desired {
+                *visibility = desired;
+            }
+        } else {
+            commands.entity(entity).insert(desired);
+        }
+    }
+    view.visible = visible;
+}
+
+fn install_gpu_occlusion_culling(
+    enabled: Res<GpuOcclusionCulling>,
+    cameras: Query<Entity, (With<Camera3d>, Without<OcclusionCulling>)>,
+    mut commands: Commands,
+) {
+    if !enabled.0 {
+        return;
+    }
+    for entity in &cameras {
+        commands
+            .entity(entity)
+            .insert((DepthPrepass, OcclusionCulling));
     }
 }
 

@@ -2,7 +2,7 @@
 
 > **Languages:** English (primary) · [中文](0007-performance-route-chunks-and-procedural-geometry.zh-CN.md)
 
-**Status:** Accepted (2026-12-28) — route only; implementation is tracked as Phase 10 in [PLAN.md](../PLAN.md).
+**Status:** Accepted (2026-12-28) — implemented as Phase 10 (2026-12-28).
 **Date:** 2026-12-28
 
 ## Context

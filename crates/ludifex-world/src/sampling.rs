@@ -40,10 +40,18 @@ pub fn offset_2d(sample: &TargetSample, offset: [f64; 2]) -> [f64; 3] {
     ]
 }
 
-fn chunk_origin(chunk: ChunkId) -> [f64; 3] {
-    let x = (chunk.0 & 0xffff_ffff) as u32 as f64;
-    let z = ((chunk.0 >> 32) & 0xffff_ffff) as u32 as f64;
+/// The world-space origin of a chunk.
+pub fn chunk_origin(chunk: ChunkId) -> [f64; 3] {
+    let x = (chunk.0 as u32) as i32 as f64;
+    let z = ((chunk.0 >> 32) as u32) as i32 as f64;
     [x * CHUNK_SIZE, 0.0, z * CHUNK_SIZE]
+}
+
+/// The chunk containing a world-space point.
+pub fn chunk_of_point(point: [f64; 3]) -> ChunkId {
+    let x = (point[0] / CHUNK_SIZE).floor() as i64 as i32 as u32 as u64;
+    let z = (point[2] / CHUNK_SIZE).floor() as i64 as i32 as u32 as u64;
+    ChunkId(x | (z << 32))
 }
 
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

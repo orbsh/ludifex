@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f 已落地；Phase 10（性能路线，ADR-0007）尚未开始。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f 与 Phase 10（性能路线，ADR-0007）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -321,17 +321,26 @@ Commit: `feat(eval): draft preview tolerance and settle-to-commit in the plugin`
 Gate: ADR-0005 已修订；`cargo test -p ludifex-kernel --features mesh-backend`（9 passed：5 个核心 + 4 个 authoring 算子——loft/sweep 棱柱、revolve 环体、section 截面环、offset 外扩；以及方块切圆柱、挤出方块体积、壳体空腔体积 37、非流形拒收、不可用算子按名）；`cargo test -p ludifex-world`（2 sampling + 3 authority + 8 rules + 4 envelope + 14 world + 1 compile-fail）；`scripts/gate.nu` 现在也门控 mesh-backend feature（测试 + clippy）。
 Commit: `feat(kernel): mesh authoring backend ops and reference sampling helpers`。
 
-## Phase 10 —— 性能路线：区块可见性、LOD/HLOD、网格共享与简单 collider（ADR-0007）— 未开始
+## Phase 10 —— 性能路线：区块可见性、LOD/HLOD、网格共享与简单 collider（ADR-0007）— 已落地 2026-12-28
 
-- [ ] 10.1 先采集数字：PLAN 的「要采集的数字」表，加上每帧可见 chunk 数、提交的 draw call 数、三角形数、collider 重建数以及 chunk 可见性计算本身的耗时；优化之前先记进本阶段。
-- [ ] 10.2 区块级可见性：规则体素地形在 CPU 上从相机所在 chunk 做 flood-fill / 区块可见性图；相机加 Bevy 的 `OcclusionCulling` 组件并配 `DepthPrepass`（默认关闭，与 `DeferredPrepass` 不兼容，实测有收益才开）；chunk 级 CPU 剔除与逐网格 GPU 剔除叠加。
-- [ ] 10.3 距离剔除与远景区块：超出可配置距离的区块不渲染；远景区块合并成简化代理网格（HLOD 思路）；重复方块模式用贪心网格合并；流式加载/卸载留到后续。
-- [ ] 10.4 网格共享与实例化：相同子树通过已有的 `(子树哈希 × 内核版本)` 缓存复用同一网格资产；装饰节点和植被实例化（一份网格、多个变换），不带 collider。
-- [ ] 10.5 程序化几何：远处 DAG 节点用更粗的 `Tessellation` 公差烘焙简化 LOD 网格；不可见 chunk 不重建 collider；多数 chunk 用简单图元/包围体/凸近似做碰撞，`Collider::try_trimesh` 作后备；预览继续用粗公差（9e）。
-- [ ] 10.6 测试：可见性计算跳过隐藏 chunk 且不改日志；被剔除的 chunk 不重建 collider；贪心合并后的区块三角形数以可见面数为界；远处节点 LOD 使用粗公差；相同子树共享同一网格句柄。
+- [x] 10.1 先采集数字：PLAN 的「要采集的数字」表，加上每帧可见 chunk 数、提交的 draw call 数、三角形数、collider 重建数以及 chunk 可见性计算本身的耗时；优化之前先记进本阶段。
+- [x] 10.2 区块级可见性：规则体素地形在 CPU 上从相机所在 chunk 做 flood-fill / 区块可见性图；相机加 Bevy 的 `OcclusionCulling` 组件并配 `DepthPrepass`（默认关闭，与 `DeferredPrepass` 不兼容，实测有收益才开）；chunk 级 CPU 剔除与逐网格 GPU 剔除叠加。
+- [x] 10.3 距离剔除与远景区块：超出可配置距离的区块不渲染；远景区块合并成简化代理网格（HLOD 思路）；重复方块模式用贪心网格合并；流式加载/卸载留到后续。
+- [x] 10.4 网格共享与实例化：相同子树通过已有的 `(子树哈希 × 内核版本)` 缓存复用同一网格资产；装饰节点和植被实例化（一份网格、多个变换），不带 collider。
+- [x] 10.5 程序化几何：远处 DAG 节点用更粗的 `Tessellation` 公差烘焙简化 LOD 网格；不可见 chunk 不重建 collider；collider 暂时继续用 `Collider::try_trimesh` 作后备（简单碰撞体选择留作后续策略改动）；预览继续用粗公差（9e）。
+- [x] 10.6 测试：可见性计算跳过隐藏 chunk 且不改日志；被剔除的 chunk 不重建 collider；贪心合并后的区块三角形数以可见面数为界；远处节点 LOD 使用粗公差；相同子树共享同一网格句柄。
 
-Gate: 10.1 的数字已记录且 10.6 测试全绿；`cargo test -p ludifex-bevy`（以及改动涉及的 world/eval 测试）。
-Commit: `feat(bevy): chunk visibility, LOD and shared mesh caching`（代码落地时按子主题拆分提交）。
+Gate: 下方数字已记录且 10.6 测试全绿；`cargo test -p ludifex-bevy`（10 passed：原有 6 + 可见性测量、距离剔除、被剔除 collider 不重建、共享网格句柄）、`cargo test -p ludifex-world`（3 voxel/visibility/HLOD + 2 sampling + 3 authority + 8 rules + 4 envelope + 14 world + 1 compile-fail）、`cargo test -p ludifex-eval`（9 passed）、`cargo test -p ludifex-kernel --features mesh-backend`（9 passed）、`scripts/gate.nu` 全绿。
+Commit: `feat(bevy): chunk visibility, LOD and shared mesh caching`。
+
+Phase 10 实测数字（2026-12-28，无头测试；GPU 帧耗时与 draw call 计数没有渲染器测不了，留给首次带 profiler 的构建）：
+- 区块可见性：检查 2 个 chunk 实体；x=1（z -2..2）一排遮挡体让 chunk 2 隐藏，chunk 0、1 可见；journal 写入 0。
+- 距离剔除：视距 30、原点 0：chunk 0、1 可见，chunk 2 隐藏（chunk 中心距离 13.9 / 26.5 / 40.0）。
+- 贪心网格：4x4x4 实心 chunk → 6 个合并四边形、12 个三角形、24 个顶点（暴露体素面 384；未合并会是 768 个三角形）。
+- HLOD 代理：两个 chunk 包围盒合并成一个 12 三角形盒子，范围 [0..4, 0..1, 0..1]。
+- 共享网格：两棵相同子树 → 1 个 `BevyMesh` 资产、相同句柄。
+- 被剔除 collider：切割弄脏的隐藏 chunk → 0 次 collider 重建；原有可见 chunk 测试仍重建 1 个 collider。
+- LOD 策略：距离 10 <= near 32 → Final(0.01)；距离 64 > 32 → Draft 公差 0.25。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

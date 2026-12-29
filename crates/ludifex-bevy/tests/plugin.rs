@@ -4,8 +4,8 @@ use bevy::mesh::{Mesh as BevyMesh, Mesh3d, PrimitiveTopology};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use ludifex_bevy::{
-    LudifexChunk, LudifexEdit, LudifexNode, LudifexPlugin, LudifexPreview, LudifexSnapshot,
-    LudifexWorld,
+    ChunkVisibility, LudifexChunk, LudifexEdit, LudifexNode, LudifexPlugin, LudifexPreview,
+    LudifexSnapshot, LudifexWorld,
 };
 use ludifex_eval::Tessellation;
 use ludifex_ext::{PackId, PackManifest, PackVersion, Snapshot, VersionRange};
@@ -16,8 +16,8 @@ use ludifex_logic::LogicHost;
 use ludifex_op::{Axis, BoolOp, NodeId, Op, Plane, Primitive};
 use ludifex_world::{
     Aabb, Affordance, Affordances, ChunkId, ClientId, Command, DecorationKind, Envelope, Offer,
-    Region, RootOrigin, Scope, ScopeId, ScopeKind, Tags, TargetId, TargetKind, encode_envelope,
-    spawn_root,
+    Region, RootOrigin, Scope, ScopeId, ScopeKind, Tags, TargetId, TargetKind, TreeKind, TreeMode,
+    encode_envelope, spawn_root,
 };
 
 #[derive(Clone)]
@@ -527,4 +527,195 @@ fn a_settled_drag_commits_one_command_and_drops_the_preview() {
         .get::<Mesh3d>(node_entity)
         .expect("final mesh swapped");
     assert_ne!(swapped.0, old_mesh);
+}
+
+fn wall_occluders() -> std::collections::BTreeSet<ChunkId> {
+    (-2i64..=2)
+        .map(|z| ChunkId(1u64 | ((z as i32 as u32) as u64) << 32))
+        .collect()
+}
+
+#[test]
+fn a_measured_visibility_pass_skips_hidden_chunks_without_changing_the_journal() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let visible_chunk = app
+        .world_mut()
+        .spawn((LudifexChunk { chunk: ChunkId(1) }, Visibility::Inherited))
+        .id();
+    let hidden_chunk = app
+        .world_mut()
+        .spawn((LudifexChunk { chunk: ChunkId(2) }, Visibility::Inherited))
+        .id();
+    {
+        let mut view = app.world_mut().resource_mut::<ChunkVisibility>();
+        view.origin = Some([0.0, 0.0, 0.0]);
+        view.radius_chunks = 2;
+        view.max_distance = 1024.0;
+        view.occluders = wall_occluders();
+    }
+    let before = app.world().resource::<LudifexWorld>().0.journal().len();
+    app.update();
+
+    let view = app.world().resource::<ChunkVisibility>();
+    assert_eq!(view.checked, 2);
+    assert!(view.visible.contains(&ChunkId(1)));
+    assert!(!view.visible.contains(&ChunkId(2)));
+    assert_eq!(
+        app.world().get::<Visibility>(visible_chunk),
+        Some(&Visibility::Inherited)
+    );
+    assert_eq!(
+        app.world().get::<Visibility>(hidden_chunk),
+        Some(&Visibility::Hidden)
+    );
+    assert_eq!(
+        app.world().resource::<LudifexWorld>().0.journal().len(),
+        before,
+        "visibility culling never writes the journal"
+    );
+}
+
+#[test]
+fn a_chunk_beyond_the_view_distance_is_hidden() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    for chunk in [0u64, 1, 2] {
+        app.world_mut().spawn((
+            LudifexChunk {
+                chunk: ChunkId(chunk),
+            },
+            Visibility::Inherited,
+        ));
+    }
+    {
+        let mut view = app.world_mut().resource_mut::<ChunkVisibility>();
+        view.origin = Some([0.0, 0.0, 0.0]);
+        view.radius_chunks = 5;
+        view.max_distance = 30.0;
+    }
+    app.update();
+    let view = app.world().resource::<ChunkVisibility>();
+    assert!(view.visible.contains(&ChunkId(0)));
+    assert!(view.visible.contains(&ChunkId(1)));
+    assert!(!view.visible.contains(&ChunkId(2)));
+}
+
+#[test]
+fn a_culled_chunk_collider_is_not_rebuilt() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let world_tree = app.world().resource::<LudifexWorld>().0.world_tree();
+    let target = TargetId(1);
+    let hidden_chunk = ChunkId(2);
+    {
+        let mut resource = app.world_mut().resource_mut::<LudifexWorld>();
+        let world = &mut resource.0;
+        let root = spawn_root(world, world_tree, RootOrigin::WorldSeed, cube()).unwrap();
+        world.offer(Offer {
+            target,
+            kind: TargetKind::Anchor {
+                node: root,
+                name: "top".to_string(),
+            },
+            affords: Affordances::of(Affordance::Cuttable),
+            chunk: hidden_chunk,
+        });
+    }
+    let chunk_entity = app
+        .world_mut()
+        .spawn((
+            LudifexChunk {
+                chunk: hidden_chunk,
+            },
+            Visibility::Inherited,
+        ))
+        .id();
+    {
+        let mut view = app.world_mut().resource_mut::<ChunkVisibility>();
+        view.origin = Some([0.0, 0.0, 0.0]);
+        view.radius_chunks = 1;
+        view.max_distance = 1024.0;
+    }
+
+    app.world_mut().write_message(LudifexEdit {
+        command: Command::CutRegion {
+            tree: world_tree,
+            target,
+            region: Region {
+                size: [1.0, 1.0, 1.0],
+            },
+        },
+        tree: world_tree,
+        node: NodeId(2),
+    });
+    for _ in 0..2000 {
+        app.update();
+        let mut query = app.world_mut().query::<(&LudifexNode, &Mesh3d)>();
+        if query
+            .iter(app.world())
+            .any(|(node, _)| node.tree == world_tree && node.node == NodeId(2))
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+
+    assert_eq!(
+        app.world().get::<Visibility>(chunk_entity),
+        Some(&Visibility::Hidden)
+    );
+    assert!(
+        app.world().get::<Collider>(chunk_entity).is_none(),
+        "a culled chunk skips its collider rebuild"
+    );
+}
+
+#[test]
+fn equal_subtrees_share_one_mesh_handle() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let (tree_a, tree_b) = {
+        let mut resource = app.world_mut().resource_mut::<LudifexWorld>();
+        (
+            resource.0.create_tree(TreeKind::Item, TreeMode::Author),
+            resource.0.create_tree(TreeKind::Item, TreeMode::Author),
+        )
+    };
+    for tree in [tree_a, tree_b] {
+        app.world_mut().write_message(LudifexEdit {
+            command: Command::SpawnRoot {
+                tree,
+                origin: RootOrigin::Author,
+                op: cube(),
+            },
+            tree,
+            node: NodeId(0),
+        });
+    }
+    for _ in 0..2000 {
+        app.update();
+        let mut query = app.world_mut().query::<(&LudifexNode, &Mesh3d)>();
+        if query.iter(app.world()).count() == 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let handles: Vec<Handle<BevyMesh>> = {
+        let mut query = app.world_mut().query::<(&LudifexNode, &Mesh3d)>();
+        query
+            .iter(app.world())
+            .map(|(_, mesh)| mesh.0.clone())
+            .collect()
+    };
+    assert_eq!(handles.len(), 2);
+    assert_eq!(
+        handles[0], handles[1],
+        "equal subtrees share one mesh handle"
+    );
+    assert_eq!(
+        app.world().resource::<Assets<BevyMesh>>().len(),
+        1,
+        "one mesh asset for the shared subtree"
+    );
 }

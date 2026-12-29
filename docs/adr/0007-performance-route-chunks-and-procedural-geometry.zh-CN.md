@@ -2,7 +2,7 @@
 
 > **语言：** [English](0007-performance-route-chunks-and-procedural-geometry.md)（主文档） · 中文
 
-**状态：** Accepted（2026-12-28）——只记路线；实现列为 [PLAN.md](../PLAN.zh-CN.md) 的 Phase 10。
+**状态：** Accepted（2026-12-28）——已在 Phase 10 落地（2026-12-28）。
 **日期：** 2026-12-28
 
 ## 背景

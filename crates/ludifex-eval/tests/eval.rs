@@ -1,4 +1,4 @@
-use ludifex_eval::{EvalOutput, Evaluator, Tessellation};
+use ludifex_eval::{EvalOutput, Evaluator, LodPolicy, Tessellation};
 use ludifex_kernel::{Call, KernelVersion, MockBackend, MockShape};
 use ludifex_op::{BoolOp, Dag, Decor, Instance, Op, Primitive};
 
@@ -250,4 +250,14 @@ fn draft_tessellation_uses_a_coarse_tolerance() {
         Tessellation::DRAFT_TOLERANCE
     );
     assert!(Tessellation::Draft.tolerance() > fine.tolerance());
+}
+
+#[test]
+fn a_distant_node_lod_uses_the_coarse_tolerance() {
+    let policy = LodPolicy::new(32.0, 0.01);
+    assert_eq!(policy.tessellation_for(10.0), Tessellation::Final(0.01));
+    let far = policy.tessellation_for(64.0);
+    assert_eq!(far, Tessellation::Draft);
+    assert_eq!(far.tolerance(), Tessellation::DRAFT_TOLERANCE);
+    assert!(far.tolerance() > policy.near_tolerance);
 }

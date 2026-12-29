@@ -34,6 +34,31 @@ impl Tessellation {
     }
 }
 
+/// Distance LOD policy: near nodes evaluate at the final tolerance, distant
+/// nodes bake a simplified mesh with the coarse draft tolerance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LodPolicy {
+    pub near_distance: f64,
+    pub near_tolerance: f64,
+}
+
+impl LodPolicy {
+    pub const fn new(near_distance: f64, near_tolerance: f64) -> Self {
+        Self {
+            near_distance,
+            near_tolerance,
+        }
+    }
+
+    pub fn tessellation_for(self, distance: f64) -> Tessellation {
+        if distance > self.near_distance {
+            Tessellation::Draft
+        } else {
+            Tessellation::Final(self.near_tolerance)
+        }
+    }
+}
+
 /// Cache identity: equal subtrees under the same backend build share a record.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CacheKey {

@@ -21,6 +21,8 @@ mod root;
 mod sampling;
 mod scope;
 mod tree;
+mod visibility;
+mod voxel;
 mod world;
 
 pub use authority::{WriteDomain, WriteDomainId, apply_from};
@@ -38,7 +40,9 @@ pub use envelope::{
 };
 pub use reaction::{EvaluationPoint, Modifier, Reaction, ReactionTable, Rule, Verdict};
 pub use root::{BlueprintId, MaterialId, Recipe, RootOrigin, SpawnRefusal, spawn_root};
-pub use sampling::{CHUNK_SIZE, TargetSample, offset_2d};
+pub use sampling::{CHUNK_SIZE, TargetSample, chunk_of_point, chunk_origin, offset_2d};
 pub use scope::{Aabb, ModuleName, Scope, ScopeId, ScopeKind, Tag, Tags};
 pub use tree::{Anchor, Forest, Transform, Tree, TreeId, TreeKind, TreeMode};
+pub use visibility::visible_chunks;
+pub use voxel::{VoxelChunk, hlod_proxy_mesh};
 pub use world::{Degradation, PublishReport, World, WorldError};

@@ -355,14 +355,31 @@ impl World {
     pub fn rebuild_dirty(
         &mut self,
         sink: &mut impl ColliderSink,
+        mesh_of: impl FnMut(ChunkId) -> Mesh,
+    ) -> Vec<ChunkId> {
+        self.rebuild_dirty_if(sink, mesh_of, |_| true)
+    }
+
+    /// Like [`World::rebuild_dirty`], but only chunks accepted by `include`
+    /// are handed to the sink; the refused chunks stay dirty for a later pass.
+    pub fn rebuild_dirty_if(
+        &mut self,
+        sink: &mut impl ColliderSink,
         mut mesh_of: impl FnMut(ChunkId) -> Mesh,
+        mut include: impl FnMut(ChunkId) -> bool,
     ) -> Vec<ChunkId> {
         let dirty: Vec<ChunkId> = std::mem::take(&mut self.dirty).into_iter().collect();
-        for &chunk in &dirty {
-            let mesh = mesh_of(chunk);
-            sink.rebuild(chunk, &mesh);
+        let mut rebuilt = Vec::new();
+        for chunk in dirty {
+            if include(chunk) {
+                let mesh = mesh_of(chunk);
+                sink.rebuild(chunk, &mesh);
+                rebuilt.push(chunk);
+            } else {
+                self.dirty.insert(chunk);
+            }
         }
-        dirty
+        rebuilt
     }
 
     /// Resolves every placement that references `target` after the target's

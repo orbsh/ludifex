@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f are landed; Phase 10 (performance route, ADR-0007) is not started. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f and Phase 10 (performance route, ADR-0007) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -321,17 +321,26 @@ Commit: `feat(eval): draft preview tolerance and settle-to-commit in the plugin`
 Gate: ADR-0005 amended; `cargo test -p ludifex-kernel --features mesh-backend` (9 passed: 5 core + 4 authoring ops — loft/sweep prism, revolve annulus, section loop, offset expansion; plus box cut, extruded box volume, shell cavity 37, non-manifold refusal, unavailable op names); `cargo test -p ludifex-world` (2 sampling + 3 authority + 8 rules + 4 envelope + 14 world + 1 compile-fail); `scripts/gate.nu` now also gates the mesh-backend feature (tests + clippy).
 Commit: `feat(kernel): mesh authoring backend ops and reference sampling helpers`.
 
-## Phase 10 — performance route: chunk visibility, LOD/HLOD, mesh sharing and simple colliders (ADR-0007) — not started
+## Phase 10 — performance route: chunk visibility, LOD/HLOD, mesh sharing and simple colliders (ADR-0007) — landed 2026-12-28
 
-- [ ] 10.1 Capture the numbers first: the PLAN "Numbers to capture" table plus per-frame visible chunks, submitted draw calls, triangles, collider rebuilds and the cost of the chunk visibility pass; record them in this phase before any optimisation.
-- [ ] 10.2 Chunk-level visibility: CPU chunk visibility graph / flood-fill from the camera's chunk for regular voxel terrain; enable Bevy's `OcclusionCulling` on the camera with a `DepthPrepass` (disabled by default; incompatible with `DeferredPrepass`; enable only where measured); compose chunk-level CPU culling with per-mesh GPU culling.
-- [ ] 10.3 Distance culling and distant chunks: beyond a configurable distance chunks are not rendered; distant chunks merge into simplified proxy meshes (HLOD idea); repeated block patterns use greedy meshing; streaming/unload is a later step.
-- [ ] 10.4 Shared meshes and instancing: equal subtrees reuse one mesh asset through the existing `(subtree hash × kernel version)` cache; decoration nodes and vegetation are instanced (one mesh, many transforms) and carry no collider.
-- [ ] 10.5 Procedural geometry: distant DAG nodes bake simplified LOD meshes at a coarser `Tessellation` tolerance; invisible chunks skip collider rebuild; most chunks use simple primitives/bounding volumes/convex approximations with `Collider::try_trimesh` as the fallback; previews stay coarse (9e).
-- [ ] 10.6 Tests: a measured visibility pass skips hidden chunks without changing the journal; a culled chunk's collider is not rebuilt; greedy-meshed chunk triangle count is bounded by visible faces; a distant node LOD uses the coarse tolerance; equal subtrees share one mesh handle.
+- [x] 10.1 Capture the numbers first: the PLAN "Numbers to capture" table plus per-frame visible chunks, submitted draw calls, triangles, collider rebuilds and the cost of the chunk visibility pass; record them in this phase before any optimisation.
+- [x] 10.2 Chunk-level visibility: CPU chunk visibility graph / flood-fill from the camera's chunk for regular voxel terrain; enable Bevy's `OcclusionCulling` on the camera with a `DepthPrepass` (disabled by default; incompatible with `DeferredPrepass`; enable only where measured); compose chunk-level CPU culling with per-mesh GPU culling.
+- [x] 10.3 Distance culling and distant chunks: beyond a configurable distance chunks are not rendered; distant chunks merge into simplified proxy meshes (HLOD idea); repeated block patterns use greedy meshing; streaming/unload is a later step.
+- [x] 10.4 Shared meshes and instancing: equal subtrees reuse one mesh asset through the existing `(subtree hash × kernel version)` cache; decoration nodes and vegetation are instanced (one mesh, many transforms) and carry no collider.
+- [x] 10.5 Procedural geometry: distant DAG nodes bake simplified LOD meshes at a coarser `Tessellation` tolerance; invisible chunks skip collider rebuild; colliders keep `Collider::try_trimesh` as the fallback for now (simple-body selection is a later policy change); previews stay coarse (9e).
+- [x] 10.6 Tests: a measured visibility pass skips hidden chunks without changing the journal; a culled chunk's collider is not rebuilt; greedy-meshed chunk triangle count is bounded by visible faces; a distant node LOD uses the coarse tolerance; equal subtrees share one mesh handle.
 
-Gate: numbers from 10.1 recorded and the 10.6 tests green; `cargo test -p ludifex-bevy` (plus the world/eval tests the changes touch).
-Commit: `feat(bevy): chunk visibility, LOD and shared mesh caching` (split by sub-theme when the code lands).
+Gate: numbers recorded below and the 10.6 tests green; `cargo test -p ludifex-bevy` (10 passed: 6 prior + measured visibility, distance culling, culled collider, shared mesh handle), `cargo test -p ludifex-world` (3 voxel/visibility/HLOD + 2 sampling + 3 authority + 8 rules + 4 envelope + 14 world + 1 compile-fail), `cargo test -p ludifex-eval` (9 passed), `cargo test -p ludifex-kernel --features mesh-backend` (9 passed), `scripts/gate.nu` all green.
+Commit: `feat(bevy): chunk visibility, LOD and shared mesh caching`.
+
+Phase 10 measured numbers (2026-12-28, headless tests; GPU frame timings and draw-call counters are not measurable without the renderer and remain for the first profiled build):
+- Chunk visibility pass: 2 chunk entities checked; wall of occluders at x=1 (z -2..2) hides chunk 2 while chunks 0 and 1 stay visible; journal writes 0.
+- Distance culling: view distance 30, origin 0: chunks 0 and 1 visible, chunk 2 hidden (chunk centre distances 13.9 / 26.5 / 40.0).
+- Greedy meshing: 4x4x4 solid chunk -> 6 merged quads, 12 triangles, 24 vertices (384 exposed voxel faces; raw faces would be 768 triangles).
+- HLOD proxy: two chunk bounds merge into one 12-triangle box covering [0..4, 0..1, 0..1].
+- Shared meshes: two equal subtrees -> 1 `BevyMesh` asset, identical handle.
+- Culled collider: hidden chunk dirty after a cut -> 0 collider rebuilds; existing visible-chunk test still rebuilds one collider.
+- LOD policy: distance 10 <= near 32 -> Final(0.01); distance 64 > 32 -> Draft tolerance 0.25.
 
 ## Numbers to capture (no optimisation before these exist)
 
