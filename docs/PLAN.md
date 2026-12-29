@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation) and Phase 14 (keyboard/mouse input and voxel picking) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -386,6 +386,17 @@ Commit: `feat(terrain): deterministic seeded heightmap generation and streaming`
 
 Gate: `cargo test -p ludifex-world` (chunk_content 4 + voxel 3 + sampling 2 + pick 2 + authority 3 + rules 8 + envelope 4 + terrain 2 + world 14 + compile-fail 1); `cargo test -p ludifex-bevy` (21 passed: 19 prior + input + picking); `cargo test -p ludifex-eval` (9 passed); `cargo test -p ludifex-kernel --features mesh-backend` (9 passed); `scripts/gate.nu` all green.
 Commit: `feat(input): keyboard/mouse player input and voxel picking`.
+
+
+## Phase 15 — window application — landed 2026-12-28
+
+- [x] 15.1 New binary crate `crates/ludifex-app` (`ludifex` bin, workspace member): `DefaultPlugins` window at 1280×720, title shows the seed and control keys; `LudifexPlugin::new(MeshBackend::new()).with_terrain(TerrainGenerator::new(seed)).with_gpu_occlusion_culling(true)`.
+- [x] 15.2 Scene startup: perspective `Camera3d` at the terrain spawn height with `LudifexPlayer` (yaw 0, pitch -0.35, speed 12), directional sunlight with shadow maps, `GlobalAmbientLight { brightness: 250 }`; `CursorOptions` locked/hidden on startup, Esc toggles lock/release.
+- [x] 15.3 Seed from the first CLI argument (default 2026); chunk material is a matte terrain green; run with `cargo run -p ludifex-app --release -- [seed]`. Bevy features enable `bevy_winit`, `bevy_window`, `bevy_render`, `bevy_core_pipeline`, `x11` (native Wayland feature omitted until `wayland-client` pkg-config is available; app runs through XWayland for now).
+- [x] 15.4 Builds: `cargo build -p ludifex-app` green; `scripts/gate.nu` still green (world 35 + bevy 21 + eval 9 + kernel feature 9). No window smoke test in headless CI (no display server in the agent shell).
+
+Gate: `cargo build -p ludifex-app`; `scripts/gate.nu` all green.
+Commit: `feat(app): runnable window application over terrain`.
 
 ## Numbers to capture (no optimisation before these exist)
 
