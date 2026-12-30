@@ -100,6 +100,8 @@ pub(crate) enum CharacterModel {
     ThreeDAssetsMannequin,
     /// mint.gg CC0 wooden artist mannequin GLB (19,436 triangles).
     MintMannequin,
+    /// Hero GLB decimated another 10x (2,675 triangles), comparison tier.
+    HeroLightMannequin,
 }
 
 impl CharacterModel {
@@ -237,6 +239,7 @@ fn setup_scene(
     };
     let skirt_pos = (center_x + 3.0, center_z - 1.5);
     let kernelcad_pos = (center_x + 4.9, center_z - 1.5);
+    let hero_light_pos = (center_x - 4.5, center_z - 1.5);
     let three_d_assets_pos = (center_x + 6.8, center_z - 1.5);
     let mint_pos = (center_x + 8.7, center_z - 1.5);
     let doe_pos = (center_x - 2.6, center_z + 2.2);
@@ -301,6 +304,19 @@ fn setup_scene(
                 mint_pos.1,
             ],
             yaw: face_center(mint_pos.0, mint_pos.1),
+            can_fly: false,
+        },
+        CharacterSpawn {
+            id: 7,
+            name: "Hero 2.7k",
+            protagonist: false,
+            model: CharacterModel::HeroLightMannequin,
+            position: [
+                hero_light_pos.0,
+                map.height_at(hero_light_pos.0, hero_light_pos.1),
+                hero_light_pos.1,
+            ],
+            yaw: face_center(hero_light_pos.0, hero_light_pos.1),
             can_fly: false,
         },
         CharacterSpawn {
@@ -550,6 +566,8 @@ fn setup_scene(
         asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::THREE_DASSETS_ASSET_PATH));
     let mint_scene =
         asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::MINT_ASSET_PATH));
+    let hero_light_scene =
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::LIGHT_ASSET_PATH));
     spawn_characters(
         &mut commands,
         &mut meshes,
@@ -559,6 +577,7 @@ fn setup_scene(
             kernelcad: kernelcad_scene,
             three_d_assets: three_d_assets_scene,
             mint: mint_scene,
+            hero_light: hero_light_scene,
         },
         &spawn_list,
         face_budget,
@@ -793,6 +812,7 @@ struct ReferenceScenes {
     kernelcad: Handle<WorldAsset>,
     three_d_assets: Handle<WorldAsset>,
     mint: Handle<WorldAsset>,
+    hero_light: Handle<WorldAsset>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -846,7 +866,8 @@ fn spawn_characters(
             ),
             CharacterModel::KernelCadMannequin
             | CharacterModel::ThreeDAssetsMannequin
-            | CharacterModel::MintMannequin => Vec::new(),
+            | CharacterModel::MintMannequin
+            | CharacterModel::HeroLightMannequin => Vec::new(),
         };
         let mut actor_command = commands.spawn((
             CharacterActor { id: spawn.id },
@@ -878,6 +899,14 @@ fn spawn_characters(
             CharacterModel::MintMannequin => {
                 // Origin sits at mid-height on its stepped base; lift to ground.
                 mannequin::spawn_static_scene(parent, reference_scenes.mint.clone(), 1.0, 0.958);
+            }
+            CharacterModel::HeroLightMannequin => {
+                mannequin::spawn_static_scene(
+                    parent,
+                    reference_scenes.hero_light.clone(),
+                    1.0,
+                    0.0,
+                );
             }
             _ => {
                 for (mesh, material) in generated_parts {

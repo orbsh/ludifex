@@ -15,6 +15,8 @@ use bevy::prelude::*;
 use crate::CharacterActor;
 
 pub(crate) const ASSET_PATH: &str = "wooden-mannequin/stylized-mannequin-rigged.glb";
+/// Another 10x decimation of the hero GLB (2,675 triangles) for visual comparison.
+pub(crate) const LIGHT_ASSET_PATH: &str = "wooden-mannequin/stylized-mannequin-rigged-light.glb";
 /// CC0 reference mannequin from kernelCAD (548 triangles, 14 GLB nodes).
 pub(crate) const KERNELCAD_ASSET_PATH: &str = "kernelcad-mannequin/mannequin.glb";
 /// CC0 low-poly wooden artist's figure from 3dassets.dev (838 triangles,
@@ -70,6 +72,13 @@ pub(crate) struct MannequinPlayer {
     pub actor: u32,
 }
 
+/// Local transforms of the glTF scene at rest (bind pose), captured before the
+/// walk clip ever runs so stationary characters can return to a still pose.
+#[derive(Component)]
+pub(crate) struct MannequinRestPose {
+    transforms: Vec<(Entity, Transform)>,
+}
+
 /// Spawns the glTF mannequin scene under a character root. The scene is turned
 /// to face the character's forward (-Z).
 pub(crate) fn spawn_mannequin(root: &mut ChildSpawnerCommands, assets: &MannequinAssets) {
@@ -98,7 +107,7 @@ pub(crate) fn spawn_static_scene(
 
 /// Starts the looping walk clip on each newly spawned glTF character and tags
 /// its player with the owning actor id.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn start_mannequin_animations(
     mut commands: Commands,
     assets: Option<Res<MannequinAssets>>,
@@ -108,6 +117,8 @@ pub(crate) fn start_mannequin_animations(
     >,
     parents: Query<&ChildOf>,
     actors: Query<&CharacterActor>,
+    children: Query<&Children>,
+    transforms: Query<&Transform>,
 ) {
     let Some(assets) = assets else {
         return;
@@ -116,6 +127,19 @@ pub(crate) fn start_mannequin_animations(
         commands
             .entity(entity)
             .insert(AnimationGraphHandle(assets.walk_graph.clone()));
+        let mut rest = Vec::new();
+        let mut stack = vec![entity];
+        while let Some(current) = stack.pop() {
+            if let Ok(transform) = transforms.get(current) {
+                rest.push((current, *transform));
+            }
+            if let Ok(kids) = children.get(current) {
+                stack.extend(kids.iter());
+            }
+        }
+        commands
+            .entity(entity)
+            .insert(MannequinRestPose { transforms: rest });
         let mut current = entity;
         for _ in 0..16 {
             if let Ok(actor) = actors.get(current) {
@@ -129,23 +153,26 @@ pub(crate) fn start_mannequin_animations(
             };
             current = child_of.parent();
         }
-        player.play(assets.walk_node).repeat().set_speed(0.15);
+        // Idle characters stay in the bind pose; the walk clip starts on demand.
+        player.stop_all();
     }
 }
 
-/// Modulates each character's walk clip speed from its root displacement per
-/// second: a slow shuffle at rest and a full walk while moving.
+/// Drives the walk clip from each character's root displacement per second:
+/// stationary characters stay in the rest pose (no walking in place); moving
+/// characters play the walk clip at a speed proportional to their motion.
 pub(crate) fn drive_mannequin_animations(
     time: Res<Time>,
     assets: Option<Res<MannequinAssets>>,
     mut roots: Query<(&CharacterActor, &Transform, &mut MannequinMotion)>,
-    mut players: Query<(&MannequinPlayer, &mut AnimationPlayer)>,
+    mut players: Query<(&MannequinPlayer, &mut AnimationPlayer, &MannequinRestPose)>,
+    mut bone_transforms: Query<&mut Transform, Without<CharacterActor>>,
 ) {
     let Some(assets) = assets else {
         return;
     };
     let dt = time.delta_secs().clamp(0.0001, 0.1);
-    let mut speeds: HashMap<u32, f32> = HashMap::new();
+    let mut speeds: HashMap<u32, Option<f32>> = HashMap::new();
     for (actor, transform, mut motion) in &mut roots {
         let position = transform.translation;
         let moved = motion
@@ -153,13 +180,27 @@ pub(crate) fn drive_mannequin_animations(
             .map_or(0.0, |last| (position - last).length());
         motion.last_position = Some(position);
         let speed = moved / dt;
-        let target_walk = ((speed - 0.05) / 2.5).clamp(0.0, 1.0);
+        let target_walk = ((speed - 0.08) / 2.5).clamp(0.0, 1.0);
         motion.walk += (target_walk - motion.walk) * (1.0 - (-dt * 9.0).exp());
-        speeds.insert(actor.id, 0.15 + motion.walk * 1.15);
+        let clip_speed = if speed > 0.08 {
+            Some(0.15 + motion.walk * 1.15)
+        } else {
+            None
+        };
+        speeds.insert(actor.id, clip_speed);
     }
-    for (player, mut animation) in &mut players {
-        if let Some(speed) = speeds.get(&player.actor) {
-            animation.play(assets.walk_node).repeat().set_speed(*speed);
-        }
+    for (player, mut animation, rest) in &mut players {
+        let Some(speed) = speeds.get(&player.actor).copied().flatten() else {
+            if animation.is_playing_animation(assets.walk_node) {
+                animation.stop(assets.walk_node);
+            }
+            for (entity, transform) in &rest.transforms {
+                if let Ok(mut current) = bone_transforms.get_mut(*entity) {
+                    *current = *transform;
+                }
+            }
+            continue;
+        };
+        animation.play(assets.walk_node).repeat().set_speed(speed);
     }
 }
