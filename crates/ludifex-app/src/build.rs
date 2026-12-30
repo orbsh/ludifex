@@ -77,11 +77,19 @@ impl FoundationShape {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CurvePoint {
+    pub point: [f32; 2],
+    /// Symmetric bezier tangent pulled out of the control point by click-drag.
+    pub handle: [f32; 2],
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct WallPlan {
-    pub route: Vec<[f32; 2]>,
-    /// Highest completed stage: 0 route in progress, 1 route confirmed,
-    /// 2 thickness/height confirmed.
+    pub route: Vec<CurvePoint>,
+    /// Completed stages: 0 curve input in progress, 1 curve line confirmed
+    /// (frame input: thickness/height), 2 frame confirmed (wireframe with
+    /// volume), 3 filled with material.
     pub stage: u8,
     pub thickness: f32,
     pub height: f32,
@@ -233,7 +241,7 @@ impl BuildState {
                 if let Some(wall) = self.selected_wall.and_then(|i| self.walls.get_mut(i)) {
                     match wall.stage {
                         0 if wall.route.len() >= 2 => wall.stage = 1,
-                        1 => wall.stage = 2,
+                        1 | 2 => wall.stage += 1,
                         _ => {}
                     }
                 }
@@ -242,7 +250,7 @@ impl BuildState {
                 if let Some(house) = self.selected_house.and_then(|i| self.houses.get_mut(i)) {
                     match house.stage {
                         0 if !house.foundations.is_empty() => house.stage = 1,
-                        1 => house.stage = 2,
+                        1 | 2 => house.stage += 1,
                         _ => {}
                     }
                 }
@@ -266,6 +274,7 @@ impl BuildState {
                     return;
                 };
                 match wall.stage {
+                    3 => wall.stage = 2,
                     2 => {
                         wall.stage = 1;
                         wall.thickness = DEFAULT_THICKNESS;
@@ -295,6 +304,7 @@ impl BuildState {
                     return;
                 };
                 match house.stage {
+                    3 => house.stage = 2,
                     2 => {
                         house.stage = 1;
                         house.height = DEFAULT_HEIGHT;
@@ -388,7 +398,7 @@ impl BuildState {
             let Some(wall) = self.selected_wall.and_then(|i| self.walls.get_mut(i)) else {
                 return;
             };
-            if wall.stage < 1 {
+            if wall.stage != 1 {
                 return;
             }
             let mut changed = false;
@@ -419,7 +429,7 @@ impl BuildState {
             let Some(house) = self.selected_house.and_then(|i| self.houses.get_mut(i)) else {
                 return;
             };
-            if house.stage < 1 || y_steps == 0 {
+            if house.stage != 1 || y_steps == 0 {
                 return;
             }
             let next = (house.height + y_steps as f32 * UNIT_STEP).clamp(MIN_HEIGHT, MAX_HEIGHT);
@@ -435,20 +445,24 @@ impl BuildState {
     }
 
     /// Click in wall mode: select the wall under the pointer (resuming its
-    /// next stage), extend the selected draft route, or start a new wall.
-    pub(crate) fn select_or_start_wall(&mut self, point: [f32; 2]) {
+    /// next stage), extend the selected draft curve, or start a new wall.
+    /// Returns `true` when a new control point was appended.
+    pub(crate) fn select_or_start_wall(&mut self, point: [f32; 2]) -> bool {
         if let Some(index) = self.wall_at(point) {
             self.selected_wall = Some(index);
             self.touch();
-            return;
+            return false;
         }
         if let Some(index) = self.selected_wall {
             let changed = {
                 let Some(wall) = self.walls.get_mut(index) else {
-                    return;
+                    return false;
                 };
                 if wall.stage == 0 {
-                    wall.route.push(point);
+                    wall.route.push(CurvePoint {
+                        point,
+                        handle: [0.0, 0.0],
+                    });
                     true
                 } else {
                     false
@@ -457,23 +471,52 @@ impl BuildState {
             if changed {
                 self.touch();
             }
-            return;
+            return changed;
         }
         let mut wall = WallPlan::new();
-        wall.route.push(point);
+        wall.route.push(CurvePoint {
+            point,
+            handle: [0.0, 0.0],
+        });
         self.walls.push(wall);
         self.selected_wall = Some(self.walls.len() - 1);
         self.touch();
+        true
+    }
+
+    /// Pull the bezier handle of the most recently added control point out by
+    /// `handle` (ground-space offset from the control point).
+    pub(crate) fn set_last_curve_handle(&mut self, handle: [f32; 2]) {
+        let changed = {
+            let Some(wall) = self.selected_wall.and_then(|i| self.walls.get_mut(i)) else {
+                return;
+            };
+            if wall.stage != 0 {
+                return;
+            }
+            let Some(point) = wall.route.last_mut() else {
+                return;
+            };
+            if point.handle == handle {
+                return;
+            }
+            point.handle = handle;
+            true
+        };
+        if changed {
+            self.touch();
+        }
     }
 
     pub(crate) fn wall_at(&self, point: [f32; 2]) -> Option<usize> {
         let mut best: Option<(usize, f32)> = None;
         for (index, wall) in self.walls.iter().enumerate().rev() {
             let threshold = (wall.thickness * 0.75).max(1.2);
-            let distance = if wall.route.len() == 1 {
-                dist2(point, wall.route[0])
+            let sampled = sample_curve(&wall.route);
+            let distance = if sampled.len() == 1 {
+                dist2(point, sampled[0])
             } else {
-                wall.route
+                sampled
                     .windows(2)
                     .map(|pair| point_segment_distance(point, pair[0], pair[1]))
                     .fold(f32::MAX, f32::min)
@@ -524,6 +567,7 @@ impl BuildState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DragKind {
     TerrainHandle,
+    CurveHandle,
     FoundationMove,
     FoundationSquash,
     FoundationRotate,
@@ -571,8 +615,7 @@ struct BuildRadialRoot;
 struct BuildVisuals {
     last_revision: u64,
     wall_entity: Entity,
-    route_entity: Entity,
-    house_entity: Entity,
+    line_entity: Entity,
     overlay_entity: Entity,
     terrain_handle: Entity,
     move_handle: Entity,
@@ -613,17 +656,11 @@ fn spawn_build_visuals(
         reflectance: 0.02,
         ..default()
     });
-    let route_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.82, 0.24),
-        emissive: Color::srgb(0.9, 0.68, 0.12).into(),
+    let wire_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.86, 0.95, 1.0),
+        emissive: Color::srgb(0.45, 0.72, 0.95).into(),
         perceptual_roughness: 0.8,
         reflectance: 0.0,
-        ..default()
-    });
-    let house_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.78, 0.69, 0.55),
-        perceptual_roughness: 0.92,
-        reflectance: 0.02,
         ..default()
     });
     let overlay_material = materials.add(StandardMaterial {
@@ -653,11 +690,8 @@ fn spawn_build_visuals(
     let wall_entity = commands
         .spawn((MeshMaterial3d(wall_material), Visibility::Hidden))
         .id();
-    let route_entity = commands
-        .spawn((MeshMaterial3d(route_material), Visibility::Hidden))
-        .id();
-    let house_entity = commands
-        .spawn((MeshMaterial3d(house_material), Visibility::Hidden))
+    let line_entity = commands
+        .spawn((MeshMaterial3d(wire_material), Visibility::Hidden))
         .id();
     let overlay_entity = commands
         .spawn((MeshMaterial3d(overlay_material), Visibility::Hidden))
@@ -734,8 +768,7 @@ fn spawn_build_visuals(
     commands.insert_resource(BuildVisuals {
         last_revision: u64::MAX,
         wall_entity,
-        route_entity,
-        house_entity,
+        line_entity,
         overlay_entity,
         terrain_handle,
         move_handle,
@@ -1037,8 +1070,12 @@ fn build_pointer(
                 && let Some(point) =
                     cursor.and_then(|c| ground_point(&frames, &cameras, &world.0, c))
             {
-                state.select_or_start_wall(point);
+                let added = state.select_or_start_wall(point);
                 drag.reset_accumulators();
+                if added {
+                    drag.begin(DragKind::CurveHandle);
+                    drag.grab_offset = point;
+                }
             }
             if buttons.just_pressed(MouseButton::Right) {
                 state.cancel_or_exit();
@@ -1047,10 +1084,21 @@ fn build_pointer(
             if buttons.just_released(MouseButton::Left) {
                 drag.end();
             }
+            if buttons.pressed(MouseButton::Left)
+                && drag.kind == Some(DragKind::CurveHandle)
+                && let Some(point) =
+                    cursor.and_then(|c| ground_point(&frames, &cameras, &world.0, c))
+            {
+                let handle = [
+                    point[0] - drag.grab_offset[0],
+                    point[1] - drag.grab_offset[1],
+                ];
+                state.set_last_curve_handle(handle);
+            }
             let active = state
                 .selected_wall
                 .and_then(|index| state.walls.get(index))
-                .is_some_and(|wall| wall.stage >= 1);
+                .is_some_and(|wall| wall.stage == 1);
             if active && drag.kind.is_none() {
                 drag.accum_x += mdx;
                 drag.accum_y -= mdy;
@@ -1064,11 +1112,16 @@ fn build_pointer(
             }
         }
         BuildMode::House => {
+            let foundation_editing = state
+                .selected_house
+                .and_then(|index| state.houses.get(index))
+                .is_some_and(|house| house.stage == 0);
             if buttons.just_pressed(MouseButton::Left)
                 && let Some(cursor) = cursor
             {
                 let mut handled = false;
-                if let Some((house_index, foundation_index)) = state.selected_foundation()
+                if foundation_editing
+                    && let Some((house_index, foundation_index)) = state.selected_foundation()
                     && let Some((move_pos, squash_pos, rotate_pos)) =
                         foundation_handle_positions(&state, &world.0, house_index, foundation_index)
                 {
@@ -1105,13 +1158,23 @@ fn build_pointer(
                 }
                 if !handled && let Some(point) = ground_point(&frames, &cameras, &world.0, cursor) {
                     if let Some((house_index, foundation_index)) = state.foundation_at(point) {
+                        let stage_zero = state
+                            .houses
+                            .get(house_index)
+                            .is_some_and(|house| house.stage == 0);
                         if let Some(house) = state.houses.get_mut(house_index) {
                             house.selected_foundation = Some(foundation_index);
                         }
                         state.selected_house = Some(house_index);
-                        drag.begin(DragKind::FoundationMove);
-                        drag.grab_offset =
-                            foundation_center_offset(&state, house_index, foundation_index, point);
+                        if stage_zero {
+                            drag.begin(DragKind::FoundationMove);
+                            drag.grab_offset = foundation_center_offset(
+                                &state,
+                                house_index,
+                                foundation_index,
+                                point,
+                            );
+                        }
                         state.touch();
                     } else if state
                         .selected_house
@@ -1231,7 +1294,7 @@ fn build_pointer(
             let vertical = state
                 .selected_house
                 .and_then(|index| state.houses.get(index))
-                .is_some_and(|house| house.stage >= 1);
+                .is_some_and(|house| house.stage == 1);
             if vertical && drag.kind.is_none() {
                 drag.accum_y -= mdy;
                 let sy = (drag.accum_y / STEP_PIXELS).trunc() as i32;
@@ -1299,24 +1362,22 @@ fn sync_build_meshes(
     let Some(map) = world.0.heightmap() else {
         return;
     };
-    let mut wall = FlatMesh::default();
-    let mut route = FlatMesh::default();
+    let mut wall_solid = FlatMesh::default();
+    let mut lines = FlatMesh::default();
     for plan in &state.walls {
-        build_wall_solid(&mut wall, plan, map);
-        build_route_line(&mut route, plan, map);
+        build_wall_fill(&mut wall_solid, plan, map);
+        build_wall_wire(&mut lines, plan, map);
     }
-    let mut house = FlatMesh::default();
     for plan in &state.houses {
-        build_house_mesh(&mut house, plan, map);
+        build_house_wire(&mut lines, plan, map);
     }
     let mut overlay = FlatMesh::default();
     if let Some(selection) = &state.terrain {
         build_influence_ring(&mut overlay, selection, map);
     }
     let handles = [
-        (visuals.wall_entity, wall),
-        (visuals.route_entity, route),
-        (visuals.house_entity, house),
+        (visuals.wall_entity, wall_solid),
+        (visuals.line_entity, lines),
         (visuals.overlay_entity, overlay),
     ];
     for (entity, flat) in handles {
@@ -1369,7 +1430,11 @@ fn sync_build_handles(
         1.0,
     );
 
-    let house_handles = if state.mode == BuildMode::House {
+    let house_editable = state
+        .selected_house
+        .and_then(|index| state.houses.get(index))
+        .is_some_and(|house| house.stage == 0);
+    let house_handles = if state.mode == BuildMode::House && house_editable {
         state.selected_foundation().and_then(|(house, foundation)| {
             foundation_handle_positions(&state, &world.0, house, foundation)
         })
@@ -1425,41 +1490,96 @@ fn prompt_text(state: &BuildState) -> String {
         },
         BuildMode::Wall => match state.selected_wall.and_then(|index| state.walls.get(index)) {
             Some(wall) if wall.stage == 0 => format!(
-                "City Wall stage 1: click ground to draw the route ({} points)  Enter finish  Backspace undo  Esc deselect",
+                "City Wall stage 1 curve: click ground adds control point, hold-drag sets curve handle ({} points)  Enter finish  Backspace undo  Esc deselect",
                 wall.route.len()
             ),
             Some(wall) if wall.stage == 1 => format!(
-                "City Wall stage 2: move mouse left/right thickness {:.0} m, up/down height {:.0} m  Enter confirm  Del undo stage  Esc deselect",
-                wall.thickness, wall.height
+                "City Wall stage 2 frame: mouse left/right thickness {:.0} m, up/down height {:.0} m  volume {:.1} m3  Enter confirm frame  Del undo  Esc deselect",
+                wall.thickness,
+                wall.height,
+                wall_volume(wall)
+            ),
+            Some(wall) if wall.stage == 2 => format!(
+                "City Wall stage 3 fill: frame volume {:.1} m3  Enter fill (material debt allowed)  Del undo stage  Esc deselect",
+                wall_volume(wall)
             ),
             Some(wall) => format!(
-                "City Wall done: thickness {:.0} m height {:.0} m  move mouse to re-adjust  Del undo stage  Esc deselect",
-                wall.thickness, wall.height
+                "City Wall filled: volume {:.1} m3  Del undo fill  Esc deselect",
+                wall_volume(wall)
             ),
             None => "City Wall: click a wall to resume or click ground to start  Esc exit".to_string(),
         },
         BuildMode::House => match state.selected_house.and_then(|index| state.houses.get(index)) {
-            Some(house) if house.stage == 0 => "House stage 1: click ground to place foundation (1 square 2 circle 3 polygon)  drag handles move/squash/rotate  I subdivide  X delete partition  Enter finish  Esc deselect".to_string(),
+            Some(house) if house.stage == 0 => "House stage 1 foundation: click ground to place outline (1 square 2 circle 3 polygon)  drag handles move/squash/rotate  I subdivide  X delete partition  Enter finish  Esc deselect".to_string(),
             Some(house) if house.stage == 1 => format!(
-                "House stage 2: move mouse up/down height {:.0} m  Enter confirm  Del undo stage  Esc deselect",
+                "House stage 2 frame: move mouse up/down height {:.0} m  Enter confirm frame  Del undo  Esc deselect",
                 house.height
             ),
-            Some(house) => format!(
-                "House done: height {:.0} m  move mouse to re-adjust  Del undo stage  Esc deselect",
-                house.height
-            ),
+            Some(house) if house.stage == 2 => "House stage 3 hollow: Enter hollow interior  Del undo stage  Esc deselect".to_string(),
+            Some(_) => "House hollow frame done  Del undo stage  Esc deselect".to_string(),
             None => "House: click a foundation to resume or click ground to start  Esc exit".to_string(),
         },
     }
 }
 
-fn build_wall_solid(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
-    if wall.stage == 0 || wall.route.len() < 2 {
+fn bezier(a: CurvePoint, b: CurvePoint, t: f32) -> [f32; 2] {
+    let p0 = a.point;
+    let p1 = [a.point[0] + a.handle[0], a.point[1] + a.handle[1]];
+    let p2 = [b.point[0] - b.handle[0], b.point[1] - b.handle[1]];
+    let p3 = b.point;
+    let u = 1.0 - t;
+    let w0 = u * u * u;
+    let w1 = 3.0 * u * u * t;
+    let w2 = 3.0 * u * t * t;
+    let w3 = t * t * t;
+    [
+        p0[0] * w0 + p1[0] * w1 + p2[0] * w2 + p3[0] * w3,
+        p0[1] * w0 + p1[1] * w1 + p2[1] * w2 + p3[1] * w3,
+    ]
+}
+
+/// Samples the bezier route into a polyline (no extra control rings are
+/// introduced; the curve is the authored geometry, not a subdivided wall).
+pub(crate) fn sample_curve(route: &[CurvePoint]) -> Vec<[f32; 2]> {
+    if route.is_empty() {
+        return Vec::new();
+    }
+    if route.len() == 1 {
+        return vec![route[0].point];
+    }
+    let mut sampled = Vec::with_capacity(route.len() * 12);
+    for pair in route.windows(2) {
+        for step in 0..12 {
+            let t = step as f32 / 12.0;
+            sampled.push(bezier(pair[0], pair[1], t));
+        }
+    }
+    sampled.push(route[route.len() - 1].point);
+    sampled
+}
+
+/// Wall volume from the evaluated swept solid (length x thickness x height).
+pub(crate) fn wall_volume(wall: &WallPlan) -> f32 {
+    let sampled = sample_curve(&wall.route);
+    if sampled.len() < 2 {
+        return 0.0;
+    }
+    let length: f32 = sampled.windows(2).map(|pair| dist2(pair[0], pair[1])).sum();
+    length * wall.thickness.max(MIN_THICKNESS) * wall.height.max(MIN_HEIGHT)
+}
+
+/// Filled solid wall (stage 3 only).
+fn build_wall_fill(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
+    if wall.stage < 3 {
+        return;
+    }
+    let sampled = sample_curve(&wall.route);
+    if sampled.len() < 2 {
         return;
     }
     let half = wall.thickness.max(MIN_THICKNESS) * 0.5;
     let height = wall.height.max(MIN_HEIGHT);
-    for pair in wall.route.windows(2) {
+    for pair in sampled.windows(2) {
         let a = pair[0];
         let b = pair[1];
         let dir = Vec2::new(b[0] - a[0], b[1] - a[1]);
@@ -1499,121 +1619,201 @@ fn build_wall_solid(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
     }
 }
 
-fn build_route_line(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
-    if wall.route.is_empty() {
+/// Wireframe for the curve stage (thin ground line) and the frame stage
+/// (edges only where faces meet, no automatic subdivision).
+fn build_wall_wire(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
+    if wall.stage > 2 {
         return;
     }
-    if wall.route.len() == 1 {
-        let point = wall.route[0];
-        let y = map.height_at(point[0], point[1]) + 0.24;
-        let corner = |dx: f32, dz: f32| -> Vec3 { Vec3::new(point[0] + dx, y, point[1] + dz) };
-        quad(
-            mesh,
-            corner(-0.35, -0.35),
-            corner(-0.35, 0.35),
-            corner(0.35, 0.35),
-            corner(0.35, -0.35),
-            Vec3::Y,
-        );
+    let sampled = sample_curve(&wall.route);
+    if sampled.is_empty() {
         return;
     }
-    let half_width = 0.16;
-    for pair in wall.route.windows(2) {
-        let a = Vec2::new(pair[0][0], pair[0][1]);
-        let b = Vec2::new(pair[1][0], pair[1][1]);
-        let dir = b - a;
-        if dir.length() < 1e-4 {
-            continue;
+    // Stage 1 (and the reference line while the frame is being adjusted):
+    // the curve itself is a thin ground line following the terrain.
+    if wall.stage <= 1 {
+        let half_width = 0.12;
+        if sampled.len() == 1 {
+            let point = sampled[0];
+            let y = map.height_at(point[0], point[1]) + 0.2;
+            let corner = |dx: f32, dz: f32| -> Vec3 { Vec3::new(point[0] + dx, y, point[1] + dz) };
+            quad(
+                mesh,
+                corner(-0.3, -0.3),
+                corner(-0.3, 0.3),
+                corner(0.3, 0.3),
+                corner(0.3, -0.3),
+                Vec3::Y,
+            );
+        } else {
+            for pair in sampled.windows(2) {
+                push_ground_ribbon(mesh, pair[0], pair[1], half_width, 0.2, map);
+            }
         }
-        let steps = (dir.length() / 0.5).ceil().max(1.0) as usize;
-        let d = dir.normalize();
-        let n = Vec2::new(-d.y, d.x) * half_width;
-        for step in 0..steps {
-            let t0 = step as f32 / steps as f32;
-            let t1 = (step + 1) as f32 / steps as f32;
-            let p0 = a + dir * t0;
-            let p1 = a + dir * t1;
-            let l0 = p0 + n;
-            let r0 = p0 - n;
-            let l1 = p1 + n;
-            let r1 = p1 - n;
-            let v = |p: Vec2| Vec3::new(p.x, map.height_at(p.x, p.y) + 0.24, p.y);
-            quad(mesh, v(l0), v(r0), v(r1), v(l1), Vec3::Y);
-        }
+    }
+    if wall.stage < 1 || sampled.len() < 2 {
+        return;
+    }
+    let half = wall.thickness.max(MIN_THICKNESS) * 0.5;
+    let height = wall.height.max(MIN_HEIGHT);
+    let left_top: Vec<(Vec3, Vec3)> = sampled
+        .iter()
+        .map(|p| {
+            let dir = curve_direction(&sampled, p);
+            let n = Vec2::new(-dir.y, dir.x) * half;
+            let lx = p[0] + n.x;
+            let lz = p[1] + n.y;
+            let rx = p[0] - n.x;
+            let rz = p[1] - n.y;
+            (
+                Vec3::new(lx, map.height_at(lx, lz), lz),
+                Vec3::new(rx, map.height_at(rx, rz), rz),
+            )
+        })
+        .collect();
+    let top_y = |p: [f32; 2]| map.height_at(p[0], p[1]) + height;
+    // Longitudinal edges: top-left, top-right, bottom-left, bottom-right.
+    for i in 0..left_top.len().saturating_sub(1) {
+        let (al, ar) = left_top[i];
+        let (bl, br) = left_top[i + 1];
+        let atl = Vec3::new(al.x, top_y(sampled[i]), al.z);
+        let atr = Vec3::new(ar.x, top_y(sampled[i]), ar.z);
+        let btl = Vec3::new(bl.x, top_y(sampled[i + 1]), bl.z);
+        let btr = Vec3::new(br.x, top_y(sampled[i + 1]), br.z);
+        push_box_edge(mesh, al, bl, WIRE_WIDTH);
+        push_box_edge(mesh, ar, br, WIRE_WIDTH);
+        push_box_edge(mesh, atl, btl, WIRE_WIDTH);
+        push_box_edge(mesh, atr, btr, WIRE_WIDTH);
+    }
+    // Cross-section edges only at face boundaries: the route endpoints and
+    // the authored control points (no automatic rings between them).
+    let mut boundary_indices = vec![0usize, sampled.len() - 1];
+    for control in 1..wall.route.len() {
+        boundary_indices.push((control * 12).min(sampled.len() - 1));
+    }
+    boundary_indices.sort_unstable();
+    boundary_indices.dedup();
+    for index in boundary_indices {
+        let (left, right) = left_top[index];
+        let top = top_y(sampled[index]);
+        let tl = Vec3::new(left.x, top, left.z);
+        let tr = Vec3::new(right.x, top, right.z);
+        push_box_edge(mesh, left, tl, WIRE_WIDTH);
+        push_box_edge(mesh, right, tr, WIRE_WIDTH);
+        push_box_edge(mesh, left, right, WIRE_WIDTH);
+        push_box_edge(mesh, tl, tr, WIRE_WIDTH);
     }
 }
 
-fn build_house_mesh(mesh: &mut FlatMesh, house: &HousePlan, map: &HeightMap) {
+fn curve_direction(sampled: &[[f32; 2]], p: &[f32; 2]) -> Vec2 {
+    let count = sampled.len();
+    for (index, sample) in sampled.iter().enumerate() {
+        if sample == p {
+            let a = sampled[index.saturating_sub(1)];
+            let b = sampled[(index + 1).min(count - 1)];
+            let dir = Vec2::new(b[0] - a[0], b[1] - a[1]);
+            if dir.length() > 1e-5 {
+                return dir.normalize();
+            }
+        }
+    }
+    Vec2::X
+}
+
+const WIRE_WIDTH: f32 = 0.07;
+const HOUSE_SHELL: f32 = 0.3;
+
+/// House wireframes: stage 1 thin ground outlines, stage 2/3 vertical frame
+/// edges, stage 4 (hollow) adds the inner cavity frame. Edges only where
+/// faces meet; faces have no interior grid lines.
+fn build_house_wire(mesh: &mut FlatMesh, house: &HousePlan, map: &HeightMap) {
     for foundation in &house.foundations {
-        let thickness = if house.stage >= 1 {
-            house.height.max(MIN_HEIGHT)
-        } else {
-            0.35
-        };
-        build_foundation(mesh, foundation, thickness, map);
+        let outline = foundation_outline(foundation);
+        if outline.len() < 3 {
+            continue;
+        }
+        let base = map.height_at(foundation.center[0], foundation.center[1]);
+        if house.stage == 0 {
+            for index in 0..outline.len() {
+                let p = outline[index];
+                let q = outline[(index + 1) % outline.len()];
+                push_ground_ribbon(mesh, p, q, 0.12, 0.16, map);
+            }
+            continue;
+        }
+        let height = house.height.max(MIN_HEIGHT);
+        let top = base + height;
+        let height_at = |p: [f32; 2]| map.height_at(p[0], p[1]);
+        for index in 0..outline.len() {
+            let p = outline[index];
+            let q = outline[(index + 1) % outline.len()];
+            let pb = Vec3::new(p[0], height_at(p).min(top), p[1]);
+            let qb = Vec3::new(q[0], height_at(q).min(top), q[1]);
+            let pt = Vec3::new(p[0], top, p[1]);
+            let qt = Vec3::new(q[0], top, q[1]);
+            push_box_edge(mesh, pb, qb, WIRE_WIDTH);
+            push_box_edge(mesh, pt, qt, WIRE_WIDTH);
+            push_box_edge(mesh, pb, pt, WIRE_WIDTH);
+        }
+        if house.stage >= 3 {
+            let inner = inset_foundation(foundation, HOUSE_SHELL);
+            let inner_outline = foundation_outline(&inner);
+            let inner_bottom = base + HOUSE_SHELL;
+            let inner_top = base + height - HOUSE_SHELL;
+            if inner_top > inner_bottom && inner_outline.len() >= 3 {
+                for index in 0..inner_outline.len() {
+                    let p = inner_outline[index];
+                    let q = inner_outline[(index + 1) % inner_outline.len()];
+                    let pb = Vec3::new(p[0], inner_bottom, p[1]);
+                    let qb = Vec3::new(q[0], inner_bottom, q[1]);
+                    let pt = Vec3::new(p[0], inner_top, p[1]);
+                    let qt = Vec3::new(q[0], inner_top, q[1]);
+                    push_box_edge(mesh, pb, qb, WIRE_WIDTH);
+                    push_box_edge(mesh, pt, qt, WIRE_WIDTH);
+                    push_box_edge(mesh, pb, pt, WIRE_WIDTH);
+                }
+            }
+        }
     }
     for (index, a) in house.foundations.iter().enumerate() {
         for b in house.foundations.iter().skip(index + 1) {
-            if a.partition && b.partition && foundations_adjacent(a, b) {
-                build_partition(mesh, a, b, house, map);
+            if a.partition
+                && b.partition
+                && foundations_adjacent(a, b)
+                && let Some((p, q)) = partition_segment(a, b)
+            {
+                let y0 = map.height_at(p.x, p.y) + 0.16;
+                let y1 = map.height_at(q.x, q.y) + 0.16;
+                let v = |point: Vec2, y: f32| Vec3::new(point.x, y, point.y);
+                push_box_edge(mesh, v(p, y0), v(q, y1), WIRE_WIDTH);
+                if house.stage >= 1 {
+                    let top = map.height_at(
+                        (a.center[0] + b.center[0]) * 0.5,
+                        (a.center[1] + b.center[1]) * 0.5,
+                    ) + house.height.max(MIN_HEIGHT);
+                    let tp = v(p, top);
+                    let tq = v(q, top);
+                    push_box_edge(mesh, tp, tq, WIRE_WIDTH);
+                    push_box_edge(mesh, v(p, y0), tp, WIRE_WIDTH);
+                    push_box_edge(mesh, v(q, y1), tq, WIRE_WIDTH);
+                }
             }
         }
     }
 }
 
-fn build_foundation(mesh: &mut FlatMesh, foundation: &Foundation, thickness: f32, map: &HeightMap) {
-    let outline = foundation_outline(foundation);
-    if outline.len() < 3 {
-        return;
-    }
-    let base = map.height_at(foundation.center[0], foundation.center[1]);
-    let top = base + thickness;
-    for index in 0..outline.len() {
-        let p = outline[index];
-        let q = outline[(index + 1) % outline.len()];
-        let b0 = Vec3::new(p[0], map.height_at(p[0], p[1]).min(top), p[1]);
-        let b1 = Vec3::new(q[0], map.height_at(q[0], q[1]).min(top), q[1]);
-        let t0 = Vec3::new(p[0], top, p[1]);
-        let t1 = Vec3::new(q[0], top, q[1]);
-        let mid = Vec2::new(
-            (p[0] + q[0]) * 0.5 - foundation.center[0],
-            (p[1] + q[1]) * 0.5 - foundation.center[1],
-        );
-        quad(mesh, b0, b1, t1, t0, Vec3::new(mid.x, 0.0, mid.y));
-    }
-    let top_point = Vec3::new(foundation.center[0], top, foundation.center[1]);
-    for index in 0..outline.len() {
-        let p = outline[index];
-        let q = outline[(index + 1) % outline.len()];
-        triangle(
-            mesh,
-            top_point,
-            Vec3::new(p[0], top, p[1]),
-            Vec3::new(q[0], top, q[1]),
-            Vec3::Y,
-        );
-    }
+fn inset_foundation(foundation: &Foundation, inset: f32) -> Foundation {
+    let mut inner = foundation.clone();
+    inner.half = [
+        (foundation.half[0] - inset).max(0.05),
+        (foundation.half[1] - inset).max(0.05),
+    ];
+    inner
 }
 
-fn build_partition(
-    mesh: &mut FlatMesh,
-    a: &Foundation,
-    b: &Foundation,
-    house: &HousePlan,
-    map: &HeightMap,
-) {
+fn partition_segment(a: &Foundation, b: &Foundation) -> Option<(Vec2, Vec2)> {
     let (a_min, a_max) = foundation_aabb(a);
     let (b_min, b_max) = foundation_aabb(b);
-    let base = map.height_at(
-        (a.center[0] + b.center[0]) * 0.5,
-        (a.center[1] + b.center[1]) * 0.5,
-    );
-    let y =
-        base + if house.stage >= 1 {
-            house.height.max(MIN_HEIGHT)
-        } else {
-            0.35
-        } + 0.08;
     let dx = b.center[0] - a.center[0];
     let dz = b.center[1] - a.center[1];
     if dx.abs() >= dz.abs() {
@@ -1624,9 +1824,7 @@ fn build_partition(
         };
         let z0 = a_min[1].max(b_min[1]);
         let z1 = a_max[1].min(b_max[1]);
-        if z1 - z0 > 0.2 {
-            push_line_ribbon(mesh, Vec2::new(x, z0), Vec2::new(x, z1), 0.14, y);
-        }
+        (z1 - z0 > 0.2).then_some((Vec2::new(x, z0), Vec2::new(x, z1)))
     } else {
         let z = if dz >= 0.0 {
             (a_max[1] + b_min[1]) * 0.5
@@ -1635,21 +1833,53 @@ fn build_partition(
         };
         let x0 = a_min[0].max(b_min[0]);
         let x1 = a_max[0].min(b_max[0]);
-        if x1 - x0 > 0.2 {
-            push_line_ribbon(mesh, Vec2::new(x0, z), Vec2::new(x1, z), 0.14, y);
-        }
+        (x1 - x0 > 0.2).then_some((Vec2::new(x0, z), Vec2::new(x1, z)))
     }
 }
 
-fn push_line_ribbon(mesh: &mut FlatMesh, a: Vec2, b: Vec2, width: f32, y: f32) {
+fn push_ground_ribbon(
+    mesh: &mut FlatMesh,
+    a: [f32; 2],
+    b: [f32; 2],
+    width: f32,
+    lift: f32,
+    map: &HeightMap,
+) {
+    let dir = Vec2::new(b[0] - a[0], b[1] - a[1]);
+    if dir.length() < 1e-4 {
+        return;
+    }
+    let steps = (dir.length() / 0.5).ceil().max(1.0) as usize;
+    let d = dir.normalize();
+    let n = Vec2::new(-d.y, d.x) * (width * 0.5);
+    let v = |p: Vec2| Vec3::new(p.x, map.height_at(p.x, p.y) + lift, p.y);
+    for step in 0..steps {
+        let t0 = step as f32 / steps as f32;
+        let t1 = (step + 1) as f32 / steps as f32;
+        let p0 = Vec2::new(a[0], a[1]) + dir * t0;
+        let p1 = Vec2::new(a[0], a[1]) + dir * t1;
+        quad(mesh, v(p0 + n), v(p0 - n), v(p1 - n), v(p1 + n), Vec3::Y);
+    }
+}
+
+fn push_box_edge(mesh: &mut FlatMesh, a: Vec3, b: Vec3, width: f32) {
     let dir = b - a;
     if dir.length() < 1e-4 {
         return;
     }
     let d = dir.normalize();
-    let n = Vec2::new(-d.y, d.x) * (width * 0.5);
-    let v = |p: Vec2| Vec3::new(p.x, y, p.y);
-    quad(mesh, v(a + n), v(a - n), v(b - n), v(b + n), Vec3::Y);
+    let helper = if d.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+    let s1 = d.cross(helper).normalize() * (width * 0.5);
+    let s2 = d.cross(s1).normalize() * (width * 0.5);
+    let corners = |p: Vec3| [p + s1 + s2, p + s1 - s2, p - s1 - s2, p - s1 + s2];
+    let ac = corners(a);
+    let bc = corners(b);
+    let center = (a + b) * 0.5;
+    for index in 0..4 {
+        let next = (index + 1) % 4;
+        let mid = (ac[index] + ac[next] + bc[index] + bc[next]) * 0.25;
+        quad(mesh, ac[index], ac[next], bc[next], bc[index], mid - center);
+    }
 }
 
 fn build_influence_ring(mesh: &mut FlatMesh, selection: &TerrainEdit, map: &HeightMap) {
@@ -1797,16 +2027,37 @@ mod tests {
         assert_eq!(state.walls[0].height, MIN_HEIGHT);
         state.confirm_stage();
         assert_eq!(state.walls[0].stage, 2);
+        state.confirm_stage();
+        assert_eq!(state.walls[0].stage, 3);
 
         state.cancel_or_exit();
         assert_eq!(state.mode, BuildMode::Wall);
         assert!(state.selected_wall.is_none());
         assert_eq!(state.wall_at([5.0, 0.0]), Some(0));
         state.delete_latest_stage();
+        assert_eq!(state.walls[0].stage, 2);
+        state.delete_latest_stage();
         assert_eq!(state.walls[0].stage, 1);
         assert_eq!(state.walls[0].thickness, DEFAULT_THICKNESS);
         state.delete_latest_stage();
         assert!(state.walls.is_empty());
+    }
+
+    #[test]
+    fn curve_handles_bend_the_route_and_wall_volume_is_positive() {
+        let mut state = wall_state();
+        state.select_or_start_wall([0.0, 0.0]);
+        state.select_or_start_wall([10.0, 0.0]);
+        let straight = wall_volume(&state.walls[0]);
+        assert!(straight > 0.0);
+        state.set_last_curve_handle([0.0, 4.0]);
+        let bend = sample_curve(&state.walls[0].route);
+        let min_z = bend.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+        assert!(min_z < -1.0, "bezier handle pulls the curve out ({min_z})");
+        assert!(wall_volume(&state.walls[0]) >= straight);
+        state.confirm_stage();
+        state.step_wall_dimensions(1, 0);
+        assert_eq!(state.walls[0].thickness, DEFAULT_THICKNESS + 1.0);
     }
 
     #[test]
@@ -1879,6 +2130,10 @@ mod tests {
         state.step_house_height(-100);
         assert_eq!(state.houses[0].height, MIN_HEIGHT);
         state.confirm_stage();
+        assert_eq!(state.houses[0].stage, 2);
+        state.confirm_stage();
+        assert_eq!(state.houses[0].stage, 3);
+        state.delete_latest_stage();
         assert_eq!(state.houses[0].stage, 2);
         state.delete_latest_stage();
         assert_eq!(state.houses[0].stage, 1);
