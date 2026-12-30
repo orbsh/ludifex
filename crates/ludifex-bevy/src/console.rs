@@ -167,7 +167,7 @@ pub struct ConsoleContext<'a> {
     pub console: &'a mut LudifexConsole,
 }
 
-const HELP_TEXT: &str = "commands: help | mode rpg|rts|god | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select character <id>... | select all | select clear | inspect | camera mode roam|fly | camera character_lock on|off | camera eye <h> | camera viewport_lock on|off | camera view_lock on|off | camera lock yaw <deg> | camera lock pitch <deg> | camera distance <d> | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
+const HELP_TEXT: &str = "commands: help | mode rpg|rts|god | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select character <id>... | select all | select clear | inspect | camera mode roam|fly | camera character_lock on|off | camera eye <h> | camera viewport_lock on|off | camera view_lock on|off | camera invert_y on|off | camera lock yaw <deg> | camera lock pitch <deg> | camera distance <d> | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
 
 /// Executes one command line, logs the echo and reply to the console and
 /// returns the reply. Empty lines do nothing.
@@ -553,6 +553,13 @@ fn command_camera(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
             };
             ctx.camera.view_distance = value.clamp(0.0, 40.0);
             format!("camera view distance = {}", ctx.camera.view_distance)
+        }
+        Some("invert_y") | Some("natural_look") => {
+            let Some(value) = parse_on_off(args.get(1)) else {
+                return "usage: camera invert_y on|off   (on = Y-axis inverted / cannon style; off = natural)".to_string();
+            };
+            ctx.camera.invert_y = value;
+            format!("camera invert_y = {value}")
         }
         Some("viewport_lock") | Some("viewport") => {
             let Some(value) = parse_on_off(args.get(1)) else {

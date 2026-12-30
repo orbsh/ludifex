@@ -832,6 +832,12 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
             );
             spawn_config_row(
                 body,
+                "invert Y axis",
+                format!("{}", camera.invert_y),
+                &[("On", "camera invert_y on"), ("Off", "camera invert_y off")],
+            );
+            spawn_config_row(
+                body,
                 "locked yaw / pitch",
                 format!(
                     "{:.0}° / {:.0}°",

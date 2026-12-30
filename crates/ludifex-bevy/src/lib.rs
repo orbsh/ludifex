@@ -346,6 +346,9 @@ pub struct LudifexCamera {
     pub locked_pitch: f32,
     /// Third-person distance from the focus/character; 0 = first person.
     pub view_distance: f32,
+    /// Y-axis inversion (flight/cannon style): mouse down looks down.
+    /// Off (default) is the natural look: mouse up looks up.
+    pub invert_y: bool,
     pub control: ControlMode,
 }
 
@@ -360,6 +363,7 @@ impl Default for LudifexCamera {
             locked_yaw: 0.0,
             locked_pitch: -0.35,
             view_distance: 4.5,
+            invert_y: false,
             control: ControlMode::Rpg,
         }
     }
@@ -1135,11 +1139,13 @@ fn read_keyboard_mouse(
         || buttons
             .as_ref()
             .is_some_and(|buttons| buttons.pressed(MouseButton::Right));
+    let invert_y = camera.as_ref().is_some_and(|camera| camera.invert_y);
     let mut look = [0.0f32; 2];
     if rotate {
         for motion in motions {
             look[0] += motion.delta.x * map.sensitivity;
-            look[1] -= motion.delta.y * map.sensitivity;
+            let pitch = motion.delta.y * map.sensitivity;
+            look[1] += if invert_y { -pitch } else { pitch };
         }
     }
     input.move_axis = axis;

@@ -1191,6 +1191,32 @@ fn keyboard_and_mouse_drive_the_player() {
 }
 
 #[test]
+fn vertical_look_follows_the_mouse_and_invert_y_flips_it() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    app.insert_resource(ButtonInput::<KeyCode>::default());
+    app.world_mut().write_message(MouseMotion {
+        delta: Vec2::new(0.0, 50.0),
+    });
+    app.update();
+    assert!(
+        (app.world().resource::<PlayerInput>().look_delta[1] - 0.1).abs() < 1e-4,
+        "natural look: mouse down looks down (+pitch), got {:?}",
+        app.world().resource::<PlayerInput>().look_delta
+    );
+    app.world_mut().resource_mut::<LudifexCamera>().invert_y = true;
+    app.world_mut().write_message(MouseMotion {
+        delta: Vec2::new(0.0, 50.0),
+    });
+    app.update();
+    assert!(
+        (app.world().resource::<PlayerInput>().look_delta[1] + 0.1).abs() < 1e-4,
+        "invert_y: mouse down looks up (-pitch), got {:?}",
+        app.world().resource::<PlayerInput>().look_delta
+    );
+}
+
+#[test]
 fn mouse_click_digs_and_places_voxels() {
     let mut app = App::new();
     app.add_plugins(LudifexPlugin::new(TestBackend));
