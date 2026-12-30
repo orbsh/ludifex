@@ -17,6 +17,11 @@ use crate::CharacterActor;
 pub(crate) const ASSET_PATH: &str = "wooden-mannequin/stylized-mannequin-rigged.glb";
 /// CC0 reference mannequin from kernelCAD (548 triangles, 14 GLB nodes).
 pub(crate) const KERNELCAD_ASSET_PATH: &str = "kernelcad-mannequin/mannequin.glb";
+/// CC0 low-poly wooden artist's figure from 3dassets.dev (838 triangles,
+/// authored 0.304 m tall including its stand).
+pub(crate) const THREE_DASSETS_ASSET_PATH: &str = "3dassets-mannequin/mannequin.glb";
+/// CC0 wooden artist mannequin from mint.gg (19,436 triangles, 1.5 MB).
+pub(crate) const MINT_ASSET_PATH: &str = "mint-mannequin/mannequin.glb";
 const WALK_ANIMATION_INDEX: usize = 1;
 /// glTF characters face +Z; Bevy's forward is -Z.
 const SCENE_YAW: f32 = std::f32::consts::PI;
@@ -75,10 +80,19 @@ pub(crate) fn spawn_mannequin(root: &mut ChildSpawnerCommands, assets: &Mannequi
 }
 
 /// Spawns a static glTF scene with the same glTF-to-Bevy yaw convention.
-pub(crate) fn spawn_static_scene(root: &mut ChildSpawnerCommands, scene: Handle<WorldAsset>) {
+/// `scale` and `y_offset` normalize reference assets to the scene's height
+/// and ground plane.
+pub(crate) fn spawn_static_scene(
+    root: &mut ChildSpawnerCommands,
+    scene: Handle<WorldAsset>,
+    scale: f32,
+    y_offset: f32,
+) {
     root.spawn((
         WorldAssetRoot(scene),
-        Transform::from_rotation(Quat::from_rotation_y(SCENE_YAW)),
+        Transform::from_xyz(0.0, y_offset, 0.0)
+            .with_rotation(Quat::from_rotation_y(SCENE_YAW))
+            .with_scale(Vec3::splat(scale)),
     ));
 }
 
