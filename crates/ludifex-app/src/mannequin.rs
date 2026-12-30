@@ -15,6 +15,8 @@ use bevy::prelude::*;
 use crate::CharacterActor;
 
 pub(crate) const ASSET_PATH: &str = "wooden-mannequin/stylized-mannequin-rigged.glb";
+/// CC0 reference mannequin from kernelCAD (548 triangles, 14 GLB nodes).
+pub(crate) const KERNELCAD_ASSET_PATH: &str = "kernelcad-mannequin/mannequin.glb";
 const WALK_ANIMATION_INDEX: usize = 1;
 /// glTF characters face +Z; Bevy's forward is -Z.
 const SCENE_YAW: f32 = std::f32::consts::PI;
@@ -68,6 +70,14 @@ pub(crate) struct MannequinPlayer {
 pub(crate) fn spawn_mannequin(root: &mut ChildSpawnerCommands, assets: &MannequinAssets) {
     root.spawn((
         WorldAssetRoot(assets.scene.clone()),
+        Transform::from_rotation(Quat::from_rotation_y(SCENE_YAW)),
+    ));
+}
+
+/// Spawns a static glTF scene with the same glTF-to-Bevy yaw convention.
+pub(crate) fn spawn_static_scene(root: &mut ChildSpawnerCommands, scene: Handle<WorldAsset>) {
+    root.spawn((
+        WorldAssetRoot(scene),
         Transform::from_rotation(Quat::from_rotation_y(SCENE_YAW)),
     ));
 }

@@ -23,6 +23,7 @@ mod wooden;
 use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::ecs::system::SystemParam;
+use bevy::gltf::GltfAssetLabel;
 use bevy::image::Image;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::Mesh as BevyMesh;
@@ -92,6 +93,8 @@ pub(crate) enum CharacterModel {
     Deer,
     /// Humanoid with a flared skirt (female stand-in until gender exists).
     Skirted,
+    /// kernelCAD CC0 posable mannequin GLB (548-triangle reference).
+    KernelCadMannequin,
 }
 
 pub(crate) struct CharacterSpawn {
@@ -218,6 +221,7 @@ fn setup_scene(
         (-dx).atan2(-dz)
     };
     let skirt_pos = (center_x + 3.0, center_z - 1.5);
+    let kernelcad_pos = (center_x + 4.9, center_z - 1.5);
     let doe_pos = (center_x - 2.6, center_z + 2.2);
     let buck_pos = (center_x + 2.0, center_z + 3.2);
     let spawn_list = vec![
@@ -241,6 +245,19 @@ fn setup_scene(
                 skirt_pos.1,
             ],
             yaw: face_center(skirt_pos.0, skirt_pos.1),
+            can_fly: false,
+        },
+        CharacterSpawn {
+            id: 4,
+            name: "KernelCAD",
+            protagonist: false,
+            model: CharacterModel::KernelCadMannequin,
+            position: [
+                kernelcad_pos.0,
+                map.height_at(kernelcad_pos.0, kernelcad_pos.1),
+                kernelcad_pos.1,
+            ],
+            yaw: face_center(kernelcad_pos.0, kernelcad_pos.1),
             can_fly: false,
         },
         CharacterSpawn {
@@ -484,11 +501,14 @@ fn setup_scene(
     let face_budget = std::env::var("LUDIFEX_FACE_BUDGET")
         .ok()
         .and_then(|value| value.parse::<usize>().ok());
+    let kernelcad_scene =
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::KERNELCAD_ASSET_PATH));
     spawn_characters(
         &mut commands,
         &mut meshes,
         &mut materials,
         &mannequin_assets,
+        kernelcad_scene,
         &spawn_list,
         face_budget,
     );
@@ -723,6 +743,7 @@ fn spawn_characters(
     meshes: &mut Assets<BevyMesh>,
     materials: &mut Assets<StandardMaterial>,
     mannequin_assets: &mannequin::MannequinAssets,
+    kernelcad_scene: Handle<WorldAsset>,
     spawns: &[CharacterSpawn],
     face_budget: Option<usize>,
 ) {
@@ -765,6 +786,7 @@ fn spawn_characters(
                     .map(|part| (part.mesh, part.color, part.roughness))
                     .collect(),
             ),
+            CharacterModel::KernelCadMannequin => Vec::new(),
         };
         commands
             .spawn((
@@ -774,10 +796,14 @@ fn spawn_characters(
                 Visibility::Inherited,
                 mannequin::MannequinMotion::default(),
             ))
-            .with_children(|parent| {
-                if spawn.model == CharacterModel::MannequinGlb {
+            .with_children(|parent| match spawn.model {
+                CharacterModel::MannequinGlb => {
                     mannequin::spawn_mannequin(parent, mannequin_assets);
-                } else {
+                }
+                CharacterModel::KernelCadMannequin => {
+                    mannequin::spawn_static_scene(parent, kernelcad_scene.clone());
+                }
+                _ => {
                     for (mesh, material) in generated_parts {
                         parent.spawn((Mesh3d(mesh), MeshMaterial3d(material)));
                     }
