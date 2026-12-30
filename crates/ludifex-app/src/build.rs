@@ -663,10 +663,72 @@ struct BuildVisuals {
     wall_entity: Entity,
     line_entity: Entity,
     overlay_entity: Entity,
+    line_handle: Option<Handle<BevyMesh>>,
+    overlay_handle: Option<Handle<BevyMesh>>,
     terrain_handle: Entity,
     move_handle: Entity,
     squash_handle: Entity,
     rotate_handle: Entity,
+}
+
+/// Screen-space line style for build wire visuals: constant `pixel_width`
+/// pixels wide and a high-brightness, high-chroma colour. Configurable with
+/// `LUDIFEX_BUILD_LINE_WIDTH` (pixels) and `LUDIFEX_BUILD_LINE_COLOR` ("r,g,b"
+/// in 0..=1).
+#[derive(Resource, Clone, Debug)]
+pub(crate) struct BuildLineStyle {
+    pub pixel_width: f32,
+    pub color: Color,
+}
+
+impl Default for BuildLineStyle {
+    fn default() -> Self {
+        Self {
+            pixel_width: 1.5,
+            color: Color::srgb(0.05, 0.95, 1.0),
+        }
+    }
+}
+
+impl BuildLineStyle {
+    fn from_env() -> Self {
+        let mut style = Self::default();
+        if let Ok(width) = std::env::var("LUDIFEX_BUILD_LINE_WIDTH")
+            && let Ok(value) = width.trim().parse::<f32>()
+            && value > 0.0
+        {
+            style.pixel_width = value;
+        }
+        if let Ok(color) = std::env::var("LUDIFEX_BUILD_LINE_COLOR") {
+            let parts: Vec<f32> = color
+                .split(',')
+                .filter_map(|part| part.trim().parse::<f32>().ok())
+                .collect();
+            if parts.len() == 3 {
+                style.color = Color::srgb(parts[0], parts[1], parts[2]);
+            }
+        }
+        style
+    }
+}
+
+/// World-space line segments (expanded to pixel-wide quads at mesh build time
+/// using the current camera).
+#[derive(Default)]
+struct LineSegments {
+    segments: Vec<(Vec3, Vec3)>,
+}
+
+impl LineSegments {
+    fn is_empty(&self) -> bool {
+        self.segments.is_empty()
+    }
+
+    fn push(&mut self, a: Vec3, b: Vec3) {
+        if a.distance_squared(b) > 1e-8 {
+            self.segments.push((a, b));
+        }
+    }
 }
 
 pub struct LudifexBuildPlugin;
@@ -675,6 +737,7 @@ impl Plugin for LudifexBuildPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BuildState>()
             .init_resource::<BuildDrag>()
+            .insert_resource(BuildLineStyle::from_env())
             .add_systems(Startup, spawn_build_visuals)
             .add_systems(
                 Update,
@@ -693,6 +756,7 @@ impl Plugin for LudifexBuildPlugin {
 
 fn spawn_build_visuals(
     mut commands: Commands,
+    style: Res<BuildLineStyle>,
     mut meshes: ResMut<Assets<BevyMesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -703,15 +767,19 @@ fn spawn_build_visuals(
         ..default()
     });
     let wire_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.86, 0.95, 1.0),
-        emissive: Color::srgb(0.45, 0.72, 0.95).into(),
+        base_color: style.color,
+        emissive: style.color.into(),
+        unlit: true,
+        cull_mode: None,
         perceptual_roughness: 0.8,
         reflectance: 0.0,
         ..default()
     });
     let overlay_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.25, 0.95, 0.78),
-        emissive: Color::srgb(0.16, 0.8, 0.62).into(),
+        base_color: style.color,
+        emissive: style.color.into(),
+        unlit: true,
+        cull_mode: None,
         perceptual_roughness: 0.7,
         reflectance: 0.0,
         ..default()
@@ -840,6 +908,8 @@ fn spawn_build_visuals(
         wall_entity,
         line_entity,
         overlay_entity,
+        line_handle: None,
+        overlay_handle: None,
         terrain_handle,
         move_handle,
         squash_handle,
@@ -1570,24 +1640,42 @@ fn foundation_handle_positions(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_build_meshes(
     state: Res<BuildState>,
     world: Res<LudifexWorld>,
+    style: Res<BuildLineStyle>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&GlobalTransform, &Projection), With<FollowCamera>>,
     mut visuals: ResMut<BuildVisuals>,
     mut meshes: ResMut<Assets<BevyMesh>>,
     mut commands: Commands,
 ) {
-    if visuals.last_revision == state.revision {
-        return;
-    }
-    visuals.last_revision = state.revision;
     let Some(map) = world.0.heightmap() else {
         return;
     };
-    let mut wall_solid = FlatMesh::default();
-    let mut lines = FlatMesh::default();
+    let viewport_height = windows
+        .iter()
+        .next()
+        .map(|window| window.height())
+        .filter(|height| *height > 1.0)
+        .unwrap_or(720.0);
+    let (eye, fov_y) = cameras
+        .iter()
+        .next()
+        .map(|(transform, projection)| {
+            let fov = match projection {
+                Projection::Perspective(perspective) => perspective.fov,
+                _ => 0.785,
+            };
+            (transform.translation(), fov)
+        })
+        .unwrap_or((Vec3::new(0.0, 100.0, 0.0), 0.785));
+
+    // Wire visuals are expanded every frame so the stroke stays a constant
+    // pixel width as the camera moves and turns.
+    let mut lines = LineSegments::default();
     for plan in &state.walls {
-        build_wall_fill(&mut wall_solid, plan, map);
         build_wall_wire(&mut lines, plan, map);
     }
     for plan in &state.houses {
@@ -1600,24 +1688,130 @@ fn sync_build_meshes(
     ) {
         build_cursor_ring(&mut lines, state.cursor_ground, map);
     }
-    let mut overlay = FlatMesh::default();
+    let mut overlay_segments = LineSegments::default();
     if let Some(selection) = &state.terrain {
-        build_influence_ring(&mut overlay, selection, map);
+        build_influence_ring(&mut overlay_segments, selection, map);
     }
-    let handles = [
-        (visuals.wall_entity, wall_solid),
-        (visuals.line_entity, lines),
-        (visuals.overlay_entity, overlay),
-    ];
-    for (entity, flat) in handles {
-        if flat.is_empty() {
-            commands.entity(entity).insert(Visibility::Hidden);
-        } else {
+    let line_mesh = screen_line_mesh(&lines, eye, viewport_height, fov_y, style.pixel_width);
+    let overlay_mesh = screen_line_mesh(
+        &overlay_segments,
+        eye,
+        viewport_height,
+        fov_y,
+        style.pixel_width,
+    );
+    if !lines.is_empty() {
+        let needs_new = visuals
+            .line_handle
+            .as_ref()
+            .is_none_or(|handle| !meshes.contains(handle));
+        if needs_new {
+            let handle = meshes.add(line_mesh);
+            visuals.line_handle = Some(handle.clone());
             commands
-                .entity(entity)
-                .insert((Mesh3d(meshes.add(flat.into_bevy())), Visibility::Inherited));
+                .entity(visuals.line_entity)
+                .insert((Mesh3d(handle), Visibility::Inherited));
+        } else if let Some(handle) = visuals.line_handle.clone() {
+            if let Some(mut existing) = meshes.get_mut(&handle) {
+                *existing = line_mesh;
+            }
+            commands.entity(visuals.line_entity).insert(Mesh3d(handle));
+        }
+    } else {
+        commands
+            .entity(visuals.line_entity)
+            .insert(Visibility::Hidden);
+    }
+    if !overlay_segments.is_empty() {
+        let needs_new = visuals
+            .overlay_handle
+            .as_ref()
+            .is_none_or(|handle| !meshes.contains(handle));
+        if needs_new {
+            let handle = meshes.add(overlay_mesh);
+            visuals.overlay_handle = Some(handle.clone());
+            commands
+                .entity(visuals.overlay_entity)
+                .insert((Mesh3d(handle), Visibility::Inherited));
+        } else if let Some(handle) = visuals.overlay_handle.clone() {
+            if let Some(mut existing) = meshes.get_mut(&handle) {
+                *existing = overlay_mesh;
+            }
+            commands
+                .entity(visuals.overlay_entity)
+                .insert(Mesh3d(handle));
+        }
+    } else {
+        commands
+            .entity(visuals.overlay_entity)
+            .insert(Visibility::Hidden);
+    }
+    if visuals.last_revision != state.revision {
+        visuals.last_revision = state.revision;
+        let mut wall_solid = FlatMesh::default();
+        for plan in &state.walls {
+            build_wall_fill(&mut wall_solid, plan, map);
+        }
+        if wall_solid.is_empty() {
+            commands
+                .entity(visuals.wall_entity)
+                .insert(Visibility::Hidden);
+        } else {
+            commands.entity(visuals.wall_entity).insert((
+                Mesh3d(meshes.add(wall_solid.into_bevy())),
+                Visibility::Inherited,
+            ));
         }
     }
+}
+
+/// Expands world-space segments to camera-facing quads whose on-screen width
+/// is exactly `pixel_width` pixels.
+fn screen_line_mesh(
+    lines: &LineSegments,
+    eye: Vec3,
+    viewport_height: f32,
+    fov_y: f32,
+    pixel_width: f32,
+) -> BevyMesh {
+    let mut mesh = FlatMesh::default();
+    let tan_half = (fov_y * 0.5).tan();
+    for &(a, b) in &lines.segments {
+        let delta = b - a;
+        let length_sq = delta.length_squared();
+        if length_sq < 1e-8 {
+            continue;
+        }
+        let dir = delta / length_sq.sqrt();
+        let distance_a = (a - eye).length().max(0.05);
+        let distance_b = (b - eye).length().max(0.05);
+        let view_a = (a - eye) / distance_a;
+        let view_b = (b - eye) / distance_b;
+        let mut side_a = dir.cross(view_a);
+        if side_a.length_squared() < 1e-8 {
+            side_a = dir.cross(Vec3::Y);
+        }
+        let mut side_b = dir.cross(view_b);
+        if side_b.length_squared() < 1e-8 {
+            side_b = dir.cross(Vec3::Y);
+        }
+        let Some(side_a) = side_a.try_normalize() else {
+            continue;
+        };
+        let Some(side_b) = side_b.try_normalize() else {
+            continue;
+        };
+        let half_a = pixel_width * 0.5 * 2.0 * distance_a * tan_half / viewport_height;
+        let half_b = pixel_width * 0.5 * 2.0 * distance_b * tan_half / viewport_height;
+        let p0 = a - side_a * half_a;
+        let p1 = a + side_a * half_a;
+        let p2 = b + side_b * half_b;
+        let p3 = b - side_b * half_b;
+        let hint = -(view_a + view_b);
+        mesh.triangle(p0, p1, p2, hint);
+        mesh.triangle(p0, p2, p3, hint);
+    }
+    mesh.into_bevy()
 }
 
 fn sync_build_handles(
@@ -1878,7 +2072,7 @@ fn build_wall_fill(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
 
 /// Wireframe for the curve stage (thin ground line) and the frame stage
 /// (edges only where faces meet, no automatic subdivision).
-fn build_wall_wire(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
+fn build_wall_wire(mesh: &mut LineSegments, wall: &WallPlan, map: &HeightMap) {
     if wall.stage > 2 {
         return;
     }
@@ -1889,22 +2083,25 @@ fn build_wall_wire(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
     // Stage 1 (and the reference line while the frame is being adjusted):
     // the curve itself is a thin ground line following the terrain.
     if wall.stage <= 1 {
-        let half_width = 0.12;
         if sampled.len() == 1 {
             let point = sampled[0];
-            let y = map.height_at(point[0], point[1]) + 0.2;
-            let corner = |dx: f32, dz: f32| -> Vec3 { Vec3::new(point[0] + dx, y, point[1] + dz) };
-            quad(
+            push_ground_line(
                 mesh,
-                corner(-0.3, -0.3),
-                corner(-0.3, 0.3),
-                corner(0.3, 0.3),
-                corner(0.3, -0.3),
-                Vec3::Y,
+                [point[0] - 0.22, point[1]],
+                [point[0] + 0.22, point[1]],
+                0.18,
+                map,
+            );
+            push_ground_line(
+                mesh,
+                [point[0], point[1] - 0.22],
+                [point[0], point[1] + 0.22],
+                0.18,
+                map,
             );
         } else {
             for pair in sampled.windows(2) {
-                push_ground_ribbon(mesh, pair[0], pair[1], half_width, 0.2, map);
+                push_ground_line(mesh, pair[0], pair[1], 0.18, map);
             }
         }
     }
@@ -1983,7 +2180,7 @@ const HOUSE_SHELL: f32 = 0.3;
 /// House wireframes: stage 1 thin ground outlines, stage 2/3 vertical frame
 /// edges, stage 4 (hollow) adds the inner cavity frame. Edges only where
 /// faces meet; faces have no interior grid lines.
-fn build_house_wire(mesh: &mut FlatMesh, house: &HousePlan, map: &HeightMap) {
+fn build_house_wire(mesh: &mut LineSegments, house: &HousePlan, map: &HeightMap) {
     for foundation in &house.foundations {
         let outline = foundation_outline(foundation);
         if outline.len() < 3 {
@@ -1994,7 +2191,7 @@ fn build_house_wire(mesh: &mut FlatMesh, house: &HousePlan, map: &HeightMap) {
             for index in 0..outline.len() {
                 let p = outline[index];
                 let q = outline[(index + 1) % outline.len()];
-                push_ground_ribbon(mesh, p, q, 0.12, 0.16, map);
+                push_ground_line(mesh, p, q, 0.14, map);
             }
             continue;
         }
@@ -2094,52 +2291,28 @@ fn partition_segment(a: &Foundation, b: &Foundation) -> Option<(Vec2, Vec2)> {
     }
 }
 
-fn push_ground_ribbon(
-    mesh: &mut FlatMesh,
-    a: [f32; 2],
-    b: [f32; 2],
-    width: f32,
-    lift: f32,
-    map: &HeightMap,
-) {
+fn push_ground_line(mesh: &mut LineSegments, a: [f32; 2], b: [f32; 2], lift: f32, map: &HeightMap) {
     let dir = Vec2::new(b[0] - a[0], b[1] - a[1]);
-    if dir.length() < 1e-4 {
+    let length = dir.length();
+    if length < 1e-4 {
         return;
     }
-    let steps = (dir.length() / 0.5).ceil().max(1.0) as usize;
-    let d = dir.normalize();
-    let n = Vec2::new(-d.y, d.x) * (width * 0.5);
+    let steps = (length / 0.5).ceil().max(1.0) as usize;
     let v = |p: Vec2| Vec3::new(p.x, map.height_at(p.x, p.y) + lift, p.y);
     for step in 0..steps {
         let t0 = step as f32 / steps as f32;
         let t1 = (step + 1) as f32 / steps as f32;
         let p0 = Vec2::new(a[0], a[1]) + dir * t0;
         let p1 = Vec2::new(a[0], a[1]) + dir * t1;
-        quad(mesh, v(p0 + n), v(p0 - n), v(p1 - n), v(p1 + n), Vec3::Y);
+        mesh.push(v(p0), v(p1));
     }
 }
 
-fn push_box_edge(mesh: &mut FlatMesh, a: Vec3, b: Vec3, width: f32) {
-    let dir = b - a;
-    if dir.length() < 1e-4 {
-        return;
-    }
-    let d = dir.normalize();
-    let helper = if d.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
-    let s1 = d.cross(helper).normalize() * (width * 0.5);
-    let s2 = d.cross(s1).normalize() * (width * 0.5);
-    let corners = |p: Vec3| [p + s1 + s2, p + s1 - s2, p - s1 - s2, p - s1 + s2];
-    let ac = corners(a);
-    let bc = corners(b);
-    let center = (a + b) * 0.5;
-    for index in 0..4 {
-        let next = (index + 1) % 4;
-        let mid = (ac[index] + ac[next] + bc[index] + bc[next]) * 0.25;
-        quad(mesh, ac[index], ac[next], bc[next], bc[index], mid - center);
-    }
+fn push_box_edge(mesh: &mut LineSegments, a: Vec3, b: Vec3, _width: f32) {
+    mesh.push(a, b);
 }
 
-fn build_ground_box_wire(mesh: &mut FlatMesh, box_state: Option<GroundBox>, map: &HeightMap) {
+fn build_ground_box_wire(mesh: &mut LineSegments, box_state: Option<GroundBox>, map: &HeightMap) {
     let Some(box_state) = box_state else {
         return;
     };
@@ -2159,55 +2332,42 @@ fn build_ground_box_wire(mesh: &mut FlatMesh, box_state: Option<GroundBox>, map:
     for index in 0..4 {
         let a = corners[index];
         let b = corners[(index + 1) % 4];
-        push_ground_ribbon(mesh, a, b, 0.14, 0.22, map);
+        push_ground_line(mesh, a, b, 0.16, map);
     }
 }
 
-fn build_cursor_ring(mesh: &mut FlatMesh, cursor: Option<[f32; 2]>, map: &HeightMap) {
+fn build_cursor_ring(mesh: &mut LineSegments, cursor: Option<[f32; 2]>, map: &HeightMap) {
     let Some(center) = cursor else {
         return;
     };
     let segments = 24;
     let radius = 0.38;
-    let half_width = 0.035;
-    let point = |angle: f32, r: f32| -> Vec3 {
-        let x = center[0] + angle.cos() * r;
-        let z = center[1] + angle.sin() * r;
-        Vec3::new(x, map.height_at(x, z) + 0.16, z)
+    let point = |angle: f32| -> [f32; 2] {
+        [
+            center[0] + angle.cos() * radius,
+            center[1] + angle.sin() * radius,
+        ]
     };
     for index in 0..segments {
         let a0 = index as f32 / segments as f32 * TAU;
         let a1 = (index + 1) as f32 / segments as f32 * TAU;
-        quad(
-            mesh,
-            point(a0, radius - half_width),
-            point(a0, radius + half_width),
-            point(a1, radius + half_width),
-            point(a1, radius - half_width),
-            Vec3::Y,
-        );
+        push_ground_line(mesh, point(a0), point(a1), 0.14, map);
     }
 }
 
-fn build_influence_ring(mesh: &mut FlatMesh, selection: &TerrainEdit, map: &HeightMap) {
+fn build_influence_ring(mesh: &mut LineSegments, selection: &TerrainEdit, map: &HeightMap) {
     let segments = 64;
     let radius = selection.radius as f32;
-    let point = |angle: f32, r: f32| -> Vec3 {
-        let x = selection.point[0] + angle.cos() * r;
-        let z = selection.point[1] + angle.sin() * r;
-        Vec3::new(x, map.height_at(x, z) + 0.35, z)
+    let point = |angle: f32| -> [f32; 2] {
+        [
+            selection.point[0] + angle.cos() * radius,
+            selection.point[1] + angle.sin() * radius,
+        ]
     };
     for index in 0..segments {
         let a0 = index as f32 / segments as f32 * TAU;
         let a1 = (index + 1) as f32 / segments as f32 * TAU;
-        quad(
-            mesh,
-            point(a0, radius - 0.18),
-            point(a0, radius + 0.18),
-            point(a1, radius + 0.18),
-            point(a1, radius - 0.18),
-            Vec3::Y,
-        );
+        push_ground_line(mesh, point(a0), point(a1), 0.3, map);
     }
 }
 

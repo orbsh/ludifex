@@ -606,8 +606,8 @@ fn build_fence_ring(map: &HeightMap, center: [f32; 2], radius: f32, posts: usize
 fn selection_ring_mesh() -> BevyMesh {
     let mut mesh = lowpoly::FlatMesh::default();
     let segments = 48;
-    let inner = 0.58;
-    let outer = 0.64;
+    let inner = 0.615;
+    let outer = 0.635;
     for index in 0..segments {
         let a0 = index as f32 / segments as f32 * std::f32::consts::TAU;
         let a1 = (index + 1) as f32 / segments as f32 * std::f32::consts::TAU;
@@ -633,8 +633,10 @@ fn spawn_characters(
 ) {
     let ring_mesh = meshes.add(selection_ring_mesh());
     let ring_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.86, 0.28),
-        emissive: Color::srgb(1.0, 0.72, 0.12).into(),
+        base_color: Color::srgb(1.0, 0.92, 0.1),
+        emissive: Color::srgb(1.0, 0.88, 0.1).into(),
+        unlit: true,
+        cull_mode: None,
         metallic: 0.0,
         perceptual_roughness: 0.8,
         reflectance: 0.0,
