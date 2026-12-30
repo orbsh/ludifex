@@ -94,13 +94,7 @@ pub(crate) enum CharacterModel {
     Deer,
     /// Humanoid with a flared skirt (female stand-in until gender exists).
     Skirted,
-    /// kernelCAD CC0 posable mannequin GLB (548-triangle reference).
-    KernelCadMannequin,
-    /// 3dassets.dev CC0 low-poly wooden artist figure GLB (838 triangles).
-    ThreeDAssetsMannequin,
-    /// mint.gg CC0 wooden artist mannequin GLB (19,436 triangles).
-    MintMannequin,
-    /// Hero GLB decimated another 10x (2,675 triangles), comparison tier.
+    /// Hero GLB decimated another 10x (2,674 triangles), daily-use tier.
     HeroLightMannequin,
 }
 
@@ -237,11 +231,7 @@ fn setup_scene(
         let dz = center_z - z;
         (-dx).atan2(-dz)
     };
-    let skirt_pos = (center_x + 3.0, center_z - 1.5);
-    let kernelcad_pos = (center_x + 4.9, center_z - 1.5);
     let hero_light_pos = (center_x - 4.5, center_z - 1.5);
-    let three_d_assets_pos = (center_x + 6.8, center_z - 1.5);
-    let mint_pos = (center_x + 8.7, center_z - 1.5);
     let doe_pos = (center_x - 2.6, center_z + 2.2);
     let buck_pos = (center_x + 2.0, center_z + 3.2);
     let spawn_list = vec![
@@ -253,58 +243,6 @@ fn setup_scene(
             position: [spawn_x, map.height_at(spawn_x, spawn_z), spawn_z],
             yaw: 0.0,
             can_fly: true,
-        },
-        CharacterSpawn {
-            id: 1,
-            name: "Ours 1,784",
-            protagonist: false,
-            model: CharacterModel::WoodenMannequin,
-            position: [
-                skirt_pos.0,
-                map.height_at(skirt_pos.0, skirt_pos.1),
-                skirt_pos.1,
-            ],
-            yaw: face_center(skirt_pos.0, skirt_pos.1),
-            can_fly: false,
-        },
-        CharacterSpawn {
-            id: 4,
-            name: "KernelCAD 548",
-            protagonist: false,
-            model: CharacterModel::KernelCadMannequin,
-            position: [
-                kernelcad_pos.0,
-                map.height_at(kernelcad_pos.0, kernelcad_pos.1),
-                kernelcad_pos.1,
-            ],
-            yaw: face_center(kernelcad_pos.0, kernelcad_pos.1),
-            can_fly: false,
-        },
-        CharacterSpawn {
-            id: 5,
-            name: "3dassets 838",
-            protagonist: false,
-            model: CharacterModel::ThreeDAssetsMannequin,
-            position: [
-                three_d_assets_pos.0,
-                map.height_at(three_d_assets_pos.0, three_d_assets_pos.1),
-                three_d_assets_pos.1,
-            ],
-            yaw: face_center(three_d_assets_pos.0, three_d_assets_pos.1),
-            can_fly: false,
-        },
-        CharacterSpawn {
-            id: 6,
-            name: "Mint 19,436",
-            protagonist: false,
-            model: CharacterModel::MintMannequin,
-            position: [
-                mint_pos.0,
-                map.height_at(mint_pos.0, mint_pos.1),
-                mint_pos.1,
-            ],
-            yaw: face_center(mint_pos.0, mint_pos.1),
-            can_fly: false,
         },
         CharacterSpawn {
             id: 7,
@@ -560,12 +498,6 @@ fn setup_scene(
     let face_budget = std::env::var("LUDIFEX_FACE_BUDGET")
         .ok()
         .and_then(|value| value.parse::<usize>().ok());
-    let kernelcad_scene =
-        asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::KERNELCAD_ASSET_PATH));
-    let three_d_assets_scene =
-        asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::THREE_DASSETS_ASSET_PATH));
-    let mint_scene =
-        asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::MINT_ASSET_PATH));
     let hero_light_scene =
         asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::LIGHT_ASSET_PATH));
     spawn_characters(
@@ -573,12 +505,7 @@ fn setup_scene(
         &mut meshes,
         &mut materials,
         &mannequin_assets,
-        ReferenceScenes {
-            kernelcad: kernelcad_scene,
-            three_d_assets: three_d_assets_scene,
-            mint: mint_scene,
-            hero_light: hero_light_scene,
-        },
+        hero_light_scene,
         &spawn_list,
         face_budget,
     );
@@ -808,20 +735,13 @@ fn build_fence_ring(map: &HeightMap, center: [f32; 2], radius: f32, posts: usize
 /// The protagonist loads the rigged CC0 glTF mannequin; companions use the
 /// algorithm-generated humanoid; the comparison character "Ash" uses the
 /// algorithm-generated wooden mannequin. Every character gets a selection disk.
-struct ReferenceScenes {
-    kernelcad: Handle<WorldAsset>,
-    three_d_assets: Handle<WorldAsset>,
-    mint: Handle<WorldAsset>,
-    hero_light: Handle<WorldAsset>,
-}
-
 #[allow(clippy::too_many_arguments)]
 fn spawn_characters(
     commands: &mut Commands,
     meshes: &mut Assets<BevyMesh>,
     materials: &mut Assets<StandardMaterial>,
     mannequin_assets: &mannequin::MannequinAssets,
-    reference_scenes: ReferenceScenes,
+    hero_light_scene: Handle<WorldAsset>,
     spawns: &[CharacterSpawn],
     face_budget: Option<usize>,
 ) {
@@ -864,10 +784,7 @@ fn spawn_characters(
                     .map(|part| (part.mesh, part.color, part.roughness))
                     .collect(),
             ),
-            CharacterModel::KernelCadMannequin
-            | CharacterModel::ThreeDAssetsMannequin
-            | CharacterModel::MintMannequin
-            | CharacterModel::HeroLightMannequin => Vec::new(),
+            CharacterModel::HeroLightMannequin => Vec::new(),
         };
         let mut actor_command = commands.spawn((
             CharacterActor { id: spawn.id },
@@ -884,29 +801,8 @@ fn spawn_characters(
             CharacterModel::MannequinGlb => {
                 mannequin::spawn_mannequin(parent, mannequin_assets);
             }
-            CharacterModel::KernelCadMannequin => {
-                mannequin::spawn_static_scene(parent, reference_scenes.kernelcad.clone(), 1.0, 0.0);
-            }
-            CharacterModel::ThreeDAssetsMannequin => {
-                // Authored 0.304 m tall; scale to the scene's 1.8 m human scale.
-                mannequin::spawn_static_scene(
-                    parent,
-                    reference_scenes.three_d_assets.clone(),
-                    5.92,
-                    0.0,
-                );
-            }
-            CharacterModel::MintMannequin => {
-                // Origin sits at mid-height on its stepped base; lift to ground.
-                mannequin::spawn_static_scene(parent, reference_scenes.mint.clone(), 1.0, 0.958);
-            }
             CharacterModel::HeroLightMannequin => {
-                mannequin::spawn_static_scene(
-                    parent,
-                    reference_scenes.hero_light.clone(),
-                    1.0,
-                    0.0,
-                );
+                mannequin::spawn_static_scene(parent, hero_light_scene.clone(), 1.0, 0.0);
             }
             _ => {
                 for (mesh, material) in generated_parts {
