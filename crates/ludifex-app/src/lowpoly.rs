@@ -143,6 +143,10 @@ impl FlatMesh {
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+
     pub(crate) fn into_bevy(self) -> BevyMesh {
         let mut mesh = BevyMesh::new(
             PrimitiveTopology::TriangleList,

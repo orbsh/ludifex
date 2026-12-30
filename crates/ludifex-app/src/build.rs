@@ -1,0 +1,1890 @@
+//! Staged parametric building and terrain editing (ADR-0023).
+//!
+//! Default pointer actions never sculpt or build. `b` opens the build radial
+//! menu (city wall, house), `Ctrl-b` toggles the terrain editing mode. Each
+//! object is edited in ordered stages that stay visible and re-enterable:
+//! `Enter` confirms the current stage, `Esc`/right click deselects, deletion
+//! removes the latest stage (`Shift-Del` deletes all stages).
+//!
+//! - City wall: stage 1 draw the route curve on the ground; stage 2 drag
+//!   left/right for thickness and up/down for height, both locked to 1 m.
+//! - House: stage 1 place square/circle/polygon foundations (move, squash,
+//!   rotate; adjacent foundations share an internal partition that can be
+//!   deleted with `X`); stage 2 drag up/down for the vertical space.
+//! - Terrain: click the ground to pick a vertex; the vertex handle drags
+//!   left/right for the influence radius and up/down for the height, and the
+//!   influence area is outlined with a border ring.
+
+use std::f32::consts::{PI, TAU};
+
+use bevy::input::mouse::MouseMotion;
+use bevy::mesh::Mesh as BevyMesh;
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use ludifex_bevy::{LudifexConsole, LudifexWorld, TerrainSculptMode};
+use ludifex_world::{Command, HeightMap, SculptMode, apply};
+
+use crate::FollowCamera;
+use crate::lowpoly::FlatMesh;
+use crate::viewport_frame::{ViewportFrame, ray_from_screen, world_to_frame_screen};
+
+pub(crate) const UNIT_STEP: f32 = 1.0;
+pub(crate) const MIN_THICKNESS: f32 = 1.0;
+pub(crate) const MAX_THICKNESS: f32 = 16.0;
+pub(crate) const DEFAULT_THICKNESS: f32 = 1.0;
+pub(crate) const MIN_HEIGHT: f32 = 1.0;
+pub(crate) const MAX_HEIGHT: f32 = 32.0;
+pub(crate) const DEFAULT_HEIGHT: f32 = 3.0;
+const FOUNDATION_HALF: f32 = 2.0;
+const STEP_PIXELS: f32 = 16.0;
+const HANDLE_HIT: f32 = 22.0;
+const RADIAL_W: f32 = 156.0;
+const RADIAL_H: f32 = 54.0;
+const RADIAL_GAP: f32 = 14.0;
+const RADIAL_TOP_OFFSET: f32 = 40.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum BuildMode {
+    #[default]
+    Idle,
+    Radial,
+    Wall,
+    House,
+    Terrain,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BuildCategory {
+    Wall,
+    House,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum FoundationShape {
+    #[default]
+    Square,
+    Circle,
+    Polygon,
+}
+
+impl FoundationShape {
+    fn cycle(self) -> Self {
+        match self {
+            FoundationShape::Square => FoundationShape::Circle,
+            FoundationShape::Circle => FoundationShape::Polygon,
+            FoundationShape::Polygon => FoundationShape::Square,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct WallPlan {
+    pub route: Vec<[f32; 2]>,
+    /// Highest completed stage: 0 route in progress, 1 route confirmed,
+    /// 2 thickness/height confirmed.
+    pub stage: u8,
+    pub thickness: f32,
+    pub height: f32,
+}
+
+impl WallPlan {
+    fn new() -> Self {
+        Self {
+            route: Vec::new(),
+            stage: 0,
+            thickness: DEFAULT_THICKNESS,
+            height: DEFAULT_HEIGHT,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Foundation {
+    pub shape: FoundationShape,
+    pub center: [f32; 2],
+    /// Half extents along local X/Z (squash).
+    pub half: [f32; 2],
+    pub rotation: f32,
+    /// Internal partition present on a shared edge with a neighbour;
+    /// `false` after the partition is deleted.
+    pub partition: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct HousePlan {
+    pub foundations: Vec<Foundation>,
+    pub selected_foundation: Option<usize>,
+    pub stage: u8,
+    pub height: f32,
+}
+
+impl HousePlan {
+    fn new() -> Self {
+        Self {
+            foundations: Vec::new(),
+            selected_foundation: None,
+            stage: 0,
+            height: DEFAULT_HEIGHT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TerrainEdit {
+    pub point: [f32; 2],
+    pub radius: f64,
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct BuildState {
+    pub mode: BuildMode,
+    pub walls: Vec<WallPlan>,
+    pub houses: Vec<HousePlan>,
+    pub selected_wall: Option<usize>,
+    pub selected_house: Option<usize>,
+    pub terrain: Option<TerrainEdit>,
+    pub shape: FoundationShape,
+    pub revision: u64,
+}
+
+impl BuildState {
+    pub(crate) fn touch(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub(crate) fn open_radial(&mut self) {
+        self.mode = BuildMode::Radial;
+        self.selected_wall = None;
+        self.selected_house = None;
+        self.touch();
+    }
+
+    pub(crate) fn toggle_terrain(&mut self) {
+        if self.mode == BuildMode::Terrain {
+            self.mode = BuildMode::Idle;
+            self.terrain = None;
+        } else {
+            self.mode = BuildMode::Terrain;
+            self.terrain = None;
+            self.selected_wall = None;
+            self.selected_house = None;
+        }
+        self.touch();
+    }
+
+    pub(crate) fn choose_category(&mut self, category: BuildCategory) {
+        match category {
+            BuildCategory::Wall => {
+                self.walls.push(WallPlan::new());
+                self.selected_wall = Some(self.walls.len() - 1);
+                self.selected_house = None;
+                self.mode = BuildMode::Wall;
+            }
+            BuildCategory::House => {
+                self.houses.push(HousePlan::new());
+                self.selected_house = Some(self.houses.len() - 1);
+                self.selected_wall = None;
+                self.mode = BuildMode::House;
+            }
+        }
+        self.touch();
+    }
+
+    /// `Esc` / right click: deselect the active plan or leave the mode.
+    pub(crate) fn cancel_or_exit(&mut self) {
+        match self.mode {
+            BuildMode::Wall => {
+                if let Some(index) = self.selected_wall.take() {
+                    let discard = self
+                        .walls
+                        .get(index)
+                        .is_some_and(|wall| wall.stage == 0 && wall.route.len() < 2);
+                    if discard {
+                        self.walls.remove(index);
+                    }
+                } else {
+                    self.mode = BuildMode::Idle;
+                }
+            }
+            BuildMode::House => {
+                if self.selected_house.is_some() {
+                    self.selected_house = None;
+                } else {
+                    self.mode = BuildMode::Idle;
+                }
+            }
+            BuildMode::Terrain => {
+                if self.terrain.is_some() {
+                    self.terrain = None;
+                } else {
+                    self.mode = BuildMode::Idle;
+                }
+            }
+            BuildMode::Radial => self.mode = BuildMode::Idle,
+            BuildMode::Idle => return,
+        }
+        self.touch();
+    }
+
+    /// `Enter`: confirm the current stage of the selected plan.
+    pub(crate) fn confirm_stage(&mut self) {
+        match self.mode {
+            BuildMode::Wall => {
+                if let Some(wall) = self.selected_wall.and_then(|i| self.walls.get_mut(i)) {
+                    match wall.stage {
+                        0 if wall.route.len() >= 2 => wall.stage = 1,
+                        1 => wall.stage = 2,
+                        _ => {}
+                    }
+                }
+            }
+            BuildMode::House => {
+                if let Some(house) = self.selected_house.and_then(|i| self.houses.get_mut(i)) {
+                    match house.stage {
+                        0 if !house.foundations.is_empty() => house.stage = 1,
+                        1 => house.stage = 2,
+                        _ => {}
+                    }
+                }
+            }
+            _ => return,
+        }
+        self.touch();
+    }
+
+    /// Delete the latest stage of the selected (or most recent) plan.
+    pub(crate) fn delete_latest_stage(&mut self) {
+        match self.mode {
+            BuildMode::Wall => {
+                self.selected_wall = self
+                    .selected_wall
+                    .or_else(|| self.walls.len().checked_sub(1));
+                let Some(index) = self.selected_wall else {
+                    return;
+                };
+                let Some(wall) = self.walls.get_mut(index) else {
+                    return;
+                };
+                match wall.stage {
+                    2 => {
+                        wall.stage = 1;
+                        wall.thickness = DEFAULT_THICKNESS;
+                        wall.height = DEFAULT_HEIGHT;
+                    }
+                    1 => {
+                        self.walls.remove(index);
+                        self.selected_wall = None;
+                    }
+                    _ => {
+                        wall.route.pop();
+                        if wall.route.is_empty() {
+                            self.walls.remove(index);
+                            self.selected_wall = None;
+                        }
+                    }
+                }
+            }
+            BuildMode::House => {
+                self.selected_house = self
+                    .selected_house
+                    .or_else(|| self.houses.len().checked_sub(1));
+                let Some(index) = self.selected_house else {
+                    return;
+                };
+                let Some(house) = self.houses.get_mut(index) else {
+                    return;
+                };
+                match house.stage {
+                    2 => {
+                        house.stage = 1;
+                        house.height = DEFAULT_HEIGHT;
+                    }
+                    1 => {
+                        house.stage = 0;
+                        house.foundations.clear();
+                        house.selected_foundation = None;
+                    }
+                    _ => {
+                        if let Some(foundation) = house.selected_foundation.take() {
+                            if foundation < house.foundations.len() {
+                                house.foundations.remove(foundation);
+                            }
+                        } else {
+                            house.foundations.pop();
+                        }
+                    }
+                }
+            }
+            _ => return,
+        }
+        self.touch();
+    }
+
+    pub(crate) fn delete_all(&mut self) {
+        self.walls.clear();
+        self.houses.clear();
+        self.selected_wall = None;
+        self.selected_house = None;
+        self.touch();
+    }
+
+    /// Interior subdivision (a separate interleavable flow): split the
+    /// selected foundation into two rooms along its local X axis; their
+    /// shared edge is an internal partition (deletable with `X`).
+    pub(crate) fn subdivide_foundation(&mut self) -> bool {
+        let Some(house_index) = self.selected_house else {
+            return false;
+        };
+        let Some(house) = self.houses.get_mut(house_index) else {
+            return false;
+        };
+        let Some(foundation_index) = house.selected_foundation else {
+            return false;
+        };
+        let Some(original) = house.foundations.get(foundation_index).cloned() else {
+            return false;
+        };
+        if original.half[0] < 1.0 {
+            return false;
+        }
+        let (sin, cos) = original.rotation.sin_cos();
+        let offset = original.half[0] * 0.5;
+        let center = original.center;
+        let mut left = original.clone();
+        left.half[0] = offset;
+        left.center = [center[0] - cos * offset, center[1] - sin * offset];
+        let mut right = original;
+        right.half[0] = offset;
+        right.center = [center[0] + cos * offset, center[1] + sin * offset];
+        right.partition = true;
+        left.partition = true;
+        house.foundations[foundation_index] = left;
+        house.foundations.push(right);
+        house.selected_foundation = Some(foundation_index);
+        self.touch();
+        true
+    }
+
+    /// Delete the internal partition between the selected foundation and its
+    /// neighbours (merges the rooms into one open space).
+    pub(crate) fn delete_partition(&mut self) {
+        let Some(house) = self.selected_house.and_then(|i| self.houses.get_mut(i)) else {
+            return;
+        };
+        let Some(foundation) = house
+            .selected_foundation
+            .and_then(|i| house.foundations.get_mut(i))
+        else {
+            return;
+        };
+        if foundation.partition {
+            foundation.partition = false;
+            self.touch();
+        }
+    }
+
+    pub(crate) fn step_wall_dimensions(&mut self, x_steps: i32, y_steps: i32) {
+        let changed = {
+            let Some(wall) = self.selected_wall.and_then(|i| self.walls.get_mut(i)) else {
+                return;
+            };
+            if wall.stage < 1 {
+                return;
+            }
+            let mut changed = false;
+            if x_steps != 0 {
+                let next = (wall.thickness + x_steps as f32 * UNIT_STEP)
+                    .clamp(MIN_THICKNESS, MAX_THICKNESS);
+                if next != wall.thickness {
+                    wall.thickness = next;
+                    changed = true;
+                }
+            }
+            if y_steps != 0 {
+                let next = (wall.height + y_steps as f32 * UNIT_STEP).clamp(MIN_HEIGHT, MAX_HEIGHT);
+                if next != wall.height {
+                    wall.height = next;
+                    changed = true;
+                }
+            }
+            changed
+        };
+        if changed {
+            self.touch();
+        }
+    }
+
+    pub(crate) fn step_house_height(&mut self, y_steps: i32) {
+        let changed = {
+            let Some(house) = self.selected_house.and_then(|i| self.houses.get_mut(i)) else {
+                return;
+            };
+            if house.stage < 1 || y_steps == 0 {
+                return;
+            }
+            let next = (house.height + y_steps as f32 * UNIT_STEP).clamp(MIN_HEIGHT, MAX_HEIGHT);
+            if next == house.height {
+                return;
+            }
+            house.height = next;
+            true
+        };
+        if changed {
+            self.touch();
+        }
+    }
+
+    /// Click in wall mode: select the wall under the pointer (resuming its
+    /// next stage), extend the selected draft route, or start a new wall.
+    pub(crate) fn select_or_start_wall(&mut self, point: [f32; 2]) {
+        if let Some(index) = self.wall_at(point) {
+            self.selected_wall = Some(index);
+            self.touch();
+            return;
+        }
+        if let Some(index) = self.selected_wall {
+            let changed = {
+                let Some(wall) = self.walls.get_mut(index) else {
+                    return;
+                };
+                if wall.stage == 0 {
+                    wall.route.push(point);
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                self.touch();
+            }
+            return;
+        }
+        let mut wall = WallPlan::new();
+        wall.route.push(point);
+        self.walls.push(wall);
+        self.selected_wall = Some(self.walls.len() - 1);
+        self.touch();
+    }
+
+    pub(crate) fn wall_at(&self, point: [f32; 2]) -> Option<usize> {
+        let mut best: Option<(usize, f32)> = None;
+        for (index, wall) in self.walls.iter().enumerate().rev() {
+            let threshold = (wall.thickness * 0.75).max(1.2);
+            let distance = if wall.route.len() == 1 {
+                dist2(point, wall.route[0])
+            } else {
+                wall.route
+                    .windows(2)
+                    .map(|pair| point_segment_distance(point, pair[0], pair[1]))
+                    .fold(f32::MAX, f32::min)
+            };
+            if distance <= threshold && best.is_none_or(|(_, best_d)| distance < best_d) {
+                best = Some((index, distance));
+            }
+        }
+        best.map(|(index, _)| index)
+    }
+
+    pub(crate) fn add_foundation(&mut self, point: [f32; 2]) -> Option<(usize, usize)> {
+        let index = self.selected_house?;
+        let house = self.houses.get_mut(index)?;
+        house.foundations.push(Foundation {
+            shape: self.shape,
+            center: point,
+            half: [FOUNDATION_HALF, FOUNDATION_HALF],
+            rotation: 0.0,
+            partition: true,
+        });
+        let foundation = house.foundations.len() - 1;
+        house.selected_foundation = Some(foundation);
+        self.touch();
+        Some((index, foundation))
+    }
+
+    pub(crate) fn foundation_at(&self, point: [f32; 2]) -> Option<(usize, usize)> {
+        for (house_index, house) in self.houses.iter().enumerate().rev() {
+            for (foundation_index, foundation) in house.foundations.iter().enumerate().rev() {
+                if point_in_foundation(foundation, point) {
+                    return Some((house_index, foundation_index));
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn selected_foundation(&self) -> Option<(usize, usize)> {
+        let house_index = self.selected_house?;
+        let house = self.houses.get(house_index)?;
+        let foundation_index = house.selected_foundation?;
+        house.foundations.get(foundation_index)?;
+        Some((house_index, foundation_index))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragKind {
+    TerrainHandle,
+    FoundationMove,
+    FoundationSquash,
+    FoundationRotate,
+}
+
+#[derive(Resource, Default)]
+struct BuildDrag {
+    kind: Option<DragKind>,
+    grab_offset: [f32; 2],
+    accum_x: f32,
+    accum_y: f32,
+}
+
+impl BuildDrag {
+    fn reset(&mut self) {
+        self.kind = None;
+        self.grab_offset = [0.0; 2];
+        self.accum_x = 0.0;
+        self.accum_y = 0.0;
+    }
+
+    fn begin(&mut self, kind: DragKind) {
+        self.kind = Some(kind);
+        self.accum_x = 0.0;
+        self.accum_y = 0.0;
+    }
+
+    fn end(&mut self) {
+        self.kind = None;
+    }
+
+    fn reset_accumulators(&mut self) {
+        self.accum_x = 0.0;
+        self.accum_y = 0.0;
+    }
+}
+
+#[derive(Component)]
+struct BuildPromptText;
+
+#[derive(Component)]
+struct BuildRadialRoot;
+
+#[derive(Resource)]
+struct BuildVisuals {
+    last_revision: u64,
+    wall_entity: Entity,
+    route_entity: Entity,
+    house_entity: Entity,
+    overlay_entity: Entity,
+    terrain_handle: Entity,
+    move_handle: Entity,
+    squash_handle: Entity,
+    rotate_handle: Entity,
+}
+
+pub struct LudifexBuildPlugin;
+
+impl Plugin for LudifexBuildPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<BuildState>()
+            .init_resource::<BuildDrag>()
+            .add_systems(Startup, spawn_build_visuals)
+            .add_systems(
+                Update,
+                (
+                    build_hotkeys,
+                    build_pointer,
+                    sync_build_meshes,
+                    sync_build_handles,
+                    sync_build_ui,
+                    sync_terrain_armed,
+                )
+                    .chain(),
+            );
+    }
+}
+
+fn spawn_build_visuals(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<BevyMesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let wall_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.62, 0.59, 0.53),
+        perceptual_roughness: 0.95,
+        reflectance: 0.02,
+        ..default()
+    });
+    let route_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.82, 0.24),
+        emissive: Color::srgb(0.9, 0.68, 0.12).into(),
+        perceptual_roughness: 0.8,
+        reflectance: 0.0,
+        ..default()
+    });
+    let house_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.78, 0.69, 0.55),
+        perceptual_roughness: 0.92,
+        reflectance: 0.02,
+        ..default()
+    });
+    let overlay_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.25, 0.95, 0.78),
+        emissive: Color::srgb(0.16, 0.8, 0.62).into(),
+        perceptual_roughness: 0.7,
+        reflectance: 0.0,
+        ..default()
+    });
+    let handle_mesh = meshes.add(Sphere::new(0.17));
+    let mut handle = |color: Color| {
+        let material = materials.add(StandardMaterial {
+            base_color: color,
+            emissive: color.into(),
+            perceptual_roughness: 0.6,
+            reflectance: 0.0,
+            ..default()
+        });
+        (handle_mesh.clone(), material)
+    };
+    let (terrain_mesh, terrain_mat) = handle(Color::srgb(0.98, 0.92, 0.35));
+    let (move_mesh, move_mat) = handle(Color::srgb(0.45, 0.95, 0.55));
+    let (squash_mesh, squash_mat) = handle(Color::srgb(0.42, 0.72, 1.0));
+    let (rotate_mesh, rotate_mat) = handle(Color::srgb(1.0, 0.62, 0.3));
+    // Entities start without a mesh: an attribute-less empty mesh is rejected
+    // by the PBR prepass pipeline, so meshes are attached only once non-empty.
+    let wall_entity = commands
+        .spawn((MeshMaterial3d(wall_material), Visibility::Hidden))
+        .id();
+    let route_entity = commands
+        .spawn((MeshMaterial3d(route_material), Visibility::Hidden))
+        .id();
+    let house_entity = commands
+        .spawn((MeshMaterial3d(house_material), Visibility::Hidden))
+        .id();
+    let overlay_entity = commands
+        .spawn((MeshMaterial3d(overlay_material), Visibility::Hidden))
+        .id();
+    let terrain_handle = commands
+        .spawn((
+            Mesh3d(terrain_mesh),
+            MeshMaterial3d(terrain_mat),
+            Transform::default(),
+            Visibility::Hidden,
+        ))
+        .id();
+    let move_handle = commands
+        .spawn((
+            Mesh3d(move_mesh),
+            MeshMaterial3d(move_mat),
+            Transform::default(),
+            Visibility::Hidden,
+        ))
+        .id();
+    let squash_handle = commands
+        .spawn((
+            Mesh3d(squash_mesh),
+            MeshMaterial3d(squash_mat),
+            Transform::default(),
+            Visibility::Hidden,
+        ))
+        .id();
+    let rotate_handle = commands
+        .spawn((
+            Mesh3d(rotate_mesh),
+            MeshMaterial3d(rotate_mat),
+            Transform::default(),
+            Visibility::Hidden,
+        ))
+        .id();
+
+    commands.spawn((
+        BuildRadialRoot,
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            top: px(0),
+            width: px(RADIAL_W * 2.0 + RADIAL_GAP),
+            height: px(RADIAL_H),
+            column_gap: px(RADIAL_GAP),
+            ..default()
+        },
+        GlobalZIndex(70),
+        Visibility::Hidden,
+        children![radial_button("1  City Wall"), radial_button("2  House"),],
+    ));
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            right: px(0),
+            bottom: px(14),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        GlobalZIndex(70),
+        children![(
+            BuildPromptText,
+            Text::new(""),
+            TextFont {
+                font_size: FontSize::Px(13.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.94, 0.97, 1.0)),
+        )],
+    ));
+
+    commands.insert_resource(BuildVisuals {
+        last_revision: u64::MAX,
+        wall_entity,
+        route_entity,
+        house_entity,
+        overlay_entity,
+        terrain_handle,
+        move_handle,
+        squash_handle,
+        rotate_handle,
+    });
+}
+
+fn radial_button(label: &str) -> impl Bundle {
+    (
+        Node {
+            width: px(RADIAL_W),
+            height: px(RADIAL_H),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(6)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.07, 0.11, 0.17, 0.92)),
+        BorderColor::all(Color::srgba(0.56, 0.76, 0.96, 0.85)),
+        children![(
+            Text::new(label),
+            TextFont {
+                font_size: FontSize::Px(14.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.95, 0.97, 1.0)),
+        )],
+    )
+}
+
+fn radial_button_rects(window: Vec2) -> [(Rect, BuildCategory); 2] {
+    let total = RADIAL_W * 2.0 + RADIAL_GAP;
+    let left = window.x * 0.5 - total * 0.5;
+    let top = window.y * 0.5 - RADIAL_H * 0.5 - RADIAL_TOP_OFFSET;
+    [
+        (
+            Rect::from_corners(
+                Vec2::new(left, top),
+                Vec2::new(left + RADIAL_W, top + RADIAL_H),
+            ),
+            BuildCategory::Wall,
+        ),
+        (
+            Rect::from_corners(
+                Vec2::new(left + RADIAL_W + RADIAL_GAP, top),
+                Vec2::new(left + total, top + RADIAL_H),
+            ),
+            BuildCategory::House,
+        ),
+    ]
+}
+
+fn build_hotkeys(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    console: Res<LudifexConsole>,
+    mut state: ResMut<BuildState>,
+    mut drag: ResMut<BuildDrag>,
+) {
+    if console.open || console.help_open {
+        return;
+    }
+    let Some(keys) = keys else {
+        return;
+    };
+    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    if keys.just_pressed(KeyCode::KeyB) {
+        if ctrl {
+            state.toggle_terrain();
+        } else {
+            state.open_radial();
+        }
+        drag.reset();
+        return;
+    }
+    match state.mode {
+        BuildMode::Radial => {
+            if keys.just_pressed(KeyCode::Digit1) || keys.just_pressed(KeyCode::Numpad1) {
+                state.choose_category(BuildCategory::Wall);
+                drag.reset();
+            } else if keys.just_pressed(KeyCode::Digit2) || keys.just_pressed(KeyCode::Numpad2) {
+                state.choose_category(BuildCategory::House);
+                drag.reset();
+            }
+        }
+        BuildMode::House => {
+            if keys.just_pressed(KeyCode::Digit1) {
+                state.shape = FoundationShape::Square;
+                state.touch();
+            } else if keys.just_pressed(KeyCode::Digit2) {
+                state.shape = FoundationShape::Circle;
+                state.touch();
+            } else if keys.just_pressed(KeyCode::Digit3) {
+                state.shape = FoundationShape::Polygon;
+                state.touch();
+            } else if keys.just_pressed(KeyCode::KeyR) {
+                state.shape = state.shape.cycle();
+                state.touch();
+            } else if keys.just_pressed(KeyCode::KeyI) {
+                state.subdivide_foundation();
+            }
+        }
+        _ => {}
+    }
+    if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
+        state.confirm_stage();
+        drag.reset_accumulators();
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        state.cancel_or_exit();
+        drag.reset();
+    }
+    if keys.just_pressed(KeyCode::Delete) || keys.just_pressed(KeyCode::Backspace) {
+        if shift {
+            state.delete_all();
+        } else {
+            state.delete_latest_stage();
+        }
+        drag.reset();
+    }
+    if keys.just_pressed(KeyCode::KeyX) {
+        state.delete_partition();
+    }
+}
+
+fn sync_terrain_armed(state: Res<BuildState>, mut armed: ResMut<TerrainSculptMode>) {
+    let value = state.mode == BuildMode::Terrain;
+    if armed.0 != value {
+        armed.0 = value;
+    }
+}
+
+/// Cursor ray onto the heightfield; returns the XZ hit point.
+fn ground_point(
+    frame: &ViewportFrame,
+    cameras: &Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
+    world: &ludifex_world::World,
+    cursor: Vec2,
+) -> Option<[f32; 2]> {
+    let (camera, transform) = cameras.iter().next()?;
+    let (origin, direction) = ray_from_screen(frame, camera, transform, cursor)?;
+    let hit = world
+        .heightmap()?
+        .raycast(origin.to_array(), direction.to_array(), 400.0)?;
+    Some([hit[0], hit[2]])
+}
+
+fn project_point(
+    frame: &ViewportFrame,
+    cameras: &Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
+    position: Vec3,
+) -> Option<Vec2> {
+    let (camera, transform) = cameras.iter().next()?;
+    world_to_frame_screen(frame, camera, transform, position)
+}
+
+fn snap_to_vertex(map: &HeightMap, point: [f32; 2]) -> [f32; 2] {
+    let cell = map.cell_size.max(1e-3);
+    let extent = map.cells as f32 * cell;
+    [
+        (point[0] / cell).round() * cell,
+        (point[1] / cell).round() * cell,
+    ]
+    .map(|value| value.clamp(0.0, extent))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_pointer(
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut motion: MessageReader<MouseMotion>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    frames: Res<ViewportFrame>,
+    cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
+    console: Res<LudifexConsole>,
+    mut state: ResMut<BuildState>,
+    mut drag: ResMut<BuildDrag>,
+    mut world: ResMut<LudifexWorld>,
+) {
+    let mut mdx = 0.0f32;
+    let mut mdy = 0.0f32;
+    for event in motion.read() {
+        mdx += event.delta.x;
+        mdy += event.delta.y;
+    }
+    if console.open || console.help_open || state.mode == BuildMode::Idle {
+        drag.reset();
+        return;
+    }
+    let Some(window) = windows.iter().next() else {
+        return;
+    };
+    let window_size = Vec2::new(window.width(), window.height());
+    let cursor = window.cursor_position();
+
+    match state.mode {
+        BuildMode::Idle => {}
+        BuildMode::Radial => {
+            if buttons.just_pressed(MouseButton::Left)
+                && let Some(cursor) = cursor
+            {
+                for (rect, category) in radial_button_rects(window_size) {
+                    if rect.contains(cursor) {
+                        state.choose_category(category);
+                        drag.reset();
+                        break;
+                    }
+                }
+            }
+        }
+        BuildMode::Terrain => {
+            if buttons.just_pressed(MouseButton::Left)
+                && let Some(cursor) = cursor
+            {
+                let mut hit_handle = false;
+                if let Some(selection) = state.terrain
+                    && let Some(map) = world.0.heightmap()
+                {
+                    let position = Vec3::new(
+                        selection.point[0],
+                        map.height_at(selection.point[0], selection.point[1]) + 0.7,
+                        selection.point[1],
+                    );
+                    if let Some(screen) = project_point(&frames, &cameras, position) {
+                        hit_handle = screen.distance(cursor) <= HANDLE_HIT;
+                    }
+                }
+                if hit_handle {
+                    drag.begin(DragKind::TerrainHandle);
+                } else if let Some(point) = ground_point(&frames, &cameras, &world.0, cursor) {
+                    let Some(map) = world.0.heightmap() else {
+                        return;
+                    };
+                    let point = snap_to_vertex(map, point);
+                    let radius = state
+                        .terrain
+                        .map(|selection| selection.radius)
+                        .unwrap_or(3.0);
+                    state.terrain = Some(TerrainEdit { point, radius });
+                    state.touch();
+                }
+            }
+            if buttons.just_released(MouseButton::Left) {
+                drag.end();
+            }
+            if buttons.just_pressed(MouseButton::Right) {
+                if state.terrain.take().is_some() {
+                    state.touch();
+                }
+                drag.end();
+            }
+            if drag.kind == Some(DragKind::TerrainHandle) && buttons.pressed(MouseButton::Left) {
+                let mut changed = false;
+                let mut sculpt = None;
+                if let Some(selection) = state.terrain.as_mut() {
+                    if mdx.abs() > 0.0 {
+                        let next = (selection.radius as f32 + mdx * 0.04).clamp(0.5, 24.0) as f64;
+                        if (next - selection.radius).abs() > 1e-4 {
+                            selection.radius = next;
+                            changed = true;
+                        }
+                    }
+                    if mdy.abs() > 0.0 {
+                        let strength = (-mdy * 0.012).clamp(-0.8, 0.8);
+                        if strength.abs() > 0.002 {
+                            sculpt = Some((
+                                [selection.point[0] as f64, selection.point[1] as f64],
+                                selection.radius,
+                                strength,
+                            ));
+                        }
+                    }
+                }
+                if let Some((center, radius, strength)) = sculpt {
+                    let mode = if strength >= 0.0 {
+                        SculptMode::Raise
+                    } else {
+                        SculptMode::Lower
+                    };
+                    let command = Command::SculptTerrain {
+                        center,
+                        radius,
+                        strength: strength.abs(),
+                        mode,
+                    };
+                    if let Err(error) = apply(&mut world.0, command) {
+                        warn!(%error, "ludifex terrain sculpt refused");
+                    }
+                    changed = true;
+                }
+                if changed {
+                    state.touch();
+                }
+            }
+        }
+        BuildMode::Wall => {
+            if buttons.just_pressed(MouseButton::Left)
+                && let Some(point) =
+                    cursor.and_then(|c| ground_point(&frames, &cameras, &world.0, c))
+            {
+                state.select_or_start_wall(point);
+                drag.reset_accumulators();
+            }
+            if buttons.just_pressed(MouseButton::Right) {
+                state.cancel_or_exit();
+                drag.reset();
+            }
+            if buttons.just_released(MouseButton::Left) {
+                drag.end();
+            }
+            let active = state
+                .selected_wall
+                .and_then(|index| state.walls.get(index))
+                .is_some_and(|wall| wall.stage >= 1);
+            if active && drag.kind.is_none() {
+                drag.accum_x += mdx;
+                drag.accum_y -= mdy;
+                let sx = (drag.accum_x / STEP_PIXELS).trunc() as i32;
+                let sy = (drag.accum_y / STEP_PIXELS).trunc() as i32;
+                if sx != 0 || sy != 0 {
+                    state.step_wall_dimensions(sx, sy);
+                    drag.accum_x -= sx as f32 * STEP_PIXELS;
+                    drag.accum_y -= sy as f32 * STEP_PIXELS;
+                }
+            }
+        }
+        BuildMode::House => {
+            if buttons.just_pressed(MouseButton::Left)
+                && let Some(cursor) = cursor
+            {
+                let mut handled = false;
+                if let Some((house_index, foundation_index)) = state.selected_foundation()
+                    && let Some((move_pos, squash_pos, rotate_pos)) =
+                        foundation_handle_positions(&state, &world.0, house_index, foundation_index)
+                {
+                    if let Some(screen) = project_point(&frames, &cameras, rotate_pos)
+                        && screen.distance(cursor) <= HANDLE_HIT
+                    {
+                        drag.begin(DragKind::FoundationRotate);
+                        handled = true;
+                    }
+                    if !handled
+                        && let Some(screen) = project_point(&frames, &cameras, squash_pos)
+                        && screen.distance(cursor) <= HANDLE_HIT
+                    {
+                        drag.begin(DragKind::FoundationSquash);
+                        handled = true;
+                    }
+                    if !handled
+                        && let Some(screen) = project_point(&frames, &cameras, move_pos)
+                        && screen.distance(cursor) <= HANDLE_HIT
+                    {
+                        drag.begin(DragKind::FoundationMove);
+                        if let Some((house_index, foundation_index)) = state.selected_foundation() {
+                            let point = ground_point(&frames, &cameras, &world.0, cursor)
+                                .unwrap_or([0.0, 0.0]);
+                            drag.grab_offset = foundation_center_offset(
+                                &state,
+                                house_index,
+                                foundation_index,
+                                point,
+                            );
+                        }
+                        handled = true;
+                    }
+                }
+                if !handled && let Some(point) = ground_point(&frames, &cameras, &world.0, cursor) {
+                    if let Some((house_index, foundation_index)) = state.foundation_at(point) {
+                        if let Some(house) = state.houses.get_mut(house_index) {
+                            house.selected_foundation = Some(foundation_index);
+                        }
+                        state.selected_house = Some(house_index);
+                        drag.begin(DragKind::FoundationMove);
+                        drag.grab_offset =
+                            foundation_center_offset(&state, house_index, foundation_index, point);
+                        state.touch();
+                    } else if state
+                        .selected_house
+                        .and_then(|index| state.houses.get(index))
+                        .is_some_and(|house| house.stage == 0)
+                    {
+                        state.add_foundation(point);
+                        drag.begin(DragKind::FoundationMove);
+                        drag.grab_offset = [0.0, 0.0];
+                    } else if state.selected_house.is_none() {
+                        state.houses.push(HousePlan::new());
+                        let index = state.houses.len() - 1;
+                        state.selected_house = Some(index);
+                        state.mode = BuildMode::House;
+                        state.add_foundation(point);
+                        drag.begin(DragKind::FoundationMove);
+                        drag.grab_offset = [0.0, 0.0];
+                    }
+                }
+            }
+            if buttons.just_released(MouseButton::Left) {
+                drag.end();
+            }
+            if buttons.just_pressed(MouseButton::Right) {
+                state.cancel_or_exit();
+                drag.reset();
+            }
+            if buttons.pressed(MouseButton::Left) {
+                match drag.kind {
+                    Some(DragKind::FoundationMove) => {
+                        if let Some(point) =
+                            cursor.and_then(|c| ground_point(&frames, &cameras, &world.0, c))
+                        {
+                            let offset = drag.grab_offset;
+                            let changed = {
+                                let Some((house_index, foundation_index)) =
+                                    state.selected_foundation()
+                                else {
+                                    return;
+                                };
+                                if let Some(foundation) = state
+                                    .houses
+                                    .get_mut(house_index)
+                                    .and_then(|house| house.foundations.get_mut(foundation_index))
+                                {
+                                    foundation.center =
+                                        [point[0] + offset[0], point[1] + offset[1]];
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if changed {
+                                state.touch();
+                            }
+                        }
+                    }
+                    Some(DragKind::FoundationSquash) => {
+                        if mdx.abs() > 0.0 || mdy.abs() > 0.0 {
+                            let changed = {
+                                let Some((house_index, foundation_index)) =
+                                    state.selected_foundation()
+                                else {
+                                    return;
+                                };
+                                if let Some(foundation) = state
+                                    .houses
+                                    .get_mut(house_index)
+                                    .and_then(|house| house.foundations.get_mut(foundation_index))
+                                {
+                                    let half_x = (foundation.half[0] + mdx * 0.03).clamp(0.5, 12.0);
+                                    let half_z = (foundation.half[1] + mdy * 0.03).clamp(0.5, 12.0);
+                                    foundation.half = [half_x, half_z];
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if changed {
+                                state.touch();
+                            }
+                        }
+                    }
+                    Some(DragKind::FoundationRotate) => {
+                        if let Some(point) =
+                            cursor.and_then(|c| ground_point(&frames, &cameras, &world.0, c))
+                        {
+                            let changed = {
+                                let Some((house_index, foundation_index)) =
+                                    state.selected_foundation()
+                                else {
+                                    return;
+                                };
+                                if let Some(foundation) = state
+                                    .houses
+                                    .get_mut(house_index)
+                                    .and_then(|house| house.foundations.get_mut(foundation_index))
+                                {
+                                    let dx = point[0] - foundation.center[0];
+                                    let dz = point[1] - foundation.center[1];
+                                    if dx * dx + dz * dz > 0.04 {
+                                        foundation.rotation = dz.atan2(dx);
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if changed {
+                                state.touch();
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let vertical = state
+                .selected_house
+                .and_then(|index| state.houses.get(index))
+                .is_some_and(|house| house.stage >= 1);
+            if vertical && drag.kind.is_none() {
+                drag.accum_y -= mdy;
+                let sy = (drag.accum_y / STEP_PIXELS).trunc() as i32;
+                if sy != 0 {
+                    state.step_house_height(sy);
+                    drag.accum_y -= sy as f32 * STEP_PIXELS;
+                }
+            }
+        }
+    }
+}
+
+fn foundation_center_offset(
+    state: &BuildState,
+    house_index: usize,
+    foundation_index: usize,
+    point: [f32; 2],
+) -> [f32; 2] {
+    let center = state
+        .houses
+        .get(house_index)
+        .and_then(|house| house.foundations.get(foundation_index))
+        .map(|foundation| foundation.center)
+        .unwrap_or(point);
+    [center[0] - point[0], center[1] - point[1]]
+}
+
+fn foundation_handle_positions(
+    state: &BuildState,
+    world: &ludifex_world::World,
+    house_index: usize,
+    foundation_index: usize,
+) -> Option<(Vec3, Vec3, Vec3)> {
+    let map = world.heightmap()?;
+    let house = state.houses.get(house_index)?;
+    let foundation = house.foundations.get(foundation_index)?;
+    let base = map.height_at(foundation.center[0], foundation.center[1]);
+    let top = base + if house.stage >= 1 { house.height } else { 0.35 };
+    let (sin, cos) = foundation.rotation.sin_cos();
+    let x_axis = Vec2::new(cos, sin);
+    let z_axis = Vec2::new(-sin, cos);
+    let center = Vec2::new(foundation.center[0], foundation.center[1]);
+    let lift = |axis: Vec2, amount: f32| -> Vec3 {
+        let p = center + axis * amount;
+        Vec3::new(p.x, top + 0.35, p.y)
+    };
+    Some((
+        lift(Vec2::ZERO, 0.0),
+        lift(x_axis, foundation.half[0] + 0.4),
+        lift(z_axis, foundation.half[1] + 0.8),
+    ))
+}
+
+fn sync_build_meshes(
+    state: Res<BuildState>,
+    world: Res<LudifexWorld>,
+    mut visuals: ResMut<BuildVisuals>,
+    mut meshes: ResMut<Assets<BevyMesh>>,
+    mut commands: Commands,
+) {
+    if visuals.last_revision == state.revision {
+        return;
+    }
+    visuals.last_revision = state.revision;
+    let Some(map) = world.0.heightmap() else {
+        return;
+    };
+    let mut wall = FlatMesh::default();
+    let mut route = FlatMesh::default();
+    for plan in &state.walls {
+        build_wall_solid(&mut wall, plan, map);
+        build_route_line(&mut route, plan, map);
+    }
+    let mut house = FlatMesh::default();
+    for plan in &state.houses {
+        build_house_mesh(&mut house, plan, map);
+    }
+    let mut overlay = FlatMesh::default();
+    if let Some(selection) = &state.terrain {
+        build_influence_ring(&mut overlay, selection, map);
+    }
+    let handles = [
+        (visuals.wall_entity, wall),
+        (visuals.route_entity, route),
+        (visuals.house_entity, house),
+        (visuals.overlay_entity, overlay),
+    ];
+    for (entity, flat) in handles {
+        if flat.is_empty() {
+            commands.entity(entity).insert(Visibility::Hidden);
+        } else {
+            commands
+                .entity(entity)
+                .insert((Mesh3d(meshes.add(flat.into_bevy())), Visibility::Inherited));
+        }
+    }
+}
+
+fn sync_build_handles(
+    state: Res<BuildState>,
+    world: Res<LudifexWorld>,
+    visuals: Res<BuildVisuals>,
+    mut transforms: Query<(&mut Transform, &mut Visibility)>,
+) {
+    let set_handle = |transforms: &mut Query<(&mut Transform, &mut Visibility)>,
+                      entity: Entity,
+                      position: Option<Vec3>,
+                      scale: f32| {
+        if let Ok((mut transform, mut visibility)) = transforms.get_mut(entity) {
+            if let Some(position) = position {
+                transform.translation = position;
+                transform.scale = Vec3::splat(scale);
+                *visibility = Visibility::Inherited;
+            } else {
+                *visibility = Visibility::Hidden;
+            }
+        }
+    };
+    let terrain_position = if state.mode == BuildMode::Terrain {
+        state.terrain.and_then(|selection| {
+            let map = world.0.heightmap()?;
+            Some(Vec3::new(
+                selection.point[0],
+                map.height_at(selection.point[0], selection.point[1]) + 0.7,
+                selection.point[1],
+            ))
+        })
+    } else {
+        None
+    };
+    set_handle(
+        &mut transforms,
+        visuals.terrain_handle,
+        terrain_position,
+        1.0,
+    );
+
+    let house_handles = if state.mode == BuildMode::House {
+        state.selected_foundation().and_then(|(house, foundation)| {
+            foundation_handle_positions(&state, &world.0, house, foundation)
+        })
+    } else {
+        None
+    };
+    let (move_pos, squash_pos, rotate_pos) = match house_handles {
+        Some((m, s, r)) => (Some(m), Some(s), Some(r)),
+        None => (None, None, None),
+    };
+    set_handle(&mut transforms, visuals.move_handle, move_pos, 1.0);
+    set_handle(&mut transforms, visuals.squash_handle, squash_pos, 0.85);
+    set_handle(&mut transforms, visuals.rotate_handle, rotate_pos, 0.85);
+}
+
+fn sync_build_ui(
+    state: Res<BuildState>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut prompt: Query<&mut Text, With<BuildPromptText>>,
+    mut radial: Query<(&mut Node, &mut Visibility), With<BuildRadialRoot>>,
+) {
+    let text = prompt_text(&state);
+    for mut prompt in &mut prompt {
+        **prompt = text.clone();
+    }
+    let window = windows
+        .iter()
+        .next()
+        .map(|window| Vec2::new(window.width(), window.height()))
+        .unwrap_or(Vec2::new(1280.0, 720.0));
+    let total = RADIAL_W * 2.0 + RADIAL_GAP;
+    for (mut node, mut visibility) in &mut radial {
+        *visibility = if state.mode == BuildMode::Radial {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        node.left = px(window.x * 0.5 - total * 0.5);
+        node.top = px(window.y * 0.5 - RADIAL_H * 0.5 - RADIAL_TOP_OFFSET);
+    }
+}
+
+fn prompt_text(state: &BuildState) -> String {
+    match state.mode {
+        BuildMode::Idle => "B build   Ctrl-B terrain edit".to_string(),
+        BuildMode::Radial => "Build: 1 City Wall  2 House   (click or 1/2, Esc close)".to_string(),
+        BuildMode::Terrain => match state.terrain {
+            None => "Terrain edit: click ground to pick a vertex  (Esc exit)".to_string(),
+            Some(selection) => format!(
+                "Terrain vertex {:.0},{:.0}  radius {:.1}  drag handle: left/right radius, up/down height  (Esc deselect)",
+                selection.point[0], selection.point[1], selection.radius
+            ),
+        },
+        BuildMode::Wall => match state.selected_wall.and_then(|index| state.walls.get(index)) {
+            Some(wall) if wall.stage == 0 => format!(
+                "City Wall stage 1: click ground to draw the route ({} points)  Enter finish  Backspace undo  Esc deselect",
+                wall.route.len()
+            ),
+            Some(wall) if wall.stage == 1 => format!(
+                "City Wall stage 2: move mouse left/right thickness {:.0} m, up/down height {:.0} m  Enter confirm  Del undo stage  Esc deselect",
+                wall.thickness, wall.height
+            ),
+            Some(wall) => format!(
+                "City Wall done: thickness {:.0} m height {:.0} m  move mouse to re-adjust  Del undo stage  Esc deselect",
+                wall.thickness, wall.height
+            ),
+            None => "City Wall: click a wall to resume or click ground to start  Esc exit".to_string(),
+        },
+        BuildMode::House => match state.selected_house.and_then(|index| state.houses.get(index)) {
+            Some(house) if house.stage == 0 => "House stage 1: click ground to place foundation (1 square 2 circle 3 polygon)  drag handles move/squash/rotate  I subdivide  X delete partition  Enter finish  Esc deselect".to_string(),
+            Some(house) if house.stage == 1 => format!(
+                "House stage 2: move mouse up/down height {:.0} m  Enter confirm  Del undo stage  Esc deselect",
+                house.height
+            ),
+            Some(house) => format!(
+                "House done: height {:.0} m  move mouse to re-adjust  Del undo stage  Esc deselect",
+                house.height
+            ),
+            None => "House: click a foundation to resume or click ground to start  Esc exit".to_string(),
+        },
+    }
+}
+
+fn build_wall_solid(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
+    if wall.stage == 0 || wall.route.len() < 2 {
+        return;
+    }
+    let half = wall.thickness.max(MIN_THICKNESS) * 0.5;
+    let height = wall.height.max(MIN_HEIGHT);
+    for pair in wall.route.windows(2) {
+        let a = pair[0];
+        let b = pair[1];
+        let dir = Vec2::new(b[0] - a[0], b[1] - a[1]);
+        if dir.length() < 1e-4 {
+            continue;
+        }
+        let d = dir.normalize();
+        let n = Vec2::new(-d.y, d.x);
+        let a_ext = Vec2::new(a[0], a[1]) - d * half;
+        let b_ext = Vec2::new(b[0], b[1]) + d * half;
+        let corner = |p: Vec2, side: f32| -> Vec3 {
+            let x = p.x + n.x * half * side;
+            let z = p.y + n.y * half * side;
+            Vec3::new(x, map.height_at(x, z), z)
+        };
+        let a_pos = corner(a_ext, 1.0);
+        let a_neg = corner(a_ext, -1.0);
+        let b_pos = corner(b_ext, 1.0);
+        let b_neg = corner(b_ext, -1.0);
+        let center_height = map.height_at((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5);
+        let top = center_height + height;
+        let lift = |p: Vec3| Vec3::new(p.x, top, p.z);
+        let n3 = Vec3::new(n.x, 0.0, n.y);
+        let d3 = Vec3::new(d.x, 0.0, d.y);
+        quad(mesh, a_pos, b_pos, lift(b_pos), lift(a_pos), n3);
+        quad(mesh, b_neg, a_neg, lift(a_neg), lift(b_neg), -n3);
+        quad(mesh, b_pos, b_neg, lift(b_neg), lift(b_pos), d3);
+        quad(mesh, a_neg, a_pos, lift(a_pos), lift(a_neg), -d3);
+        quad(
+            mesh,
+            lift(a_neg),
+            lift(b_neg),
+            lift(b_pos),
+            lift(a_pos),
+            Vec3::Y,
+        );
+    }
+}
+
+fn build_route_line(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
+    if wall.route.is_empty() {
+        return;
+    }
+    if wall.route.len() == 1 {
+        let point = wall.route[0];
+        let y = map.height_at(point[0], point[1]) + 0.24;
+        let corner = |dx: f32, dz: f32| -> Vec3 { Vec3::new(point[0] + dx, y, point[1] + dz) };
+        quad(
+            mesh,
+            corner(-0.35, -0.35),
+            corner(-0.35, 0.35),
+            corner(0.35, 0.35),
+            corner(0.35, -0.35),
+            Vec3::Y,
+        );
+        return;
+    }
+    let half_width = 0.16;
+    for pair in wall.route.windows(2) {
+        let a = Vec2::new(pair[0][0], pair[0][1]);
+        let b = Vec2::new(pair[1][0], pair[1][1]);
+        let dir = b - a;
+        if dir.length() < 1e-4 {
+            continue;
+        }
+        let steps = (dir.length() / 0.5).ceil().max(1.0) as usize;
+        let d = dir.normalize();
+        let n = Vec2::new(-d.y, d.x) * half_width;
+        for step in 0..steps {
+            let t0 = step as f32 / steps as f32;
+            let t1 = (step + 1) as f32 / steps as f32;
+            let p0 = a + dir * t0;
+            let p1 = a + dir * t1;
+            let l0 = p0 + n;
+            let r0 = p0 - n;
+            let l1 = p1 + n;
+            let r1 = p1 - n;
+            let v = |p: Vec2| Vec3::new(p.x, map.height_at(p.x, p.y) + 0.24, p.y);
+            quad(mesh, v(l0), v(r0), v(r1), v(l1), Vec3::Y);
+        }
+    }
+}
+
+fn build_house_mesh(mesh: &mut FlatMesh, house: &HousePlan, map: &HeightMap) {
+    for foundation in &house.foundations {
+        let thickness = if house.stage >= 1 {
+            house.height.max(MIN_HEIGHT)
+        } else {
+            0.35
+        };
+        build_foundation(mesh, foundation, thickness, map);
+    }
+    for (index, a) in house.foundations.iter().enumerate() {
+        for b in house.foundations.iter().skip(index + 1) {
+            if a.partition && b.partition && foundations_adjacent(a, b) {
+                build_partition(mesh, a, b, house, map);
+            }
+        }
+    }
+}
+
+fn build_foundation(mesh: &mut FlatMesh, foundation: &Foundation, thickness: f32, map: &HeightMap) {
+    let outline = foundation_outline(foundation);
+    if outline.len() < 3 {
+        return;
+    }
+    let base = map.height_at(foundation.center[0], foundation.center[1]);
+    let top = base + thickness;
+    for index in 0..outline.len() {
+        let p = outline[index];
+        let q = outline[(index + 1) % outline.len()];
+        let b0 = Vec3::new(p[0], map.height_at(p[0], p[1]).min(top), p[1]);
+        let b1 = Vec3::new(q[0], map.height_at(q[0], q[1]).min(top), q[1]);
+        let t0 = Vec3::new(p[0], top, p[1]);
+        let t1 = Vec3::new(q[0], top, q[1]);
+        let mid = Vec2::new(
+            (p[0] + q[0]) * 0.5 - foundation.center[0],
+            (p[1] + q[1]) * 0.5 - foundation.center[1],
+        );
+        quad(mesh, b0, b1, t1, t0, Vec3::new(mid.x, 0.0, mid.y));
+    }
+    let top_point = Vec3::new(foundation.center[0], top, foundation.center[1]);
+    for index in 0..outline.len() {
+        let p = outline[index];
+        let q = outline[(index + 1) % outline.len()];
+        triangle(
+            mesh,
+            top_point,
+            Vec3::new(p[0], top, p[1]),
+            Vec3::new(q[0], top, q[1]),
+            Vec3::Y,
+        );
+    }
+}
+
+fn build_partition(
+    mesh: &mut FlatMesh,
+    a: &Foundation,
+    b: &Foundation,
+    house: &HousePlan,
+    map: &HeightMap,
+) {
+    let (a_min, a_max) = foundation_aabb(a);
+    let (b_min, b_max) = foundation_aabb(b);
+    let base = map.height_at(
+        (a.center[0] + b.center[0]) * 0.5,
+        (a.center[1] + b.center[1]) * 0.5,
+    );
+    let y =
+        base + if house.stage >= 1 {
+            house.height.max(MIN_HEIGHT)
+        } else {
+            0.35
+        } + 0.08;
+    let dx = b.center[0] - a.center[0];
+    let dz = b.center[1] - a.center[1];
+    if dx.abs() >= dz.abs() {
+        let x = if dx >= 0.0 {
+            (a_max[0] + b_min[0]) * 0.5
+        } else {
+            (a_min[0] + b_max[0]) * 0.5
+        };
+        let z0 = a_min[1].max(b_min[1]);
+        let z1 = a_max[1].min(b_max[1]);
+        if z1 - z0 > 0.2 {
+            push_line_ribbon(mesh, Vec2::new(x, z0), Vec2::new(x, z1), 0.14, y);
+        }
+    } else {
+        let z = if dz >= 0.0 {
+            (a_max[1] + b_min[1]) * 0.5
+        } else {
+            (a_min[1] + b_max[1]) * 0.5
+        };
+        let x0 = a_min[0].max(b_min[0]);
+        let x1 = a_max[0].min(b_max[0]);
+        if x1 - x0 > 0.2 {
+            push_line_ribbon(mesh, Vec2::new(x0, z), Vec2::new(x1, z), 0.14, y);
+        }
+    }
+}
+
+fn push_line_ribbon(mesh: &mut FlatMesh, a: Vec2, b: Vec2, width: f32, y: f32) {
+    let dir = b - a;
+    if dir.length() < 1e-4 {
+        return;
+    }
+    let d = dir.normalize();
+    let n = Vec2::new(-d.y, d.x) * (width * 0.5);
+    let v = |p: Vec2| Vec3::new(p.x, y, p.y);
+    quad(mesh, v(a + n), v(a - n), v(b - n), v(b + n), Vec3::Y);
+}
+
+fn build_influence_ring(mesh: &mut FlatMesh, selection: &TerrainEdit, map: &HeightMap) {
+    let segments = 64;
+    let radius = selection.radius as f32;
+    let point = |angle: f32, r: f32| -> Vec3 {
+        let x = selection.point[0] + angle.cos() * r;
+        let z = selection.point[1] + angle.sin() * r;
+        Vec3::new(x, map.height_at(x, z) + 0.35, z)
+    };
+    for index in 0..segments {
+        let a0 = index as f32 / segments as f32 * TAU;
+        let a1 = (index + 1) as f32 / segments as f32 * TAU;
+        quad(
+            mesh,
+            point(a0, radius - 0.18),
+            point(a0, radius + 0.18),
+            point(a1, radius + 0.18),
+            point(a1, radius - 0.18),
+            Vec3::Y,
+        );
+    }
+}
+
+fn foundation_outline(foundation: &Foundation) -> Vec<[f32; 2]> {
+    let (sin, cos) = foundation.rotation.sin_cos();
+    let cx = foundation.center[0];
+    let cz = foundation.center[1];
+    let hx = foundation.half[0];
+    let hz = foundation.half[1];
+    let rot = |x: f32, z: f32| [cx + x * cos - z * sin, cz + x * sin + z * cos];
+    match foundation.shape {
+        FoundationShape::Square => vec![rot(-hx, -hz), rot(hx, -hz), rot(hx, hz), rot(-hx, hz)],
+        FoundationShape::Circle => (0..20)
+            .map(|index| {
+                let angle = index as f32 / 20.0 * TAU;
+                rot(hx * angle.cos(), hz * angle.sin())
+            })
+            .collect(),
+        FoundationShape::Polygon => (0..6)
+            .map(|index| {
+                let angle = index as f32 / 6.0 * TAU + PI * 0.5;
+                rot(hx * angle.cos(), hz * angle.sin())
+            })
+            .collect(),
+    }
+}
+
+fn foundation_aabb(foundation: &Foundation) -> ([f32; 2], [f32; 2]) {
+    let outline = foundation_outline(foundation);
+    let mut min = [f32::MAX, f32::MAX];
+    let mut max = [f32::MIN, f32::MIN];
+    for point in outline {
+        min[0] = min[0].min(point[0]);
+        min[1] = min[1].min(point[1]);
+        max[0] = max[0].max(point[0]);
+        max[1] = max[1].max(point[1]);
+    }
+    (min, max)
+}
+
+fn aabb_gap(a: ([f32; 2], [f32; 2]), b: ([f32; 2], [f32; 2])) -> f32 {
+    let gap_x = (a.0[0] - b.1[0]).max(b.0[0] - a.1[0]);
+    let gap_y = (a.0[1] - b.1[1]).max(b.0[1] - a.1[1]);
+    gap_x.max(gap_y).max(0.0)
+}
+
+pub(crate) fn foundations_adjacent(a: &Foundation, b: &Foundation) -> bool {
+    aabb_gap(foundation_aabb(a), foundation_aabb(b)) <= 0.75
+}
+
+/// Maps a world point into a foundation's local rotated/scaled frame and
+/// tests whether it lies inside the outline.
+pub(crate) fn point_in_foundation(foundation: &Foundation, point: [f32; 2]) -> bool {
+    let (sin, cos) = foundation.rotation.sin_cos();
+    let dx = point[0] - foundation.center[0];
+    let dz = point[1] - foundation.center[1];
+    let local_x = dx * cos + dz * sin;
+    let local_z = -dx * sin + dz * cos;
+    match foundation.shape {
+        FoundationShape::Square => {
+            local_x.abs() <= foundation.half[0] && local_z.abs() <= foundation.half[1]
+        }
+        FoundationShape::Circle | FoundationShape::Polygon => {
+            let nx = local_x / foundation.half[0].max(1e-3);
+            let nz = local_z / foundation.half[1].max(1e-3);
+            nx * nx + nz * nz <= 1.0
+        }
+    }
+}
+
+fn dist2(a: [f32; 2], b: [f32; 2]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+fn point_segment_distance(point: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let len_sq = ab[0] * ab[0] + ab[1] * ab[1];
+    if len_sq < 1e-8 {
+        return dist2(point, a);
+    }
+    let t = (((point[0] - a[0]) * ab[0] + (point[1] - a[1]) * ab[1]) / len_sq).clamp(0.0, 1.0);
+    let closest = [a[0] + ab[0] * t, a[1] + ab[1] * t];
+    dist2(point, closest)
+}
+
+fn quad(mesh: &mut FlatMesh, a: Vec3, b: Vec3, c: Vec3, d: Vec3, hint: Vec3) {
+    triangle(mesh, a, b, c, hint);
+    triangle(mesh, a, c, d, hint);
+}
+
+fn triangle(mesh: &mut FlatMesh, a: Vec3, b: Vec3, c: Vec3, hint: Vec3) {
+    let normal = (b - a).cross(c - a);
+    if normal.length_squared() < 1e-12 {
+        return;
+    }
+    mesh.triangle(a, b, c, hint);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wall_state() -> BuildState {
+        let mut state = BuildState::default();
+        state.open_radial();
+        state.choose_category(BuildCategory::Wall);
+        state
+    }
+
+    #[test]
+    fn wall_stages_confirm_adjust_with_locked_units_and_delete_latest() {
+        let mut state = wall_state();
+        state.select_or_start_wall([0.0, 0.0]);
+        state.select_or_start_wall([10.0, 0.0]);
+        assert_eq!(state.walls[0].stage, 0);
+        assert_eq!(state.walls[0].route.len(), 2);
+        state.confirm_stage();
+        assert_eq!(state.walls[0].stage, 1);
+        state.step_wall_dimensions(3, 4);
+        assert_eq!(state.walls[0].thickness, 4.0);
+        assert_eq!(state.walls[0].height, 7.0);
+        state.step_wall_dimensions(-10, -20);
+        assert_eq!(state.walls[0].thickness, MIN_THICKNESS);
+        assert_eq!(state.walls[0].height, MIN_HEIGHT);
+        state.confirm_stage();
+        assert_eq!(state.walls[0].stage, 2);
+
+        state.cancel_or_exit();
+        assert_eq!(state.mode, BuildMode::Wall);
+        assert!(state.selected_wall.is_none());
+        assert_eq!(state.wall_at([5.0, 0.0]), Some(0));
+        state.delete_latest_stage();
+        assert_eq!(state.walls[0].stage, 1);
+        assert_eq!(state.walls[0].thickness, DEFAULT_THICKNESS);
+        state.delete_latest_stage();
+        assert!(state.walls.is_empty());
+    }
+
+    #[test]
+    fn terrain_mode_toggles_and_deselects_before_exit() {
+        let mut state = BuildState::default();
+        assert_eq!(state.mode, BuildMode::Idle);
+        state.toggle_terrain();
+        assert_eq!(state.mode, BuildMode::Terrain);
+        state.terrain = Some(TerrainEdit {
+            point: [4.0, 6.0],
+            radius: 3.0,
+        });
+        state.cancel_or_exit();
+        assert_eq!(state.mode, BuildMode::Terrain);
+        assert!(state.terrain.is_none());
+        state.cancel_or_exit();
+        assert_eq!(state.mode, BuildMode::Idle);
+    }
+
+    #[test]
+    fn house_foundations_merge_on_adjacent_edges_and_partition_is_deletable() {
+        let mut state = BuildState::default();
+        state.open_radial();
+        state.choose_category(BuildCategory::House);
+        state.add_foundation([0.0, 0.0]);
+        state.add_foundation([3.9, 0.0]);
+        let house = &state.houses[0];
+        assert!(foundations_adjacent(
+            &house.foundations[0],
+            &house.foundations[1]
+        ));
+        assert!(point_in_foundation(&house.foundations[0], [1.0, 0.5]));
+        assert!(state.foundation_at([3.9, 0.0]).is_some());
+
+        state.selected_house = Some(0);
+        state.houses[0].selected_foundation = Some(0);
+        state.delete_partition();
+        assert!(!state.houses[0].foundations[0].partition);
+        assert!(state.houses[0].foundations[1].partition);
+    }
+
+    #[test]
+    fn interior_subdivision_splits_a_foundation_into_two_adjacent_rooms() {
+        let mut state = BuildState::default();
+        state.open_radial();
+        state.choose_category(BuildCategory::House);
+        state.add_foundation([0.0, 0.0]);
+        assert!(state.subdivide_foundation());
+        let house = &state.houses[0];
+        assert_eq!(house.foundations.len(), 2);
+        assert_eq!(house.foundations[0].half[0], FOUNDATION_HALF * 0.5);
+        assert_eq!(house.foundations[1].half[0], FOUNDATION_HALF * 0.5);
+        assert!(foundations_adjacent(
+            &house.foundations[0],
+            &house.foundations[1]
+        ));
+        assert!(house.foundations[0].partition && house.foundations[1].partition);
+    }
+
+    #[test]
+    fn house_stages_confirm_and_height_steps_by_unit() {
+        let mut state = BuildState::default();
+        state.open_radial();
+        state.choose_category(BuildCategory::House);
+        state.add_foundation([0.0, 0.0]);
+        state.confirm_stage();
+        assert_eq!(state.houses[0].stage, 1);
+        state.step_house_height(2);
+        assert_eq!(state.houses[0].height, DEFAULT_HEIGHT + 2.0);
+        state.step_house_height(-100);
+        assert_eq!(state.houses[0].height, MIN_HEIGHT);
+        state.confirm_stage();
+        assert_eq!(state.houses[0].stage, 2);
+        state.delete_latest_stage();
+        assert_eq!(state.houses[0].stage, 1);
+        assert_eq!(state.houses[0].height, DEFAULT_HEIGHT);
+        state.delete_latest_stage();
+        assert_eq!(state.houses[0].stage, 0);
+        assert!(state.houses[0].foundations.is_empty());
+    }
+}

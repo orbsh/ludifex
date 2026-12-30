@@ -5,6 +5,7 @@
 //! `BackgroundColor` panels and a dark scrim. True per-panel background blur
 //! needs a custom post-process or a UiMaterial sampling the view texture.
 
+use crate::build::{BuildMode, BuildState};
 use bevy::input::ButtonState;
 use bevy::input::InputSystems;
 use bevy::input::keyboard::KeyboardInput;
@@ -60,8 +61,12 @@ impl Plugin for LudifexUiPlugin {
     }
 }
 
-fn sync_input_capture(console: Res<LudifexConsole>, mut capture: ResMut<LudifexInputCapture>) {
-    let value = console.help_open || console.open;
+fn sync_input_capture(
+    console: Res<LudifexConsole>,
+    build: Res<BuildState>,
+    mut capture: ResMut<LudifexInputCapture>,
+) {
+    let value = console.help_open || console.open || build.mode != BuildMode::Idle;
     if capture.0 != value {
         capture.0 = value;
     }
@@ -70,10 +75,11 @@ fn sync_input_capture(console: Res<LudifexConsole>, mut capture: ResMut<LudifexI
 fn sync_cursor(
     console: Res<LudifexConsole>,
     camera_cfg: Res<ludifex_bevy::LudifexCamera>,
+    build: Res<BuildState>,
     preference: Res<CursorPreference>,
     mut cursor: Single<&mut CursorOptions>,
 ) {
-    if console.help_open || console.open {
+    if console.help_open || console.open || build.mode != BuildMode::Idle {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
     } else if camera_cfg.control == ControlMode::Rts || !camera_cfg.viewport_lock {
@@ -120,6 +126,7 @@ fn handle_ui_keys(
     mut tool: ResMut<SculptTool>,
     mut render: ResMut<LudifexRenderSettings>,
     characters: Res<LudifexCharacters>,
+    build: Res<BuildState>,
     mut world: ResMut<LudifexWorld>,
 ) {
     for event in keyboard.read() {
@@ -206,7 +213,7 @@ fn handle_ui_keys(
             };
             console.log(reply);
             console.revision = console.revision.wrapping_add(1);
-        } else if event.key_code == KeyCode::Escape {
+        } else if event.key_code == KeyCode::Escape && build.mode == BuildMode::Idle {
             cursor.locked = !cursor.locked;
         }
     }
@@ -283,6 +290,7 @@ const KEY_GAP: f32 = 4.0;
 const MOVE: Color = Color::srgb(0.20, 0.37, 0.66);
 const CAMERA: Color = Color::srgb(0.64, 0.45, 0.16);
 const SCULPT: Color = Color::srgb(0.20, 0.48, 0.28);
+const BUILD: Color = Color::srgb(0.52, 0.42, 0.16);
 const COMMAND: Color = Color::srgb(0.13, 0.48, 0.52);
 const UI: Color = Color::srgb(0.56, 0.28, 0.42);
 const NEUTRAL: Color = Color::srgb(0.16, 0.19, 0.23);
@@ -368,7 +376,7 @@ fn keyboard_rows() -> Vec<Vec<KeyDef>> {
             key("X", NEUTRAL, ""),
             key("C", NEUTRAL, ""),
             key("V", NEUTRAL, ""),
-            key("B", NEUTRAL, ""),
+            key("B", UI, "build"),
             key("N", NEUTRAL, ""),
             key("M", NEUTRAL, ""),
             key(",", NEUTRAL, ""),
@@ -610,8 +618,8 @@ fn spawn_keys_tab(parent: &mut ChildSpawnerCommands) {
                 ..default()
             })
             .with_children(|mice| {
-                spawn_mouse_cap(mice, "LMB", "sculpt", SCULPT);
-                spawn_mouse_cap(mice, "RMB", "lower", SCULPT);
+                spawn_mouse_cap(mice, "LMB", "click", BUILD);
+                spawn_mouse_cap(mice, "RMB", "cancel", BUILD);
                 spawn_mouse_cap(mice, "WASD", "walk", MOVE);
             });
             for row in keyboard_rows() {

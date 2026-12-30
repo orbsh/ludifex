@@ -498,6 +498,13 @@ impl Default for SculptTool {
     }
 }
 
+/// Whether the pointer-driven terrain sculpt brush is armed. Off by default:
+/// terrain editing is an explicit mode (`Ctrl-b`), so a stray click never
+/// reshapes the terrain; the build interaction layer drives its own
+/// handle-based sculpt strokes on the heightfield.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TerrainSculptMode(pub bool);
+
 /// Marks a streamed heightfield terrain chunk mesh.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamedTerrainChunk {
@@ -684,6 +691,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<LudifexCamera>()
             .init_resource::<LudifexCharacters>()
             .init_resource::<SculptTool>()
+            .init_resource::<TerrainSculptMode>()
             .init_resource::<LudifexConsole>()
             .init_resource::<LudifexRenderSettings>()
             .init_resource::<LudifexInputCapture>()
@@ -1288,11 +1296,17 @@ fn apply_sculpt_picking(
     buttons: Option<Res<ButtonInput<MouseButton>>>,
     capture: Option<Res<LudifexInputCapture>>,
     camera: Option<Res<LudifexCamera>>,
+    armed: Option<Res<TerrainSculptMode>>,
     tool: Res<SculptTool>,
     players: Query<&Transform, With<LudifexPlayer>>,
     mut world: ResMut<LudifexWorld>,
 ) {
     if capture.is_some_and(|capture| capture.0) {
+        return;
+    }
+    // Default pointer actions never sculpt: terrain editing is an explicit
+    // mode (`Ctrl-b`), so the brush must be armed first.
+    if !armed.is_some_and(|armed| armed.0) {
         return;
     }
     let Some(buttons) = buttons else {

@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+mod build;
 mod creature;
 mod humanoid;
 mod lock_hud;
@@ -102,7 +103,7 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: format!(
-                            "ludifex — seed {seed} | WASD walk, F roam/fly, 1-4 sculpt, LMB/RMB sculpt, ? help, : command, Esc release"
+                            "ludifex — seed {seed} | WASD walk, F roam/fly, B build, Ctrl-B terrain edit, ? help, : command, Esc release"
                         ),
                         resolution: (1280, 720).into(),
                         ..default()
@@ -119,6 +120,7 @@ fn main() {
                 .with_gpu_occlusion_culling(false)
                 .with_process_logic(build_process_logic()),
             LudifexUiPlugin,
+            build::LudifexBuildPlugin,
             selection::LudifexSelectionPlugin,
             lock_hud::LudifexLockHudPlugin,
             viewport_frame::LudifexViewportFramePlugin,
