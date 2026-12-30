@@ -13,14 +13,20 @@ The design wiki still describes player building as module parts, free build as a
 
 1. **A model is a generator plus parameters.** Every building or structure kind is a generator (city wall, gate, tower, house, …) whose geometry is computed from parameters; there is no hand-assembled primitive library and no per-part manual modeling. A new kind is added as a generator (content pack or plugin), consistent with the algorithm-generated model ruling already used for creatures (ADR-0021, ADR-0022).
 2. **Structured first-level input interface per kind.** Each generator declares its input interface: the city wall takes a curve as its level-1 input, which fixes the route; a house takes an outer frame (footprint) and solid gestures — resize, extrude, stretch. Input is richer and more structured than stacking blocks or painting pixels, and is not a general polygon modeling tool set.
-3. **Staged input, stages mixable in any order.** Parameters live as stages of one generator node, not as a fixed wizard (DCC-like: box → bevel → cut):
+3. **Staged input: fixed stage order, stages pausable and re-enterable.** Parameters live as ordered stages of one generator node (DCC-like: box → bevel → cut), edited interactively rather than through a one-way wizard:
    - **City wall**: curve route first; then thickness and height; then gates and towers; then extra resources attached on top.
-   - **House**: rooms drawn one at a time with adjacent walls merged automatically; or stage 1 foundation (square, circle or polygon), stage 2 interior room subdivision, stage 3 height, stage 4 storeys, then wall thickness. Each stage edits parameters on the same node and downstream stages re-evaluate.
+   - **House**: rooms drawn one at a time with adjacent walls merged automatically; or stage 1 foundation (square, circle or polygon — movable, squashable, rotatable; multiple foundations in the same stage merge and shared edges become internal partitions that can be deleted), stage 2 vertical space (height, storeys, wall thickness). Interior subdivision is a separate flow that can interleave after the foundation stage because stages are pausable. Each stage edits parameters on the same node and downstream stages re-evaluate.
 4. **Discrete, unit-locked dimensions.** Thickness and height are chosen from discrete steps in locked units, not free continuous values; the result binds to the world grid and the volume, material and craft numbers stay exact.
 5. **Fixed face count, edge decimation with protected key edges.** Generators evaluate to low-poly under a face budget; decimation removes edges (edge collapse) to meet the budget, and key edges can be marked as non-collapsible — for example a character's front and side silhouettes. This is the same triangle-budget contract as ADR-0022's `triangle_budget`, applied to structures and models alike.
 6. **Volume is live per stage.** Volume is measured from the evaluated solid at each stage and shown in real time; material cost uses the existing formula (net volume × density × craft factor), craft cost the op-tree node count.
 7. **Generators are downloadable plugins; build time is not a constraint.** Generators ship as content packs / plugins downloaded online under the existing pack contract (ADR-0006). Evaluation time is not sensitive, so a heavier offline or asynchronous generation is acceptable and is not a design constraint.
 8. **Terrain sculpt is a drag with a falloff stage.** Sculpting drags up and down, with the surface and its neighbourhood following continuously — not one click changing one point. It is also multi-staged, with one stage setting the influence falloff range. This amends the click-brush interaction of ADR-0009.
+9. **Mode entry.** The default pointer action does not sculpt. `b` opens the build radial menu, grouped by category (city wall, buildings, …); picking a category enters that generator's staged input. `Ctrl-b` toggles terrain editing mode.
+10. **Handles and staged manipulation.** A selected object shows a handle in the scene:
+   - **Terrain**: the handle sits on a vertex; dragging left/right sets the influence radius, up/down sets the height; the influence area is marked by a border outline.
+   - **City wall**: pick the wall category and draw a line on the ground; `Enter` ends stage 1; left/right adjusts thickness (locked to the 1 m minimum unit), up/down adjusts height (locked unit); `Enter` ends stage 2; later stages (gates, towers, extra resources) follow.
+   - **House**: stage 1 foundation solids (square, circle, polygon) can be moved, squashed and rotated; multiple foundations in the same stage merge, with adjacent edges becoming internal partitions (deletable); stage 2 is vertical space.
+11. **Stage lifecycle.** Each stage keeps its result and is re-enterable: after `Enter` the stage is in the selected state; `Esc`, right-click or leaving build mode deselects it, but the geometry stays visible in that category's build mode, and selecting it resumes the next stage. Stage order per generator is fixed; stages can be paused, so separate flows such as interior subdivision interleave after the overall foundation stage. Deletion removes the latest stage by default, with a delete-all shortcut.
 
 ## Why not
 
@@ -29,6 +35,8 @@ The design wiki still describes player building as module parts, free build as a
 - **Continuous sliders for thickness and height.** Free continuous values break the locked unit and the grid binding; discrete unit-locked steps keep alignment and exact cost numbers.
 - **Unprotected decimation.** Edge reduction without protected silhouette edges loses the front/side contour readability; key edges are generator data, not an afterthought.
 - **Making online/streaming generation a requirement.** Build time is not sensitive, so premature streaming and caching complexity for generation is avoidable.
+- **Sculpting on the default pointer.** Terrain editing is an explicit mode (`Ctrl-b`), so a stray click never reshapes the terrain.
+- **A one-way wizard without stage re-entry.** Stages stay visible, selectable and re-editable; stage order is fixed but state persists, so pausing or leaving loses nothing.
 
 ## Consequences
 
@@ -37,5 +45,7 @@ The design wiki still describes player building as module parts, free build as a
 - Each generator carries a parameter schema with stages; the schema is content data of the plugin, and the stage parameters sit on one op-tree node so the subtree-hash cache of ADR-0004 still applies to edits.
 - Real-time volume requires per-stage evaluation to be fast enough for the editor; the mesh backend and the evaluation cache serve this, and heavy stages may evaluate asynchronously (ADR-0007).
 - The face budget and key-edge marks are authored content of the generator; decimation is part of evaluation, not a separate authoring step.
-- The player tool UI presents stages in any order rather than as a fixed wizard.
+- The player tool UI follows the generator's fixed stage order, but every completed stage stays visible and selectable so input can pause, resume or re-enter a stage at any time.
 - Terrain sculpt commands need stroke/drag input and a falloff parameter; the single-point `Command::SculptTerrain` remains the underlying brush primitive and the player tool becomes a drag stroke.
+- The interaction layer must provide the build radial menu (`b`), the terrain mode toggle (`Ctrl-b`), stage handles (vertex handle for terrain with radius/height axes, thickness/height axes for the wall, move/squash/rotate for foundations), an influence-area outline, `Enter`/`Esc`/right-click stage semantics, and delete-latest / delete-all. Stage results are stored as ordered stages on the generator node, so delete-latest is popping the last stage and re-entering is editing a stage in place.
+- Interior subdivision is its own flow with its own stage record, callable after the foundation stage and interleaved with the house stages because stages are pausable.
