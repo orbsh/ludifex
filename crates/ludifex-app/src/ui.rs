@@ -16,8 +16,8 @@ use bevy::ui_widgets::{Activate, Button};
 use bevy::window::{CursorGrabMode, CursorOptions};
 use ludifex_bevy::{
     ConsoleContext, ControlMode, HelpTab, LockKind, LudifexCamera, LudifexCharacters,
-    LudifexConsole, LudifexInputCapture, LudifexRenderSettings, LudifexWorld, SculptTool,
-    execute_console_line, toggle_lock,
+    LudifexConsole, LudifexInputCapture, LudifexPointerMode, LudifexRenderSettings, LudifexWorld,
+    SculptTool, execute_console_line, toggle_lock,
 };
 
 #[derive(Component)]
@@ -34,8 +34,8 @@ struct ConsoleOutputText;
 
 /// The user's cursor preference when no overlay owns the pointer.
 #[derive(Resource)]
-struct CursorPreference {
-    locked: bool,
+pub(crate) struct CursorPreference {
+    pub(crate) locked: bool,
 }
 
 pub struct LudifexUiPlugin;
@@ -79,19 +79,23 @@ fn sync_cursor(
     preference: Res<CursorPreference>,
     mut cursor: Single<&mut CursorOptions>,
 ) {
-    if console.help_open || console.open || build.mode != BuildMode::Idle {
+    if console.help_open || console.open {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
-    } else if camera_cfg.control == ControlMode::Rts || !camera_cfg.viewport_lock {
-        // RTS selection and the unlocked (free) viewport need a visible pointer.
+    } else if build.mode != BuildMode::Idle
+        || camera_cfg.control == ControlMode::Rts
+        || !camera_cfg.viewport_lock
+    {
+        // Gameplay/build/selection modes draw their own custom pointer, so
+        // the system cursor stays hidden while the pointer can still move.
         cursor.grab_mode = CursorGrabMode::None;
-        cursor.visible = true;
+        cursor.visible = false;
     } else if preference.locked {
         cursor.grab_mode = CursorGrabMode::Locked;
         cursor.visible = false;
     } else {
         cursor.grab_mode = CursorGrabMode::None;
-        cursor.visible = true;
+        cursor.visible = false;
     }
 }
 
@@ -128,6 +132,7 @@ fn handle_ui_keys(
     characters: Res<LudifexCharacters>,
     build: Res<BuildState>,
     mut world: ResMut<LudifexWorld>,
+    mut pointer: ResMut<LudifexPointerMode>,
 ) {
     for event in keyboard.read() {
         if event.state != ButtonState::Pressed {
@@ -149,6 +154,7 @@ fn handle_ui_keys(
                         render: &mut render,
                         characters: &characters,
                         console: &mut console,
+                        pointer: &mut pointer,
                     };
                     execute_console_line(&mut ctx, &line);
                 }
@@ -536,6 +542,7 @@ fn spawn_tab_button(parent: &mut ChildSpawnerCommands, tab: HelpTab, active: boo
         );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_command(
     world: &mut LudifexWorld,
     camera: &mut LudifexCamera,
@@ -543,6 +550,7 @@ fn run_command(
     render: &mut LudifexRenderSettings,
     characters: &LudifexCharacters,
     console: &mut LudifexConsole,
+    pointer: &mut LudifexPointerMode,
     line: &str,
 ) {
     let mut ctx = ConsoleContext {
@@ -552,6 +560,7 @@ fn run_command(
         render,
         characters,
         console,
+        pointer,
     };
     execute_console_line(&mut ctx, line);
 }
@@ -589,7 +598,8 @@ fn spawn_command_button(
                   mut tool: ResMut<SculptTool>,
                   mut render: ResMut<LudifexRenderSettings>,
                   characters: Res<LudifexCharacters>,
-                  mut console: ResMut<LudifexConsole>| {
+                  mut console: ResMut<LudifexConsole>,
+                  mut pointer: ResMut<LudifexPointerMode>| {
                 run_command(
                     &mut world,
                     &mut camera,
@@ -597,6 +607,7 @@ fn spawn_command_button(
                     &mut render,
                     &characters,
                     &mut console,
+                    &mut pointer,
                     command,
                 );
             },

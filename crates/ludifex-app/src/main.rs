@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 mod build;
 mod creature;
+mod cursor;
 mod humanoid;
 mod lock_hud;
 mod lowpoly;
@@ -27,6 +28,7 @@ use bevy::mesh::Mesh as BevyMesh;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
+use bevy::render::view::Msaa;
 use bevy::window::WindowPlugin;
 use ludifex_bevy::{
     CharacterInfo, ChunkVisibility, CollisionCylinder, CollisionRing, LudifexCharacters,
@@ -135,6 +137,7 @@ fn main() {
             selection::LudifexSelectionPlugin,
             lock_hud::LudifexLockHudPlugin,
             viewport_frame::LudifexViewportFramePlugin,
+            cursor::LudifexCursorPlugin,
         ))
         .add_systems(Startup, setup_scene)
         .add_systems(
@@ -344,6 +347,7 @@ fn setup_scene(
                 ..default()
             },
             RenderTarget::Image(viewport_image.into()),
+            Msaa::Sample4,
             FollowCamera,
             Transform::from_xyz(spawn_x, spawn_y, spawn_z),
             Tonemapping::KhronosPbrNeutral,
@@ -487,8 +491,7 @@ fn setup_scene(
         face_budget,
     );
     let ring_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.95, 0.1),
-        emissive: Color::srgb(1.0, 0.92, 0.08).into(),
+        base_color: Color::WHITE,
         unlit: true,
         cull_mode: None,
         metallic: 0.0,
@@ -537,6 +540,7 @@ fn sync_character_rings(
     camera_cfg: Res<ludifex_bevy::LudifexCamera>,
     cameras: Query<(&GlobalTransform, &Projection, &RenderTarget), With<FollowCamera>>,
     images: Res<Assets<Image>>,
+    time: Option<Res<Time>>,
     actors: Query<(&CharacterActor, &Transform)>,
     mut visual: ResMut<CharacterRingVisual>,
     mut meshes: ResMut<Assets<BevyMesh>>,
@@ -570,7 +574,16 @@ fn sync_character_rings(
         if !segments.is_empty() {
             let (eye, target_height, fov_y) =
                 screen_lines::view_line_metrics(transform, projection, target, &images);
-            let mesh = screen_lines::screen_line_mesh(&segments, eye, target_height, fov_y, 1.0);
+            let elapsed = time.map(|time| time.elapsed_secs()).unwrap_or(0.0);
+            let mesh = screen_lines::screen_line_mesh(
+                &segments,
+                eye,
+                target_height,
+                fov_y,
+                1.0,
+                Color::srgb(1.0, 0.95, 0.1),
+                elapsed,
+            );
             let needs_new = visual
                 .handle
                 .as_ref()

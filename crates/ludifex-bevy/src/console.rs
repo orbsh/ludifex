@@ -157,6 +157,43 @@ impl Default for LudifexRenderSettings {
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LudifexInputCapture(pub bool);
 
+/// Which custom pointer shape the window draws. `Auto` chooses from the active
+/// control/build mode (ground cross for build tools, geometric arrow for
+/// selection/RTS, HUD reticle for locked first person); explicit modes let the
+/// same pointer layer show ability cursors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PointerMode {
+    #[default]
+    Auto,
+    Arrow,
+    Shoot,
+    Grab,
+}
+
+impl PointerMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(Self::Auto),
+            "arrow" | "select" | "pointer" => Some(Self::Arrow),
+            "shoot" | "crosshair" | "aim" => Some(Self::Shoot),
+            "grab" | "telekinesis" | "ring" => Some(Self::Grab),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Arrow => "arrow",
+            Self::Shoot => "shoot",
+            Self::Grab => "grab",
+        }
+    }
+}
+
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LudifexPointerMode(pub PointerMode);
+
 /// Everything a console line can read or mutate.
 pub struct ConsoleContext<'a> {
     pub world: &'a mut World,
@@ -165,9 +202,10 @@ pub struct ConsoleContext<'a> {
     pub render: &'a mut LudifexRenderSettings,
     pub characters: &'a LudifexCharacters,
     pub console: &'a mut LudifexConsole,
+    pub pointer: &'a mut LudifexPointerMode,
 }
 
-const HELP_TEXT: &str = "commands: help | mode rpg|rts|god | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select character <id>... | select all | select clear | inspect | camera mode roam|fly | camera character_lock on|off | camera eye <h> | camera viewport_lock on|off | camera view_lock on|off | camera invert_y on|off | camera lock yaw <deg> | camera lock pitch <deg> | camera distance <d> | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
+const HELP_TEXT: &str = "commands: help | mode rpg|rts|god | cursor auto|arrow|shoot|grab | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select character <id>... | select all | select clear | inspect | camera mode roam|fly | camera character_lock on|off | camera eye <h> | camera viewport_lock on|off | camera view_lock on|off | camera invert_y on|off | camera lock yaw <deg> | camera lock pitch <deg> | camera distance <d> | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
 
 /// Executes one command line, logs the echo and reply to the console and
 /// returns the reply. Empty lines do nothing.
@@ -203,6 +241,7 @@ fn dispatch(ctx: &mut ConsoleContext<'_>, line: &str) -> String {
         "mode" | "control" => command_mode(ctx, &parts[1..]),
         "select" => command_select(ctx, &parts[1..]),
         "inspect" => command_inspect(ctx),
+        "cursor" | "pointer" => command_cursor(ctx, &parts[1..]),
         "camera" => command_camera(ctx, &parts[1..]),
         "tool" => command_tool(ctx, &parts[1..]),
         "sculpt" => command_sculpt(ctx, &parts[1..]),
@@ -508,6 +547,14 @@ fn inspect_selection(ctx: &mut ConsoleContext<'_>, selection: Selection) -> Stri
             }
         }
     }
+}
+
+fn command_cursor(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
+    let Some(mode) = args.first().and_then(|value| PointerMode::parse(value)) else {
+        return "usage: cursor auto|arrow|shoot|grab".to_string();
+    };
+    ctx.pointer.0 = mode;
+    format!("pointer mode = {}", mode.name())
 }
 
 fn command_camera(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {

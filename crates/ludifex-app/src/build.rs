@@ -779,7 +779,6 @@ impl Plugin for LudifexBuildPlugin {
 
 fn spawn_build_visuals(
     mut commands: Commands,
-    style: Res<BuildLineStyle>,
     mut meshes: ResMut<Assets<BevyMesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -790,8 +789,7 @@ fn spawn_build_visuals(
         ..default()
     });
     let wire_material = materials.add(StandardMaterial {
-        base_color: style.color,
-        emissive: style.color.into(),
+        base_color: Color::WHITE,
         unlit: true,
         cull_mode: None,
         perceptual_roughness: 0.8,
@@ -1704,6 +1702,7 @@ fn sync_build_lines(
     state: Res<BuildState>,
     world: Res<LudifexWorld>,
     style: Res<BuildLineStyle>,
+    time: Option<Res<Time>>,
     cameras: Query<(&GlobalTransform, &Projection, &RenderTarget), With<FollowCamera>>,
     images: Res<Assets<Image>>,
     mut visuals: ResMut<BuildVisuals>,
@@ -1725,7 +1724,7 @@ fn sync_build_lines(
         state.mode,
         BuildMode::Wall | BuildMode::House | BuildMode::Select
     ) {
-        build_cursor_ring(&mut segments, state.cursor_ground, map);
+        build_cursor_cross(&mut segments, state.cursor_ground, map);
     }
     if let Some(selection) = &state.terrain {
         build_influence_ring(&mut segments, selection, map);
@@ -1741,12 +1740,15 @@ fn sync_build_lines(
     }
     let (eye, target_height, fov_y) =
         crate::screen_lines::view_line_metrics(camera_transform, projection, target, &images);
+    let elapsed = time.map(|time| time.elapsed_secs()).unwrap_or(0.0);
     let mesh = crate::screen_lines::screen_line_mesh(
         &segments.segments,
         eye,
         target_height,
         fov_y,
         style.pixel_width,
+        style.color,
+        elapsed,
     );
     let needs_new = visuals
         .line_handle
@@ -2372,23 +2374,25 @@ fn build_ground_box_wire(mesh: &mut LineSegments, box_state: Option<GroundBox>, 
     }
 }
 
-fn build_cursor_ring(mesh: &mut LineSegments, cursor: Option<[f32; 2]>, map: &HeightMap) {
+fn build_cursor_cross(mesh: &mut LineSegments, cursor: Option<[f32; 2]>, map: &HeightMap) {
     let Some(center) = cursor else {
         return;
     };
-    let segments = 24;
-    let radius = 0.38;
-    let point = |angle: f32| -> [f32; 2] {
-        [
-            center[0] + angle.cos() * radius,
-            center[1] + angle.sin() * radius,
-        ]
-    };
-    for index in 0..segments {
-        let a0 = index as f32 / segments as f32 * TAU;
-        let a1 = (index + 1) as f32 / segments as f32 * TAU;
-        push_ground_line(mesh, point(a0), point(a1), 0.14, map);
-    }
+    let arm = 0.34;
+    push_ground_line(
+        mesh,
+        [center[0] - arm, center[1]],
+        [center[0] + arm, center[1]],
+        0.14,
+        map,
+    );
+    push_ground_line(
+        mesh,
+        [center[0], center[1] - arm],
+        [center[0], center[1] + arm],
+        0.14,
+        map,
+    );
 }
 
 fn build_influence_ring(mesh: &mut LineSegments, selection: &TerrainEdit, map: &HeightMap) {

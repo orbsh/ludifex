@@ -1,7 +1,7 @@
 use ludifex_bevy::{
     CharacterInfo, ConsoleContext, ControlMode, HelpTab, LockKind, LudifexCamera,
-    LudifexCharacters, LudifexConsole, LudifexRenderSettings, SculptTool, Selection, apply_zoom,
-    execute_console_line, set_character_lock, toggle_lock,
+    LudifexCharacters, LudifexConsole, LudifexPointerMode, LudifexRenderSettings, SculptTool,
+    Selection, apply_zoom, execute_console_line, set_character_lock, toggle_lock,
 };
 use ludifex_world::{HeightMap, World, chunk_from_coords};
 
@@ -21,6 +21,7 @@ fn run(
         render,
         characters: &characters,
         console,
+        pointer: &mut LudifexPointerMode::default(),
     };
     execute_console_line(&mut ctx, line)
 }
@@ -41,6 +42,7 @@ fn run_with(
         render,
         characters,
         console,
+        pointer: &mut LudifexPointerMode::default(),
     };
     execute_console_line(&mut ctx, line)
 }
@@ -446,6 +448,7 @@ fn console_mode_god_and_lock_commands_follow_rules() {
     let mut render = LudifexRenderSettings::default();
     let mut console = LudifexConsole::default();
     let characters = rules_characters();
+    let mut pointer = LudifexPointerMode::default();
     macro_rules! run {
         ($line:expr) => {{
             let mut ctx = ConsoleContext {
@@ -455,6 +458,7 @@ fn console_mode_god_and_lock_commands_follow_rules() {
                 render: &mut render,
                 characters: &characters,
                 console: &mut console,
+                pointer: &mut pointer,
             };
             execute_console_line(&mut ctx, $line)
         }};

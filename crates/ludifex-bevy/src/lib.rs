@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex};
 
 pub mod console;
 pub use console::{
-    ConsoleContext, HelpTab, LudifexConsole, LudifexInputCapture, LudifexRenderSettings, Selection,
-    execute_console_line,
+    ConsoleContext, HelpTab, LudifexConsole, LudifexInputCapture, LudifexPointerMode,
+    LudifexRenderSettings, PointerMode, Selection, execute_console_line,
 };
 
 use avian3d::prelude::Collider;
@@ -876,6 +876,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<LudifexConsole>()
             .init_resource::<LudifexRenderSettings>()
             .init_resource::<LudifexInputCapture>()
+            .init_resource::<LudifexPointerMode>()
             .init_resource::<HeightMapAssets>()
             .insert_resource(WorldTerrain(self.terrain))
             .init_resource::<ChunkStreamAssets>()
