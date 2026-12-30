@@ -2062,7 +2062,9 @@ pub(crate) fn wall_volume(wall: &WallPlan) -> f32 {
     length * wall.thickness.max(MIN_THICKNESS) * wall.height.max(MIN_HEIGHT)
 }
 
-/// Filled solid wall (stage 3 only).
+/// Filled solid wall (stage 3 only). Adjacent cross-sections share a mitered
+/// profile so consecutive segments connect edge-to-edge without gaps or
+/// overlaps at bends.
 fn build_wall_fill(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
     if wall.stage < 3 {
         return;
@@ -2071,45 +2073,92 @@ fn build_wall_fill(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
     if sampled.len() < 2 {
         return;
     }
+    let closed =
+        wall.closed && sampled.len() > 3 && dist2(sampled[0], *sampled.last().unwrap()) < 1e-6;
+    let points: &[[f32; 2]] = if closed {
+        &sampled[..sampled.len() - 1]
+    } else {
+        &sampled
+    };
+    let count = points.len();
+    if count < 2 {
+        return;
+    }
     let half = wall.thickness.max(MIN_THICKNESS) * 0.5;
     let height = wall.height.max(MIN_HEIGHT);
-    for pair in sampled.windows(2) {
-        let a = pair[0];
-        let b = pair[1];
+    let unit = |a: [f32; 2], b: [f32; 2]| -> Option<Vec2> {
         let dir = Vec2::new(b[0] - a[0], b[1] - a[1]);
-        if dir.length() < 1e-4 {
-            continue;
-        }
-        let d = dir.normalize();
-        let n = Vec2::new(-d.y, d.x);
-        let a_ext = Vec2::new(a[0], a[1]) - d * half;
-        let b_ext = Vec2::new(b[0], b[1]) + d * half;
-        let corner = |p: Vec2, side: f32| -> Vec3 {
-            let x = p.x + n.x * half * side;
-            let z = p.y + n.y * half * side;
-            Vec3::new(x, map.height_at(x, z), z)
+        (dir.length() > 1e-4).then(|| dir.normalize())
+    };
+    let mut profiles: Vec<(Vec3, Vec3, Vec3, Vec3)> = Vec::with_capacity(count);
+    for index in 0..count {
+        let point = points[index];
+        let prev = if index > 0 {
+            Some(points[index - 1])
+        } else if closed {
+            Some(points[count - 1])
+        } else {
+            None
         };
-        let a_pos = corner(a_ext, 1.0);
-        let a_neg = corner(a_ext, -1.0);
-        let b_pos = corner(b_ext, 1.0);
-        let b_neg = corner(b_ext, -1.0);
-        let center_height = map.height_at((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5);
-        let top = center_height + height;
-        let lift = |p: Vec3| Vec3::new(p.x, top, p.z);
-        let n3 = Vec3::new(n.x, 0.0, n.y);
-        let d3 = Vec3::new(d.x, 0.0, d.y);
-        quad(mesh, a_pos, b_pos, lift(b_pos), lift(a_pos), n3);
-        quad(mesh, b_neg, a_neg, lift(a_neg), lift(b_neg), -n3);
-        quad(mesh, b_pos, b_neg, lift(b_neg), lift(b_pos), d3);
-        quad(mesh, a_neg, a_pos, lift(a_pos), lift(a_neg), -d3);
-        quad(
-            mesh,
-            lift(a_neg),
-            lift(b_neg),
-            lift(b_pos),
-            lift(a_pos),
-            Vec3::Y,
-        );
+        let next = if index + 1 < count {
+            Some(points[index + 1])
+        } else if closed {
+            Some(points[0])
+        } else {
+            None
+        };
+        let prev_dir = prev.and_then(|p| unit(p, point));
+        let next_dir = next.and_then(|q| unit(point, q));
+        let tangent = match (prev_dir, next_dir) {
+            (Some(a), Some(b)) => (a + b).try_normalize().unwrap_or(b),
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => continue,
+        };
+        let side_for = |dir: Vec2| Vec2::new(-dir.y, dir.x);
+        let prev_side = side_for(prev_dir.unwrap_or(tangent));
+        let next_side = side_for(next_dir.unwrap_or(tangent));
+        let average_side = (prev_side + next_side).try_normalize().unwrap_or(next_side);
+        let denominator = average_side.dot(prev_side).max(0.4);
+        let offset = average_side * (half / denominator);
+        let lx = point[0] + offset.x;
+        let lz = point[1] + offset.y;
+        let rx = point[0] - offset.x;
+        let rz = point[1] - offset.y;
+        let top = map.height_at(point[0], point[1]) + height;
+        profiles.push((
+            Vec3::new(lx, map.height_at(lx, lz), lz),
+            Vec3::new(rx, map.height_at(rx, rz), rz),
+            Vec3::new(lx, top, lz),
+            Vec3::new(rx, top, rz),
+        ));
+    }
+    if profiles.len() != count {
+        return;
+    }
+    let segment_count = if closed { count } else { count - 1 };
+    for segment in 0..segment_count {
+        let i = segment;
+        let j = (segment + 1) % count;
+        let Some(dir) = unit(points[i], points[j]) else {
+            continue;
+        };
+        let side = Vec3::new(-dir.y, 0.0, dir.x);
+        let (a_bl, a_br, a_tl, a_tr) = profiles[i];
+        let (b_bl, b_br, b_tl, b_tr) = profiles[j];
+        quad(mesh, a_bl, b_bl, b_tl, a_tl, side);
+        quad(mesh, a_br, b_br, b_tr, a_tr, -side);
+        quad(mesh, a_tl, a_tr, b_tr, b_tl, Vec3::Y);
+    }
+    if !closed {
+        let (s_bl, s_br, s_tl, s_tr) = profiles[0];
+        if let Some(dir) = unit(points[0], points[1]) {
+            quad(mesh, s_bl, s_br, s_tr, s_tl, Vec3::new(-dir.x, 0.0, -dir.y));
+        }
+        let (e_bl, e_br, e_tl, e_tr) = profiles[count - 1];
+        if let Some(dir) = unit(points[count - 2], points[count - 1]) {
+            quad(mesh, e_bl, e_br, e_tr, e_tl, Vec3::new(dir.x, 0.0, dir.y));
+        }
     }
 }
 
