@@ -17,6 +17,8 @@
 
 use std::f32::consts::{PI, TAU};
 
+use bevy::camera::RenderTarget;
+use bevy::image::Image;
 use bevy::input::mouse::MouseMotion;
 use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
@@ -29,7 +31,6 @@ use ludifex_world::{Command, HeightMap, SculptMode, apply};
 
 use crate::FollowCamera;
 use crate::lowpoly::FlatMesh;
-use crate::screen_lines::ScreenLines;
 use crate::viewport_frame::{ViewportFrame, ray_from_screen, world_to_frame_screen};
 
 pub(crate) const UNIT_STEP: f32 = 1.0;
@@ -687,6 +688,8 @@ struct BuildBannerText;
 struct BuildVisuals {
     last_revision: u64,
     wall_entity: Entity,
+    line_entity: Entity,
+    line_handle: Option<Handle<BevyMesh>>,
     terrain_handle: Entity,
     move_handle: Entity,
     squash_handle: Entity,
@@ -767,7 +770,7 @@ impl Plugin for LudifexBuildPlugin {
                     sync_build_handles,
                     sync_build_ui,
                     sync_terrain_armed,
-                    draw_build_lines,
+                    sync_build_lines,
                 )
                     .chain(),
             );
@@ -776,6 +779,7 @@ impl Plugin for LudifexBuildPlugin {
 
 fn spawn_build_visuals(
     mut commands: Commands,
+    style: Res<BuildLineStyle>,
     mut meshes: ResMut<Assets<BevyMesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -783,6 +787,15 @@ fn spawn_build_visuals(
         base_color: Color::srgb(0.62, 0.59, 0.53),
         perceptual_roughness: 0.95,
         reflectance: 0.02,
+        ..default()
+    });
+    let wire_material = materials.add(StandardMaterial {
+        base_color: style.color,
+        emissive: style.color.into(),
+        unlit: true,
+        cull_mode: None,
+        perceptual_roughness: 0.8,
+        reflectance: 0.0,
         ..default()
     });
     let handle_mesh = meshes.add(Sphere::new(0.17));
@@ -804,6 +817,9 @@ fn spawn_build_visuals(
     // by the PBR prepass pipeline, so meshes are attached only once non-empty.
     let wall_entity = commands
         .spawn((MeshMaterial3d(wall_material), Visibility::Hidden))
+        .id();
+    let line_entity = commands
+        .spawn((MeshMaterial3d(wire_material), Visibility::Hidden))
         .id();
     let terrain_handle = commands
         .spawn((
@@ -901,6 +917,8 @@ fn spawn_build_visuals(
     commands.insert_resource(BuildVisuals {
         last_revision: u64::MAX,
         wall_entity,
+        line_entity,
+        line_handle: None,
         terrain_handle,
         move_handle,
         squash_handle,
@@ -1678,23 +1696,23 @@ fn sync_build_meshes(
     }
 }
 
-/// Projects build wire segments to screen space and queues them for the
-/// 1-pixel UI line overlay.
-fn draw_build_lines(
+/// Rebuilds the wire mesh every frame from ground-conforming 3D line
+/// segments expanded to a constant 1-screen-pixel width; rendered in the 3D
+/// scene so it depth-tests against terrain and objects.
+#[allow(clippy::too_many_arguments)]
+fn sync_build_lines(
     state: Res<BuildState>,
     world: Res<LudifexWorld>,
     style: Res<BuildLineStyle>,
-    frame: Res<ViewportFrame>,
-    cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
-    mut lines: ResMut<ScreenLines>,
+    cameras: Query<(&GlobalTransform, &Projection, &RenderTarget), With<FollowCamera>>,
+    images: Res<Assets<Image>>,
+    mut visuals: ResMut<BuildVisuals>,
+    mut meshes: ResMut<Assets<BevyMesh>>,
+    mut commands: Commands,
 ) {
     let Some(map) = world.0.heightmap() else {
         return;
     };
-    let Some((camera, camera_transform)) = cameras.iter().next() else {
-        return;
-    };
-    lines.thickness = style.pixel_width;
     let mut segments = LineSegments::default();
     for plan in &state.walls {
         build_wall_wire(&mut segments, plan, map);
@@ -1712,14 +1730,41 @@ fn draw_build_lines(
     if let Some(selection) = &state.terrain {
         build_influence_ring(&mut segments, selection, map);
     }
-    for &(a, b) in &segments.segments {
-        let (Some(screen_a), Some(screen_b)) = (
-            world_to_frame_screen(&frame, camera, camera_transform, a),
-            world_to_frame_screen(&frame, camera, camera_transform, b),
-        ) else {
-            continue;
-        };
-        lines.push(screen_a, screen_b, style.color);
+    let Some((camera_transform, projection, target)) = cameras.iter().next() else {
+        return;
+    };
+    if segments.segments.is_empty() {
+        commands
+            .entity(visuals.line_entity)
+            .insert(Visibility::Hidden);
+        return;
+    }
+    let (eye, target_height, fov_y) =
+        crate::screen_lines::view_line_metrics(camera_transform, projection, target, &images);
+    let mesh = crate::screen_lines::screen_line_mesh(
+        &segments.segments,
+        eye,
+        target_height,
+        fov_y,
+        style.pixel_width,
+    );
+    let needs_new = visuals
+        .line_handle
+        .as_ref()
+        .is_none_or(|handle| !meshes.contains(handle));
+    if needs_new {
+        let handle = meshes.add(mesh);
+        visuals.line_handle = Some(handle.clone());
+        commands
+            .entity(visuals.line_entity)
+            .insert((Mesh3d(handle), Visibility::Inherited));
+    } else if let Some(handle) = visuals.line_handle.clone() {
+        if let Some(mut existing) = meshes.get_mut(&handle) {
+            *existing = mesh;
+        }
+        commands
+            .entity(visuals.line_entity)
+            .insert((Mesh3d(handle), Visibility::Inherited));
     }
 }
 

@@ -1,127 +1,83 @@
-//! Screen-space 1-pixel line overlay drawn with UI nodes.
+//! Screen-constant-width 3D line meshes.
 //!
-//! World-space build/selection wireframes are projected to window coordinates
-//! and rendered as thin absolute UI strips above the viewport image, so a
-//! 1-pixel stroke stays exactly one final screen pixel (crisp, no upscaling
-//! blur from the 1280x720 offscreen 3D viewport).
+//! World-space ground-conforming polylines are expanded into camera-facing
+//! quads whose on-screen width is a constant number of render-target pixels
+//! (the ViewportNode keeps the offscreen target at the final window logical
+//! resolution, so this is exactly a 1-screen-pixel stroke). The quads live in
+//! the 3D scene, so they inherit depth testing against terrain and objects.
 
-use bevy::math::Rot2;
+use bevy::camera::RenderTarget;
+use bevy::image::Image;
+use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
-use bevy::ui::UiSystems;
 
-/// One screen-space line segment collected for this frame (top-left logical
-/// window coordinates).
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ScreenLine {
-    pub a: Vec2,
-    pub b: Vec2,
-    pub color: Color,
+use crate::lowpoly::FlatMesh;
+
+/// Eye position, render-target pixel height and vertical FOV for the current
+/// frame.
+pub(crate) fn view_line_metrics(
+    camera_transform: &GlobalTransform,
+    projection: &Projection,
+    target: &RenderTarget,
+    images: &Assets<Image>,
+) -> (Vec3, f32, f32) {
+    let fov_y = match projection {
+        Projection::Perspective(perspective) => perspective.fov,
+        _ => 0.785,
+    };
+    let target_height = target
+        .as_image()
+        .and_then(|handle| images.get(handle))
+        .map(|image| image.size().y as f32)
+        .filter(|height| *height > 1.0)
+        .unwrap_or(720.0);
+    (camera_transform.translation(), target_height, fov_y)
 }
 
-#[derive(Resource)]
-pub(crate) struct ScreenLines {
-    pub lines: Vec<ScreenLine>,
-    pub thickness: f32,
-}
-
-impl Default for ScreenLines {
-    fn default() -> Self {
-        Self {
-            lines: Vec::new(),
-            thickness: 1.0,
-        }
-    }
-}
-
-impl ScreenLines {
-    pub fn push(&mut self, a: Vec2, b: Vec2, color: Color) {
-        if (b - a).length_squared() > 0.01 {
-            self.lines.push(ScreenLine { a, b, color });
-        }
-    }
-}
-
-#[derive(Component)]
-struct ScreenLineNode;
-
-#[derive(Resource, Default)]
-struct ScreenLinePool {
-    entities: Vec<Entity>,
-}
-
-pub struct LudifexScreenLinesPlugin;
-
-impl Plugin for LudifexScreenLinesPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<ScreenLines>()
-            .init_resource::<ScreenLinePool>()
-            .add_systems(PostUpdate, render_screen_lines.before(UiSystems::Layout));
-    }
-}
-
-fn render_screen_lines(
-    mut commands: Commands,
-    mut lines: ResMut<ScreenLines>,
-    mut pool: ResMut<ScreenLinePool>,
-    mut nodes: Query<
-        (
-            &mut Node,
-            &mut BackgroundColor,
-            &mut UiTransform,
-            &mut Visibility,
-        ),
-        With<ScreenLineNode>,
-    >,
-) {
-    let thickness = lines.thickness.max(0.1);
-    for (index, line) in lines.lines.iter().enumerate() {
-        let delta = line.b - line.a;
-        let length = delta.length();
-        if length < 0.1 {
+/// Expands world segments into camera-facing quads of constant pixel width.
+pub(crate) fn screen_line_mesh(
+    segments: &[(Vec3, Vec3)],
+    eye: Vec3,
+    target_height: f32,
+    fov_y: f32,
+    pixel_width: f32,
+) -> BevyMesh {
+    let mut mesh = FlatMesh::default();
+    let tan_half = (fov_y * 0.5).tan();
+    for &(a, b) in segments {
+        let delta = b - a;
+        let length_sq = delta.length_squared();
+        if length_sq < 1e-8 {
             continue;
         }
-        let angle = delta.y.atan2(delta.x);
-        let mid = (line.a + line.b) * 0.5;
-        let left = mid.x - length * 0.5;
-        let top = mid.y - thickness * 0.5;
-        let rotation = Rot2::radians(angle);
-        if index < pool.entities.len() {
-            if let Ok((mut node, mut background, mut transform, mut visibility)) =
-                nodes.get_mut(pool.entities[index])
-            {
-                node.left = px(left);
-                node.top = px(top);
-                node.width = px(length);
-                node.height = px(thickness);
-                background.0 = line.color;
-                *transform = UiTransform::from_rotation(rotation);
-                *visibility = Visibility::Inherited;
-            }
-        } else {
-            let entity = commands
-                .spawn((
-                    ScreenLineNode,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(left),
-                        top: px(top),
-                        width: px(length),
-                        height: px(thickness),
-                        ..default()
-                    },
-                    BackgroundColor(line.color),
-                    UiTransform::from_rotation(rotation),
-                    GlobalZIndex(65),
-                    Visibility::Inherited,
-                ))
-                .id();
-            pool.entities.push(entity);
+        let dir = delta / length_sq.sqrt();
+        let distance_a = (a - eye).length().max(0.05);
+        let distance_b = (b - eye).length().max(0.05);
+        let view_a = (a - eye) / distance_a;
+        let view_b = (b - eye) / distance_b;
+        let mut side_a = dir.cross(view_a);
+        if side_a.length_squared() < 1e-8 {
+            side_a = dir.cross(Vec3::Y);
         }
-    }
-    for entity in pool.entities.iter().skip(lines.lines.len()) {
-        if let Ok((_, _, _, mut visibility)) = nodes.get_mut(*entity) {
-            *visibility = Visibility::Hidden;
+        let mut side_b = dir.cross(view_b);
+        if side_b.length_squared() < 1e-8 {
+            side_b = dir.cross(Vec3::Y);
         }
+        let Some(side_a) = side_a.try_normalize() else {
+            continue;
+        };
+        let Some(side_b) = side_b.try_normalize() else {
+            continue;
+        };
+        let half_a = pixel_width * 0.5 * 2.0 * distance_a * tan_half / target_height;
+        let half_b = pixel_width * 0.5 * 2.0 * distance_b * tan_half / target_height;
+        let p0 = a - side_a * half_a;
+        let p1 = a + side_a * half_a;
+        let p2 = b + side_b * half_b;
+        let p3 = b - side_b * half_b;
+        let hint = -(view_a + view_b);
+        mesh.triangle(p0, p1, p2, hint);
+        mesh.triangle(p0, p2, p3, hint);
     }
-    lines.lines.clear();
+    mesh.into_bevy()
 }

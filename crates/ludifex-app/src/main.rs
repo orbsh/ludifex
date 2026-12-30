@@ -62,6 +62,13 @@ struct SelectionRing {
 #[derive(Resource)]
 struct ProtagonistAnchor(Vec3);
 
+/// Single mesh entity carrying the selected-character ground rings.
+#[derive(Resource)]
+struct CharacterRingVisual {
+    entity: Entity,
+    handle: Option<Handle<BevyMesh>>,
+}
+
 struct PlantAsset {
     trunk: Option<(Handle<BevyMesh>, Handle<StandardMaterial>)>,
     crown: Handle<BevyMesh>,
@@ -128,14 +135,13 @@ fn main() {
             selection::LudifexSelectionPlugin,
             lock_hud::LudifexLockHudPlugin,
             viewport_frame::LudifexViewportFramePlugin,
-            screen_lines::LudifexScreenLinesPlugin,
         ))
         .add_systems(Startup, setup_scene)
-        .add_systems(Update, draw_character_rings)
         .add_systems(
             PostUpdate,
             (
                 sync_character_rig,
+                sync_character_rings,
                 mannequin::start_mannequin_animations,
                 mannequin::drive_mannequin_animations,
             )
@@ -480,6 +486,23 @@ fn setup_scene(
         &spawn_list,
         face_budget,
     );
+    let ring_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.95, 0.1),
+        emissive: Color::srgb(1.0, 0.92, 0.08).into(),
+        unlit: true,
+        cull_mode: None,
+        metallic: 0.0,
+        perceptual_roughness: 0.8,
+        reflectance: 0.0,
+        ..default()
+    });
+    let ring_entity = commands
+        .spawn((MeshMaterial3d(ring_material), Visibility::Hidden))
+        .id();
+    commands.insert_resource(CharacterRingVisual {
+        entity: ring_entity,
+        handle: None,
+    });
 }
 
 /// Registers generated part meshes and materials for a non-GLB character.
@@ -505,49 +528,71 @@ fn register_parts(
 
 /// Selection rings drawn as final-resolution 2D gizmo lines (1 screen pixel),
 /// ground-projected around each selected character.
-/// Selection rings drawn in the 1-pixel screen-line overlay, ground-projected
-/// around each selected character.
+/// Selected-character rings: ground-conforming 3D segments expanded to a
+/// constant 1-screen-pixel wide mesh, depth tested with the scene.
 #[allow(clippy::too_many_arguments)]
-fn draw_character_rings(
+fn sync_character_rings(
     console: Res<LudifexConsole>,
     world: Res<LudifexWorld>,
     camera_cfg: Res<ludifex_bevy::LudifexCamera>,
-    frame: Res<viewport_frame::ViewportFrame>,
-    cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
-    actors: Query<(&CharacterActor, &GlobalTransform)>,
-    mut lines: ResMut<screen_lines::ScreenLines>,
+    cameras: Query<(&GlobalTransform, &Projection, &RenderTarget), With<FollowCamera>>,
+    images: Res<Assets<Image>>,
+    actors: Query<(&CharacterActor, &Transform)>,
+    mut visual: ResMut<CharacterRingVisual>,
+    mut meshes: ResMut<Assets<BevyMesh>>,
+    mut commands: Commands,
 ) {
-    if camera_cfg.view_distance < 0.05 || console.selected_characters.is_empty() {
-        return;
-    }
-    let Some(map) = world.0.heightmap() else {
-        return;
-    };
-    let Some((camera, camera_transform)) = cameras.iter().next() else {
-        return;
-    };
-    let color = Color::srgb(1.0, 0.95, 0.1);
-    let segments = 40;
-    let radius = 0.62;
-    for (actor, transform) in &actors {
-        if !console.selected_characters.contains(&actor.id) {
-            continue;
-        }
-        let center = transform.translation();
-        let mut previous: Option<Vec2> = None;
-        for index in 0..=segments {
-            let angle = index as f32 / segments as f32 * std::f32::consts::TAU;
-            let x = center.x + angle.cos() * radius;
-            let z = center.z + angle.sin() * radius;
-            let point = Vec3::new(x, map.height_at(x, z) + 0.06, z);
-            let screen =
-                viewport_frame::world_to_frame_screen(&frame, camera, camera_transform, point);
-            if let (Some(a), Some(b)) = (previous, screen) {
-                lines.push(a, b, color);
+    let mut segments = Vec::new();
+    let hide = camera_cfg.view_distance < 0.05 || console.selected_characters.is_empty();
+    if !hide
+        && let Some(map) = world.0.heightmap()
+        && let Some((transform, projection, target)) = cameras.iter().next()
+    {
+        let segments_per_ring = 40;
+        let radius = 0.62;
+        for (actor, actor_transform) in &actors {
+            if !console.selected_characters.contains(&actor.id) {
+                continue;
             }
-            previous = screen;
+            let center = actor_transform.translation;
+            let mut previous: Option<Vec3> = None;
+            for index in 0..=segments_per_ring {
+                let angle = index as f32 / segments_per_ring as f32 * std::f32::consts::TAU;
+                let x = center.x + angle.cos() * radius;
+                let z = center.z + angle.sin() * radius;
+                let point = Vec3::new(x, map.height_at(x, z) + 0.06, z);
+                if let Some(last) = previous {
+                    segments.push((last, point));
+                }
+                previous = Some(point);
+            }
+        }
+        if !segments.is_empty() {
+            let (eye, target_height, fov_y) =
+                screen_lines::view_line_metrics(transform, projection, target, &images);
+            let mesh = screen_lines::screen_line_mesh(&segments, eye, target_height, fov_y, 1.0);
+            let needs_new = visual
+                .handle
+                .as_ref()
+                .is_none_or(|handle| !meshes.contains(handle));
+            if needs_new {
+                let handle = meshes.add(mesh);
+                visual.handle = Some(handle.clone());
+                commands
+                    .entity(visual.entity)
+                    .insert((Mesh3d(handle), Visibility::Inherited));
+            } else if let Some(handle) = visual.handle.clone() {
+                if let Some(mut existing) = meshes.get_mut(&handle) {
+                    *existing = mesh;
+                }
+                commands
+                    .entity(visual.entity)
+                    .insert((Mesh3d(handle), Visibility::Inherited));
+            }
+            return;
         }
     }
+    commands.entity(visual.entity).insert(Visibility::Hidden);
 }
 
 /// Flattens a clearing around `center`: fully level inside `radius - 3`, then
