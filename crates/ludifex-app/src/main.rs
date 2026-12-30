@@ -33,7 +33,8 @@ use bevy::render::view::Msaa;
 use bevy::window::WindowPlugin;
 use ludifex_bevy::{
     CharacterInfo, ChunkVisibility, CollisionCylinder, CollisionRing, LudifexCharacters,
-    LudifexConsole, LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld,
+    LudifexConsole, LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld, MoveAction,
+    PlayerLocomotion,
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
@@ -329,7 +330,7 @@ fn setup_scene(
         LudifexPlayer {
             yaw: 0.0,
             pitch: -0.12,
-            speed: 6.0,
+            speed: 3.2,
         },
     ));
     // The 3D scene renders to an offscreen image that the viewport frame
@@ -792,6 +793,7 @@ fn spawn_characters(
 struct CharacterRig<'w, 's> {
     camera_cfg: Res<'w, ludifex_bevy::LudifexCamera>,
     console: Res<'w, LudifexConsole>,
+    locomotion: Option<Res<'w, PlayerLocomotion>>,
     world: Res<'w, LudifexWorld>,
     anchor: ResMut<'w, ProtagonistAnchor>,
     players: Query<
@@ -823,6 +825,7 @@ fn sync_character_rig(rig: CharacterRig) {
     let CharacterRig {
         camera_cfg,
         console,
+        locomotion,
         world,
         mut anchor,
         players,
@@ -845,13 +848,27 @@ fn sync_character_rig(rig: CharacterRig) {
     if camera_cfg.viewport_lock {
         let x = player_transform.translation.x;
         let z = player_transform.translation.z;
-        anchor.0 = Vec3::new(x, map.height_at(x, z), z);
+        let feet_y = locomotion
+            .as_ref()
+            .map(|locomotion| locomotion.feet_y)
+            .unwrap_or_else(|| map.height_at(x, z));
+        anchor.0 = Vec3::new(x, feet_y, z);
     }
     let first_person = camera_cfg.view_distance < 0.05;
+    let body_scale = locomotion
+        .as_ref()
+        .map(|locomotion| match locomotion.action {
+            MoveAction::Crouch => 0.72,
+            MoveAction::Slide => 0.55,
+            MoveAction::Crawl => 0.45,
+            _ => 1.0,
+        })
+        .unwrap_or(1.0);
     for (actor, mut transform, mut visibility) in &mut actors {
         if actor.id == 0 {
             transform.translation = anchor.0;
             transform.rotation = Quat::from_rotation_y(player.yaw);
+            transform.scale = Vec3::new(1.0, body_scale, 1.0);
             *visibility = if first_person {
                 Visibility::Hidden
             } else {

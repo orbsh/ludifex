@@ -10,7 +10,7 @@ use ludifex_bevy::{
     CameraMode, ChunkLodTier, ChunkStreaming, ChunkVisibility, CollisionBox, CollisionCylinder,
     CollisionRing, CollisionSegment, LudifexCamera, LudifexChunk, LudifexEdit, LudifexNode,
     LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexPreview, LudifexSnapshot, LudifexTool,
-    LudifexWorld, PlayerInput, StreamedChunk, StreamedTerrainChunk,
+    LudifexWorld, MoveAction, PlayerInput, PlayerLocomotion, StreamedChunk, StreamedTerrainChunk,
 };
 use ludifex_eval::Tessellation;
 use ludifex_ext::{PackId, PackManifest, PackVersion, Snapshot, VersionRange};
@@ -1542,4 +1542,242 @@ fn view_lock_pins_camera_orientation_and_ignores_mouse_look() {
         transform.rotation,
         Quat::from_euler(EulerRot::YXZ, 0.5, -0.4, 0.0)
     );
+}
+
+fn movement_app() -> (App, Entity) {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    app.world_mut()
+        .resource_mut::<LudifexWorld>()
+        .0
+        .set_heightmap(HeightMap::new_flat(128, 1.0, 10.0));
+    let player = app
+        .world_mut()
+        .spawn((
+            Transform::from_xyz(64.0, 11.7, 64.0),
+            LudifexPlayer {
+                yaw: 0.0,
+                pitch: 0.0,
+                speed: 3.2,
+            },
+        ))
+        .id();
+    (app, player)
+}
+
+fn tick(app: &mut App, dt: f32, configure: impl FnOnce(&mut PlayerInput)) {
+    {
+        let mut input = app.world_mut().resource_mut::<PlayerInput>();
+        *input = PlayerInput {
+            delta_seconds: dt,
+            ..default()
+        };
+        configure(&mut input);
+    }
+    app.update();
+}
+
+fn action(app: &App) -> MoveAction {
+    app.world().resource::<PlayerLocomotion>().action
+}
+
+fn player_pos(app: &App, player: Entity) -> Vec3 {
+    app.world().get::<Transform>(player).unwrap().translation
+}
+
+#[test]
+fn buffered_actions_cover_dash_run_side_step_crouch_crawl_and_slide() {
+    let (mut app, player) = movement_app();
+    // Default walk: base speed 3.2 m/s.
+    tick(&mut app, 0.1, |input| input.move_axis = [0.0, 0.0, 1.0]);
+    assert_eq!(action(&app), MoveAction::Walk);
+    let z = player_pos(&app, player).z;
+    assert!((z - (64.0 - 0.32)).abs() < 1e-3, "walk step: {z}");
+
+    // Double-tap forward -> dash, holding forward -> run, release -> walk.
+    let (mut app, _) = movement_app();
+    tick(&mut app, 0.02, |input| {
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.forward_pressed = true;
+    });
+    tick(&mut app, 0.05, |_| {});
+    tick(&mut app, 0.02, |input| {
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.forward_pressed = true;
+    });
+    assert_eq!(action(&app), MoveAction::Dash);
+    for _ in 0..4 {
+        tick(&mut app, 0.05, |input| input.move_axis = [0.0, 0.0, 1.0]);
+    }
+    assert_eq!(action(&app), MoveAction::Run);
+    tick(&mut app, 0.05, |_| {});
+    assert_eq!(action(&app), MoveAction::Walk);
+
+    // Lateral double-tap -> side-step to the left.
+    let (mut app, player) = movement_app();
+    tick(&mut app, 0.02, |input| {
+        input.move_axis = [-1.0, 0.0, 0.0];
+        input.left_pressed = true;
+    });
+    tick(&mut app, 0.05, |_| {});
+    tick(&mut app, 0.02, |input| {
+        input.move_axis = [-1.0, 0.0, 0.0];
+        input.left_pressed = true;
+    });
+    assert_eq!(action(&app), MoveAction::SideStep);
+    let x_before = player_pos(&app, player).x;
+    tick(&mut app, 0.05, |input| input.move_axis = [-1.0, 0.0, 0.0]);
+    assert!(
+        player_pos(&app, player).x < x_before - 0.2,
+        "side-step moves left"
+    );
+
+    // Shift crouch, double-shift crawl toggle.
+    let (mut app, _) = movement_app();
+    tick(&mut app, 0.05, |input| {
+        input.crouch_pressed = true;
+        input.crouch_held = true;
+    });
+    assert_eq!(action(&app), MoveAction::Crouch);
+    assert!(app.world().resource::<PlayerLocomotion>().eye_height < 1.3);
+    tick(&mut app, 0.05, |_| {});
+    assert_eq!(action(&app), MoveAction::Walk);
+    // Let the first tap expire before starting the double-tap pair.
+    tick(&mut app, 0.4, |_| {});
+    tick(&mut app, 0.02, |input| {
+        input.crouch_pressed = true;
+        input.crouch_held = true;
+    });
+    tick(&mut app, 0.05, |_| {});
+    tick(&mut app, 0.02, |input| {
+        input.crouch_pressed = true;
+        input.crouch_held = true;
+    });
+    assert_eq!(action(&app), MoveAction::Crawl);
+    assert!(app.world().resource::<PlayerLocomotion>().crawl_toggled);
+    tick(&mut app, 0.05, |_| {});
+    assert_eq!(action(&app), MoveAction::Crawl, "crawl stays latched");
+
+    // Run then crouch -> slide.
+    let (mut app, _) = movement_app();
+    tick(&mut app, 0.02, |input| {
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.forward_pressed = true;
+    });
+    tick(&mut app, 0.05, |_| {});
+    tick(&mut app, 0.02, |input| {
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.forward_pressed = true;
+    });
+    for _ in 0..4 {
+        tick(&mut app, 0.05, |input| input.move_axis = [0.0, 0.0, 1.0]);
+    }
+    assert_eq!(action(&app), MoveAction::Run);
+    tick(&mut app, 0.02, |input| {
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.crouch_pressed = true;
+        input.crouch_held = true;
+    });
+    assert_eq!(action(&app), MoveAction::Slide);
+    assert!(app.world().resource::<PlayerLocomotion>().eye_height < 1.1);
+}
+
+#[test]
+fn jump_long_jump_and_air_jump() {
+    let (mut app, _) = movement_app();
+    tick(&mut app, 0.02, |input| input.jump_pressed = true);
+    assert_eq!(action(&app), MoveAction::Air);
+    let loco = app.world().resource::<PlayerLocomotion>();
+    assert_eq!(loco.jumps_used, 1);
+    assert!(loco.vertical_velocity > 4.5 && loco.vertical_velocity < 5.2);
+    tick(&mut app, 0.02, |input| input.jump_pressed = true);
+    let loco = app.world().resource::<PlayerLocomotion>();
+    assert_eq!(loco.jumps_used, 2, "air jump consumes the second jump");
+    assert!(loco.vertical_velocity > 4.0, "air jump resets upward speed");
+
+    // Long jump: running jump gets a stronger vertical impulse.
+    let (mut app, _) = movement_app();
+    tick(&mut app, 0.02, |input| {
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.forward_pressed = true;
+    });
+    tick(&mut app, 0.05, |_| {});
+    tick(&mut app, 0.02, |input| {
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.forward_pressed = true;
+    });
+    for _ in 0..4 {
+        tick(&mut app, 0.05, |input| input.move_axis = [0.0, 0.0, 1.0]);
+    }
+    assert_eq!(action(&app), MoveAction::Run);
+    tick(&mut app, 0.02, |input| {
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.jump_pressed = true;
+    });
+    let loco = app.world().resource::<PlayerLocomotion>();
+    assert_eq!(loco.action, MoveAction::Air);
+    assert!(
+        loco.vertical_velocity > 5.5,
+        "long jump impulse: {}",
+        loco.vertical_velocity
+    );
+}
+
+#[test]
+fn walls_block_from_both_sides_and_can_be_climbed() {
+    let mut obstacles = LudifexObstacles::default();
+    obstacles.built_segments.push(CollisionSegment {
+        a: [-5.0, 0.0],
+        b: [5.0, 0.0],
+        radius: 0.075,
+        bottom: 0.0,
+        top: 3.0,
+    });
+    let from_negative = obstacles.resolve([0.0, -2.0], [0.0, 2.0], 0.0, 0.32, 1.7);
+    assert!(
+        (from_negative[1] + 0.395).abs() < 1e-2,
+        "blocked on the approaching side: {from_negative:?}"
+    );
+    let from_positive = obstacles.resolve([0.0, 2.0], [0.0, -2.0], 0.0, 0.32, 1.7);
+    assert!(
+        (from_positive[1] - 0.395).abs() < 1e-2,
+        "blocked on the other side too: {from_positive:?}"
+    );
+
+    // Hold forward into a 2 m wall: climb it and stand on top.
+    let (mut app, player) = movement_app();
+    app.world_mut()
+        .resource_mut::<LudifexObstacles>()
+        .built_segments
+        .push(CollisionSegment {
+            a: [60.0, 60.0],
+            b: [68.0, 60.0],
+            radius: 0.075,
+            bottom: 10.0,
+            top: 12.0,
+        });
+    let mut saw_climb = false;
+    let mut topped_out = false;
+    for _ in 0..80 {
+        tick(&mut app, 0.05, |input| input.move_axis = [0.0, 0.0, 1.0]);
+        if action(&app) == MoveAction::Climb {
+            saw_climb = true;
+        }
+        let loco = app.world().resource::<PlayerLocomotion>();
+        if saw_climb && loco.grounded && loco.feet_y > 11.9 {
+            topped_out = true;
+            break;
+        }
+    }
+    assert!(saw_climb, "walking into a wall engages climbing");
+    assert!(topped_out, "climb reaches the wall top");
+    let loco = app.world().resource::<PlayerLocomotion>();
+    assert!(
+        (loco.feet_y - 12.0).abs() < 0.25,
+        "climb finishes standing on the wall top: feet {}",
+        loco.feet_y
+    );
+    assert!(loco.grounded);
+    let pos = player_pos(&app, player);
+    assert!(pos.z < 60.5, "moved onto the wall top: z {}", pos.z);
 }

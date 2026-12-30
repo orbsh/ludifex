@@ -683,7 +683,7 @@ fn spawn_keys_tab(parent: &mut ChildSpawnerCommands) {
                 });
             }
             body.spawn((
-                Text::new("F view · Alt+F viewport · Ctrl+F character · Ctrl+Shift+F flight/ground · wheel zoom (blocked by view lock)\nWASD move · 1-4 sculpt · ? help · : command · Esc release cursor\nUnlocked viewport frame: drag border to move · corner handles scale · top knob rotates\nRPG: LMB sculpts terrain · RTS: click character / drag box (Shift adds) · God: all locks toggleable"),
+                Text::new("F view · Alt+F viewport · Ctrl+F character · Ctrl+Shift+F flight/ground · wheel zoom (blocked by view lock)\nWASD walk (double-tap W dash, hold = run; double-tap A/D side-step) · Space jump (running jump = long jump, one air jump) · Shift crouch (double-tap = crawl; crouch while running = slide) · hold W into a wall to climb\nWASD move · 1-4 sculpt · ? help · : command · Esc release cursor\nUnlocked viewport frame: drag border to move · corner handles scale · top knob rotates\nRPG: LMB sculpts terrain · RTS: click character / drag box (Shift adds) · God: all locks toggleable"),
                 TextFont {
                     font_size: FontSize::Px(11.5),
                     ..default()

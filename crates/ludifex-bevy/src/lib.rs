@@ -193,6 +193,167 @@ pub struct PlayerInput {
     pub move_axis: [f32; 3],
     pub look_delta: [f32; 2],
     pub delta_seconds: f32,
+    /// Edge/held states used by the action buffer and locomotion controller.
+    pub jump_pressed: bool,
+    pub jump_held: bool,
+    pub crouch_pressed: bool,
+    pub crouch_held: bool,
+    pub forward_pressed: bool,
+    pub left_pressed: bool,
+    pub right_pressed: bool,
+}
+
+/// Current locomotion action chosen by the buffered action controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MoveAction {
+    #[default]
+    Walk,
+    Run,
+    Dash,
+    SideStep,
+    Slide,
+    Crouch,
+    Crawl,
+    Air,
+    Climb,
+}
+
+const DOUBLE_TAP_WINDOW: f32 = 0.28;
+const ACTION_BUFFER_WINDOW: f32 = 0.22;
+const INPUT_HISTORY: f32 = 0.6;
+const STAND_HEIGHT: f32 = 1.7;
+const CROUCH_HEIGHT: f32 = 1.15;
+const SLIDE_HEIGHT: f32 = 0.65;
+const CRAWL_HEIGHT: f32 = 0.55;
+const RUN_MULT: f32 = 1.8;
+const DASH_MULT: f32 = 2.7;
+const SIDE_MULT: f32 = 2.2;
+const SLIDE_MULT: f32 = 2.4;
+const CROUCH_MULT: f32 = 0.5;
+const CRAWL_MULT: f32 = 0.35;
+const DASH_TIME: f32 = 0.18;
+const SIDE_TIME: f32 = 0.22;
+const SLIDE_TIME: f32 = 0.75;
+const GRAVITY: f32 = 18.0;
+const JUMP_SPEED: f32 = 5.2;
+const LONG_JUMP_SPEED: f32 = 6.3;
+const DOUBLE_JUMP_SPEED: f32 = 4.9;
+const CLIMB_SPEED: f32 = 2.0;
+const AIR_CONTROL: f32 = 2.4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActionKind {
+    Forward,
+    Left,
+    Right,
+    Crouch,
+    Jump,
+}
+
+/// Short-lived event buffer: double-tap detection (presses within the
+/// double-tap window) and action buffering (a jump pressed slightly before
+/// landing still fires within the buffer window).
+#[derive(Debug, Clone, Default)]
+struct ActionBuffer {
+    events: Vec<(ActionKind, f32)>,
+}
+
+impl ActionBuffer {
+    fn record(&mut self, kind: ActionKind, time: f32) {
+        self.events.push((kind, time));
+        self.events.retain(|(_, at)| time - *at <= INPUT_HISTORY);
+    }
+
+    fn count_in(&self, kind: ActionKind, time: f32, window: f32) -> usize {
+        self.events
+            .iter()
+            .filter(|(event, at)| *event == kind && time - *at <= window)
+            .count()
+    }
+
+    fn consume_in(&mut self, kind: ActionKind, time: f32, window: f32) -> bool {
+        if let Some(index) = self
+            .events
+            .iter()
+            .position(|(event, at)| *event == kind && time - *at <= window)
+        {
+            self.events.remove(index);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn consume_all_in(&mut self, kind: ActionKind, time: f32, window: f32) {
+        self.events
+            .retain(|(event, at)| !(*event == kind && time - *at <= window));
+    }
+}
+
+/// Persistent locomotion state for the roaming player.
+#[derive(Resource, Debug, Clone)]
+pub struct PlayerLocomotion {
+    pub action: MoveAction,
+    pub feet_y: f32,
+    pub vertical_velocity: f32,
+    pub grounded: bool,
+    pub horizontal_velocity: Vec2,
+    pub eye_height: f32,
+    pub body_height: f32,
+    pub dash_timer: f32,
+    pub side_timer: f32,
+    pub side_sign: f32,
+    pub slide_timer: f32,
+    pub slide_direction: Vec2,
+    pub jumps_used: u8,
+    pub crawl_toggled: bool,
+    pub clock: f32,
+    initialized: bool,
+    buffer: ActionBuffer,
+}
+
+impl Default for PlayerLocomotion {
+    fn default() -> Self {
+        Self {
+            action: MoveAction::Walk,
+            feet_y: 0.0,
+            vertical_velocity: 0.0,
+            grounded: true,
+            horizontal_velocity: Vec2::ZERO,
+            eye_height: 1.7,
+            body_height: STAND_HEIGHT,
+            dash_timer: 0.0,
+            side_timer: 0.0,
+            side_sign: 1.0,
+            slide_timer: 0.0,
+            slide_direction: Vec2::ZERO,
+            jumps_used: 0,
+            crawl_toggled: false,
+            clock: 0.0,
+            initialized: false,
+            buffer: ActionBuffer::default(),
+        }
+    }
+}
+
+impl PlayerLocomotion {
+    fn body_height_for(action: MoveAction) -> f32 {
+        match action {
+            MoveAction::Crouch => CROUCH_HEIGHT,
+            MoveAction::Slide => SLIDE_HEIGHT,
+            MoveAction::Crawl => CRAWL_HEIGHT,
+            _ => STAND_HEIGHT,
+        }
+    }
+
+    fn eye_height_for(action: MoveAction, base: f32) -> f32 {
+        match action {
+            MoveAction::Crouch => base * 0.70,
+            MoveAction::Slide => base * 0.52,
+            MoveAction::Crawl => base * 0.32,
+            _ => base,
+        }
+    }
 }
 
 /// Keyboard and mouse bindings for the player controller and voxel tools.
@@ -386,8 +547,32 @@ pub struct LudifexObstacles {
 impl LudifexObstacles {
     /// Pushes a horizontal move from `from` to `to` out of every obstacle,
     /// keeping the `radius` footprint free; `body_height` is the walker height
-    /// above `feet_y` (flying above an obstacle clears it).
+    /// above `feet_y` (flying above an obstacle clears it). Large moves are
+    /// substepped so fast motion cannot tunnel through a thin wall.
     pub fn resolve(
+        &self,
+        from: [f32; 2],
+        to: [f32; 2],
+        feet_y: f32,
+        radius: f32,
+        body_height: f32,
+    ) -> [f32; 2] {
+        let from_vec = Vec2::from(from);
+        let to_vec = Vec2::from(to);
+        let delta = to_vec - from_vec;
+        let distance = delta.length();
+        let max_step = (radius * 0.5).max(0.08);
+        let steps = ((distance / max_step).ceil() as usize).clamp(1, 96);
+        let step_delta = delta / steps as f32;
+        let mut current = from;
+        for _ in 0..steps {
+            let target = Vec2::from(current) + step_delta;
+            current = self.resolve_once(current, target.to_array(), feet_y, radius, body_height);
+        }
+        current
+    }
+
+    fn resolve_once(
         &self,
         from: [f32; 2],
         to: [f32; 2],
@@ -500,6 +685,95 @@ impl LudifexObstacles {
             }
         }
         [p.x, p.y]
+    }
+
+    /// Highest walkable support under the player at `(x, z)` not above
+    /// `ceiling`: terrain height plus built wall and house tops.
+    pub fn support_height(&self, x: f32, z: f32, radius: f32, ceiling: f32, terrain: f32) -> f32 {
+        let point = Vec2::new(x, z);
+        let mut support = terrain;
+        // Includes the walking radius so a player pressed against a wall face
+        // is still supported by the top when their body overlaps it.
+        let margin = radius + 0.03;
+        for segment in &self.built_segments {
+            if segment.top > ceiling || segment.top <= support {
+                continue;
+            }
+            let start = Vec2::from(segment.a);
+            let end = Vec2::from(segment.b);
+            let line = end - start;
+            let length_sq = line.length_squared();
+            let t = if length_sq > 1e-8 {
+                ((point - start).dot(line) / length_sq).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if (point - (start + line * t)).length() <= segment.radius + margin {
+                support = segment.top;
+            }
+        }
+        for box_collider in &self.built_boxes {
+            if box_collider.top > ceiling || box_collider.top <= support {
+                continue;
+            }
+            let center = Vec2::from(box_collider.center);
+            let (sin, cos) = box_collider.rotation.sin_cos();
+            let rel = point - center;
+            let local = Vec2::new(rel.x * cos + rel.y * sin, -rel.x * sin + rel.y * cos);
+            if local.x.abs() <= box_collider.half[0] + margin
+                && local.y.abs() <= box_collider.half[1] + margin
+            {
+                support = box_collider.top;
+            }
+        }
+        support
+    }
+
+    /// Top of a climbable built wall/house blocking the player at `(x, z)`.
+    pub fn climbable_top(
+        &self,
+        x: f32,
+        z: f32,
+        feet_y: f32,
+        radius: f32,
+        body_height: f32,
+    ) -> Option<f32> {
+        let point = Vec2::new(x, z);
+        let mut best: Option<f32> = None;
+        for segment in &self.built_segments {
+            if feet_y >= segment.top - 0.02 || feet_y + body_height <= segment.bottom {
+                continue;
+            }
+            let start = Vec2::from(segment.a);
+            let end = Vec2::from(segment.b);
+            let line = end - start;
+            let length_sq = line.length_squared();
+            let t = if length_sq > 1e-8 {
+                ((point - start).dot(line) / length_sq).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if (point - (start + line * t)).length() <= segment.radius + radius + 0.08 {
+                best = Some(best.map_or(segment.top, |current: f32| current.max(segment.top)));
+            }
+        }
+        for box_collider in &self.built_boxes {
+            if feet_y >= box_collider.top - 0.02 || feet_y + body_height <= box_collider.bottom {
+                continue;
+            }
+            let center = Vec2::from(box_collider.center);
+            let (sin, cos) = box_collider.rotation.sin_cos();
+            let rel = point - center;
+            let local = Vec2::new(rel.x * cos + rel.y * sin, -rel.x * sin + rel.y * cos);
+            if local.x.abs() <= box_collider.half[0] + radius + 0.08
+                && local.y.abs() <= box_collider.half[1] + radius + 0.08
+            {
+                best = Some(best.map_or(box_collider.top, |current: f32| {
+                    current.max(box_collider.top)
+                }));
+            }
+        }
+        best
     }
 }
 
@@ -867,6 +1141,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<ChunkVisibility>()
             .init_resource::<ChunkStreaming>()
             .init_resource::<PlayerInput>()
+            .init_resource::<PlayerLocomotion>()
             .init_resource::<LudifexInputMap>()
             .init_resource::<LudifexCamera>()
             .init_resource::<LudifexObstacles>()
@@ -1279,6 +1554,13 @@ fn read_keyboard_mouse(
     if capture.is_some_and(|capture| capture.0) {
         input.move_axis = [0.0; 3];
         input.look_delta = [0.0; 2];
+        input.jump_pressed = false;
+        input.jump_held = false;
+        input.crouch_pressed = false;
+        input.crouch_held = false;
+        input.forward_pressed = false;
+        input.left_pressed = false;
+        input.right_pressed = false;
         return;
     }
     if keys.is_none() && motions.is_empty() {
@@ -1286,6 +1568,13 @@ fn read_keyboard_mouse(
         return;
     }
     let mut axis = [0.0f32; 3];
+    let mut jump_pressed = false;
+    let mut jump_held = false;
+    let mut crouch_pressed = false;
+    let mut crouch_held = false;
+    let mut forward_pressed = false;
+    let mut left_pressed = false;
+    let mut right_pressed = false;
     if let Some(keys) = keys {
         if keys.pressed(map.forward) {
             axis[2] += 1.0;
@@ -1305,6 +1594,14 @@ fn read_keyboard_mouse(
         if keys.pressed(map.down) {
             axis[1] -= 1.0;
         }
+        jump_pressed = keys.just_pressed(map.up);
+        jump_held = keys.pressed(map.up);
+        crouch_pressed =
+            keys.just_pressed(KeyCode::ShiftLeft) || keys.just_pressed(KeyCode::ShiftRight);
+        crouch_held = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+        forward_pressed = keys.just_pressed(map.forward);
+        left_pressed = keys.just_pressed(map.left);
+        right_pressed = keys.just_pressed(map.right);
     }
     let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
     if length > 1.0 {
@@ -1328,6 +1625,13 @@ fn read_keyboard_mouse(
     }
     input.move_axis = axis;
     input.look_delta = look;
+    input.jump_pressed = jump_pressed;
+    input.jump_held = jump_held;
+    input.crouch_pressed = crouch_pressed;
+    input.crouch_held = crouch_held;
+    input.forward_pressed = forward_pressed;
+    input.left_pressed = left_pressed;
+    input.right_pressed = right_pressed;
 }
 
 /// Left click digs the picked voxel, right click places a voxel on the face
@@ -1403,18 +1707,27 @@ fn apply_voxel_picking(
 const MAX_PITCH: f32 = 1.553_343; // 89 degrees
 
 /// Drives camera/player transforms from [`PlayerInput`]. Roaming mode walks
-/// on the heightfield at `eye_height`; flying mode keeps the free 3D fly.
-/// The chunk visibility origin follows the player.
+/// on the heightfield; flying mode keeps the free 3D fly. Roaming uses the
+/// buffered action controller: walk by default, double-tap forward to dash
+/// (holding forward becomes a run), double-tap left/right to side-step,
+/// crouch while running to slide, jump while running for a long jump, one air
+/// jump, Shift to crouch / double-Shift to toggle crawling, hold forward into
+/// a built wall to climb it. Vertical physics can stand on wall and house
+/// tops. The chunk visibility origin follows the player.
+#[allow(clippy::too_many_arguments)]
 fn drive_player(
     input: Res<PlayerInput>,
     time: Option<Res<Time>>,
     camera: Res<LudifexCamera>,
     world: Res<LudifexWorld>,
     obstacles: Res<LudifexObstacles>,
+    mut locomotion: ResMut<PlayerLocomotion>,
     mut players: Query<(&mut Transform, &mut LudifexPlayer)>,
     mut view: ResMut<ChunkVisibility>,
 ) {
-    let dt = time.map_or(input.delta_seconds, |time| time.delta_secs());
+    let dt = time
+        .map_or(input.delta_seconds, |time| time.delta_secs())
+        .max(0.0);
     for (mut transform, mut player) in &mut players {
         if camera.view_lock {
             player.yaw = camera.locked_yaw;
@@ -1427,19 +1740,358 @@ fn drive_player(
         if camera.mode == CameraMode::Roam
             && let Some(map) = world.0.heightmap()
         {
-            let forward = Vec3::new(-player.yaw.sin(), 0.0, -player.yaw.cos());
-            let right = Vec3::new(player.yaw.cos(), 0.0, -player.yaw.sin());
-            let displacement =
-                (right * input.move_axis[0] + forward * input.move_axis[2]) * player.speed * dt;
+            let forward = Vec2::new(-player.yaw.sin(), -player.yaw.cos());
+            let right = Vec2::new(player.yaw.cos(), -player.yaw.sin());
+            if !locomotion.initialized {
+                let x = transform.translation.x;
+                let z = transform.translation.z;
+                locomotion.feet_y = map.height_at(x, z);
+                locomotion.grounded = true;
+                locomotion.action = MoveAction::Walk;
+                locomotion.eye_height = camera.eye_height;
+                locomotion.body_height = STAND_HEIGHT;
+                locomotion.clock = 0.0;
+                locomotion.initialized = true;
+            }
+            locomotion.clock += dt;
+            locomotion.dash_timer = (locomotion.dash_timer - dt).max(0.0);
+            locomotion.side_timer = (locomotion.side_timer - dt).max(0.0);
+            locomotion.slide_timer = (locomotion.slide_timer - dt).max(0.0);
+
+            let clock = locomotion.clock;
+            if input.forward_pressed {
+                locomotion.buffer.record(ActionKind::Forward, clock);
+            }
+            if input.left_pressed {
+                locomotion.buffer.record(ActionKind::Left, clock);
+            }
+            if input.right_pressed {
+                locomotion.buffer.record(ActionKind::Right, clock);
+            }
+            if input.crouch_pressed {
+                locomotion.buffer.record(ActionKind::Crouch, clock);
+            }
+            if input.jump_pressed {
+                locomotion.buffer.record(ActionKind::Jump, clock);
+            }
+
+            // Forward double-tap: dash; holding forward after the dash becomes
+            // a run. Lateral double-tap: side-step.
+            if locomotion.grounded
+                && !matches!(locomotion.action, MoveAction::Crawl | MoveAction::Slide)
+            {
+                if locomotion
+                    .buffer
+                    .count_in(ActionKind::Forward, clock, DOUBLE_TAP_WINDOW)
+                    >= 2
+                {
+                    locomotion
+                        .buffer
+                        .consume_all_in(ActionKind::Forward, clock, DOUBLE_TAP_WINDOW);
+                    locomotion.action = MoveAction::Dash;
+                    locomotion.dash_timer = DASH_TIME;
+                } else if locomotion
+                    .buffer
+                    .count_in(ActionKind::Right, clock, DOUBLE_TAP_WINDOW)
+                    >= 2
+                {
+                    locomotion
+                        .buffer
+                        .consume_all_in(ActionKind::Right, clock, DOUBLE_TAP_WINDOW);
+                    locomotion.action = MoveAction::SideStep;
+                    locomotion.side_timer = SIDE_TIME;
+                    locomotion.side_sign = 1.0;
+                } else if locomotion
+                    .buffer
+                    .count_in(ActionKind::Left, clock, DOUBLE_TAP_WINDOW)
+                    >= 2
+                {
+                    locomotion
+                        .buffer
+                        .consume_all_in(ActionKind::Left, clock, DOUBLE_TAP_WINDOW);
+                    locomotion.action = MoveAction::SideStep;
+                    locomotion.side_timer = SIDE_TIME;
+                    locomotion.side_sign = -1.0;
+                }
+            }
+
+            // Double-tap crouch toggles crawl; a single tap while crawling
+            // leaves it.
+            if locomotion
+                .buffer
+                .count_in(ActionKind::Crouch, clock, DOUBLE_TAP_WINDOW)
+                >= 2
+            {
+                locomotion
+                    .buffer
+                    .consume_all_in(ActionKind::Crouch, clock, DOUBLE_TAP_WINDOW);
+                locomotion.crawl_toggled = !locomotion.crawl_toggled;
+                if locomotion.crawl_toggled {
+                    locomotion.action = MoveAction::Crawl;
+                } else if locomotion.action == MoveAction::Crawl {
+                    locomotion.action = MoveAction::Walk;
+                }
+            } else if input.crouch_pressed && locomotion.crawl_toggled {
+                locomotion.crawl_toggled = false;
+                if locomotion.action == MoveAction::Crawl {
+                    locomotion.action = MoveAction::Walk;
+                }
+            }
+
+            // Run + crouch press: slide.
+            if input.crouch_pressed
+                && locomotion.grounded
+                && locomotion.action == MoveAction::Run
+                && !locomotion.crawl_toggled
+            {
+                let raw = right * input.move_axis[0] + forward * input.move_axis[2];
+                let direction = if raw.length() > 0.05 {
+                    raw.normalize()
+                } else {
+                    forward
+                };
+                locomotion.action = MoveAction::Slide;
+                locomotion.slide_timer = SLIDE_TIME;
+                locomotion.slide_direction = direction;
+            }
+
+            // Timed states resolve into their natural follow-up action.
+            match locomotion.action {
+                MoveAction::Dash if locomotion.dash_timer <= 0.0 => {
+                    locomotion.action = if input.move_axis[2] > 0.3 {
+                        MoveAction::Run
+                    } else {
+                        MoveAction::Walk
+                    };
+                }
+                MoveAction::SideStep if locomotion.side_timer <= 0.0 => {
+                    locomotion.action = MoveAction::Walk;
+                }
+                MoveAction::Slide if locomotion.slide_timer <= 0.0 => {
+                    locomotion.action = if input.crouch_held {
+                        MoveAction::Crouch
+                    } else {
+                        MoveAction::Walk
+                    };
+                }
+                MoveAction::Crawl if !locomotion.crawl_toggled => {
+                    locomotion.action = MoveAction::Walk;
+                }
+                MoveAction::Crouch if !input.crouch_held && !locomotion.crawl_toggled => {
+                    locomotion.action = MoveAction::Walk;
+                }
+                MoveAction::Run if input.move_axis[2] <= 0.15 => {
+                    locomotion.action = MoveAction::Walk;
+                }
+                MoveAction::Walk
+                    if input.crouch_held && locomotion.grounded && !locomotion.crawl_toggled =>
+                {
+                    locomotion.action = MoveAction::Crouch;
+                }
+                _ => {}
+            }
+
+            // Jump is buffered: a press slightly before landing still fires.
+            if locomotion
+                .buffer
+                .consume_in(ActionKind::Jump, clock, ACTION_BUFFER_WINDOW)
+            {
+                let grounded_action = locomotion.grounded
+                    && matches!(
+                        locomotion.action,
+                        MoveAction::Walk
+                            | MoveAction::Run
+                            | MoveAction::Dash
+                            | MoveAction::SideStep
+                            | MoveAction::Slide
+                            | MoveAction::Crouch
+                            | MoveAction::Crawl
+                    );
+                if grounded_action {
+                    let was_running =
+                        matches!(locomotion.action, MoveAction::Run | MoveAction::Dash);
+                    let raw = right * input.move_axis[0] + forward * input.move_axis[2];
+                    let direction = if raw.length() > 0.05 {
+                        raw.normalize()
+                    } else {
+                        forward
+                    };
+                    if locomotion.action == MoveAction::Crawl {
+                        locomotion.crawl_toggled = false;
+                    }
+                    if was_running {
+                        locomotion.vertical_velocity = LONG_JUMP_SPEED;
+                        locomotion.horizontal_velocity = direction * player.speed * RUN_MULT * 1.15;
+                    } else {
+                        locomotion.vertical_velocity = JUMP_SPEED;
+                        locomotion.horizontal_velocity = direction * player.speed;
+                    }
+                    locomotion.grounded = false;
+                    locomotion.action = MoveAction::Air;
+                    locomotion.jumps_used = 1;
+                } else if locomotion.action == MoveAction::Climb {
+                    locomotion.vertical_velocity = JUMP_SPEED;
+                    locomotion.grounded = false;
+                    locomotion.action = MoveAction::Air;
+                    locomotion.jumps_used = 1;
+                } else if !locomotion.grounded
+                    && locomotion.action == MoveAction::Air
+                    && locomotion.jumps_used < 2
+                {
+                    // Air jump (double jump).
+                    locomotion.vertical_velocity = DOUBLE_JUMP_SPEED;
+                    locomotion.jumps_used = 2;
+                } else {
+                    locomotion.buffer.record(ActionKind::Jump, clock);
+                }
+            }
+
+            let raw = right * input.move_axis[0] + forward * input.move_axis[2];
+            let move_dir = if raw.length() > 1.0 {
+                raw.normalize()
+            } else {
+                raw
+            };
+            let body_height = PlayerLocomotion::body_height_for(locomotion.action);
+            let mut horizontal_velocity = match locomotion.action {
+                MoveAction::Dash => forward * player.speed * DASH_MULT,
+                MoveAction::SideStep => right * locomotion.side_sign * player.speed * SIDE_MULT,
+                MoveAction::Slide => {
+                    let ratio = (locomotion.slide_timer / SLIDE_TIME).clamp(0.0, 1.0);
+                    locomotion.slide_direction * player.speed * SLIDE_MULT * (0.35 + 0.65 * ratio)
+                }
+                MoveAction::Run => move_dir * player.speed * RUN_MULT,
+                MoveAction::Crouch => move_dir * player.speed * CROUCH_MULT,
+                MoveAction::Crawl => move_dir * player.speed * CRAWL_MULT,
+                MoveAction::Air => {
+                    let mut velocity = locomotion.horizontal_velocity;
+                    if move_dir.length_squared() > 1e-6 {
+                        velocity += move_dir * player.speed * AIR_CONTROL * dt;
+                        let limit = player.speed * RUN_MULT * 1.15;
+                        if velocity.length() > limit {
+                            velocity = velocity.normalize() * limit;
+                        }
+                    }
+                    velocity
+                }
+                MoveAction::Climb => move_dir * player.speed * 0.15,
+                MoveAction::Walk => move_dir * player.speed,
+            };
+            if !horizontal_velocity.is_finite() {
+                horizontal_velocity = Vec2::ZERO;
+            }
+            locomotion.horizontal_velocity = horizontal_velocity;
+
             let from = [transform.translation.x, transform.translation.z];
-            let to = [from[0] + displacement.x, from[1] + displacement.z];
-            let feet_y = transform.translation.y - camera.eye_height;
-            let resolved = obstacles.resolve(from, to, feet_y, PLAYER_RADIUS, 1.7);
+            let desired = [
+                from[0] + horizontal_velocity.x * dt,
+                from[1] + horizontal_velocity.y * dt,
+            ];
+            let resolved =
+                obstacles.resolve(from, desired, locomotion.feet_y, PLAYER_RADIUS, body_height);
             let extent = map.cells as f32 * map.cell_size;
-            transform.translation.x = resolved[0].clamp(0.0, extent);
-            transform.translation.z = resolved[1].clamp(0.0, extent);
-            transform.translation.y =
-                map.height_at(transform.translation.x, transform.translation.z) + camera.eye_height;
+            let next_x = resolved[0].clamp(0.0, extent);
+            let next_z = resolved[1].clamp(0.0, extent);
+            let blocked =
+                (resolved[0] - desired[0]).abs() + (resolved[1] - desired[1]).abs() > 0.01;
+            let forward_held = input.move_axis[2] > 0.3;
+            let climb_top = obstacles.climbable_top(
+                next_x,
+                next_z,
+                locomotion.feet_y,
+                PLAYER_RADIUS,
+                STAND_HEIGHT,
+            );
+
+            if locomotion.action == MoveAction::Climb {
+                if !forward_held || climb_top.is_none() {
+                    locomotion.action = MoveAction::Air;
+                    locomotion.grounded = false;
+                    locomotion.vertical_velocity = 0.0;
+                } else {
+                    locomotion.feet_y += CLIMB_SPEED * dt;
+                    locomotion.vertical_velocity = 0.0;
+                    locomotion.grounded = false;
+                    locomotion.jumps_used = 1;
+                }
+            } else if blocked
+                && forward_held
+                && !matches!(
+                    locomotion.action,
+                    MoveAction::Crouch | MoveAction::Crawl | MoveAction::Slide
+                )
+                && let Some(top) = climb_top
+                && top > locomotion.feet_y + 0.05
+            {
+                locomotion.action = MoveAction::Climb;
+                locomotion.vertical_velocity = 0.0;
+                locomotion.grounded = false;
+                locomotion.feet_y += CLIMB_SPEED * dt;
+            }
+
+            if locomotion.action != MoveAction::Climb {
+                if locomotion.grounded {
+                    let terrain = map.height_at(next_x, next_z);
+                    let support = obstacles.support_height(
+                        next_x,
+                        next_z,
+                        PLAYER_RADIUS,
+                        locomotion.feet_y + 0.05,
+                        terrain,
+                    );
+                    if locomotion.feet_y > support + 0.5 {
+                        // Walked off a ledge or wall top: fall.
+                        locomotion.grounded = false;
+                        locomotion.action = MoveAction::Air;
+                        locomotion.vertical_velocity = 0.0;
+                    } else {
+                        locomotion.feet_y = support;
+                        locomotion.vertical_velocity = 0.0;
+                    }
+                }
+                if !locomotion.grounded && locomotion.action == MoveAction::Air {
+                    let steps = ((dt / 0.05).ceil() as usize).clamp(1, 16);
+                    let step_dt = dt / steps as f32;
+                    for _ in 0..steps {
+                        let previous = locomotion.feet_y;
+                        locomotion.vertical_velocity -= GRAVITY * step_dt;
+                        let next = previous + locomotion.vertical_velocity * step_dt;
+                        let terrain = map.height_at(next_x, next_z);
+                        let support = obstacles.support_height(
+                            next_x,
+                            next_z,
+                            PLAYER_RADIUS,
+                            previous + 0.05,
+                            terrain,
+                        );
+                        if locomotion.vertical_velocity <= 0.0
+                            && next <= support
+                            && previous >= support - 0.02
+                        {
+                            locomotion.feet_y = support;
+                            locomotion.vertical_velocity = 0.0;
+                            locomotion.grounded = true;
+                            locomotion.jumps_used = 0;
+                            locomotion.action = if locomotion.crawl_toggled {
+                                MoveAction::Crawl
+                            } else if input.crouch_held {
+                                MoveAction::Crouch
+                            } else {
+                                MoveAction::Walk
+                            };
+                            break;
+                        }
+                        locomotion.feet_y = next;
+                    }
+                }
+            }
+
+            locomotion.body_height = PlayerLocomotion::body_height_for(locomotion.action);
+            locomotion.eye_height =
+                PlayerLocomotion::eye_height_for(locomotion.action, camera.eye_height);
+            transform.translation.x = next_x;
+            transform.translation.z = next_z;
+            transform.translation.y = locomotion.feet_y + locomotion.eye_height;
         } else {
             let local = Vec3::new(input.move_axis[0], input.move_axis[1], -input.move_axis[2]);
             let world_direction = transform.rotation * local;
