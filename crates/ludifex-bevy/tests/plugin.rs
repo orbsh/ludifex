@@ -7,9 +7,10 @@ use bevy::mesh::{Mesh as BevyMesh, Mesh3d, PrimitiveTopology};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use ludifex_bevy::{
-    CameraMode, ChunkLodTier, ChunkStreaming, ChunkVisibility, LudifexCamera, LudifexChunk,
-    LudifexEdit, LudifexNode, LudifexPlayer, LudifexPlugin, LudifexPreview, LudifexSnapshot,
-    LudifexTool, LudifexWorld, PlayerInput, StreamedChunk, StreamedTerrainChunk,
+    CameraMode, ChunkLodTier, ChunkStreaming, ChunkVisibility, CollisionCylinder, CollisionRing,
+    LudifexCamera, LudifexChunk, LudifexEdit, LudifexNode, LudifexObstacles, LudifexPlayer,
+    LudifexPlugin, LudifexPreview, LudifexSnapshot, LudifexTool, LudifexWorld, PlayerInput,
+    StreamedChunk, StreamedTerrainChunk,
 };
 use ludifex_eval::Tessellation;
 use ludifex_ext::{PackId, PackManifest, PackVersion, Snapshot, VersionRange};
@@ -1214,6 +1215,33 @@ fn vertical_look_responds_and_invert_y_flips_the_sign() {
         "invert_y flips the vertical look sign, got {:?}",
         app.world().resource::<PlayerInput>().look_delta
     );
+}
+
+#[test]
+fn obstacles_block_cylinders_and_the_fence_ring() {
+    let mut obstacles = LudifexObstacles::default();
+    obstacles.cylinders.push(CollisionCylinder {
+        center: [4.0, 0.0],
+        radius: 0.5,
+        bottom: 0.0,
+        top: 2.0,
+    });
+    obstacles.rings.push(CollisionRing {
+        center: [0.0, 0.0],
+        radius: 10.0,
+        half_thickness: 0.14,
+        bottom: 0.0,
+        top: 1.35,
+    });
+    // Walking into the cylinder stops at the combined radius.
+    let hit = obstacles.resolve([3.0, 0.0], [3.9, 0.0], 0.0, 0.32, 1.7);
+    assert!((hit[0] - 3.18).abs() < 1e-3, "cylinder stop: {hit:?}");
+    // Walking outward from the centre stops at the inside of the fence ring.
+    let inside = obstacles.resolve([9.0, 0.0], [10.5, 0.0], 0.0, 0.32, 1.7);
+    assert!(inside[0] <= 9.54 + 1e-3, "fence stop: {inside:?}");
+    // Flying above the fence top passes over it.
+    let above = obstacles.resolve([9.0, 0.0], [10.5, 0.0], 2.0, 0.32, 1.7);
+    assert!((above[0] - 10.5).abs() < 1e-3, "above fence: {above:?}");
 }
 
 #[test]

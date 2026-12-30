@@ -327,6 +327,103 @@ impl LudifexCharacters {
     }
 }
 
+/// Player collision radius (metres) in the horizontal plane.
+pub const PLAYER_RADIUS: f32 = 0.32;
+
+/// Vertical capsule/cylinder obstacle collider (trees' trunks, characters,
+/// deer). Crowns/leaves deliberately have no collider.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CollisionCylinder {
+    pub center: [f32; 2],
+    pub radius: f32,
+    pub bottom: f32,
+    pub top: f32,
+}
+
+/// Thick circular wall (the fence ring): blocks crossing from either side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CollisionRing {
+    pub center: [f32; 2],
+    pub radius: f32,
+    pub half_thickness: f32,
+    pub bottom: f32,
+    pub top: f32,
+}
+
+/// Static collision volumes the roaming player cannot pass through.
+#[derive(Resource, Debug, Default, Clone)]
+pub struct LudifexObstacles {
+    pub cylinders: Vec<CollisionCylinder>,
+    pub rings: Vec<CollisionRing>,
+}
+
+impl LudifexObstacles {
+    /// Pushes a horizontal move from `from` to `to` out of every obstacle,
+    /// keeping the `radius` footprint free; `body_height` is the walker height
+    /// above `feet_y` (flying above an obstacle clears it).
+    pub fn resolve(
+        &self,
+        from: [f32; 2],
+        to: [f32; 2],
+        feet_y: f32,
+        radius: f32,
+        body_height: f32,
+    ) -> [f32; 2] {
+        let mut p = Vec2::from(to);
+        let from = Vec2::from(from);
+        for _ in 0..3 {
+            for cylinder in &self.cylinders {
+                if feet_y >= cylinder.top || feet_y + body_height <= cylinder.bottom {
+                    continue;
+                }
+                let center = Vec2::from(cylinder.center);
+                let offset = p - center;
+                let min_distance = cylinder.radius + radius;
+                let distance = offset.length();
+                if distance < min_distance {
+                    let normal = if distance > 1e-4 {
+                        offset / distance
+                    } else {
+                        let start = from - center;
+                        if start.length() > 1e-4 {
+                            start.normalize()
+                        } else {
+                            Vec2::X
+                        }
+                    };
+                    p = center + normal * min_distance;
+                }
+            }
+            for ring in &self.rings {
+                if feet_y >= ring.top || feet_y + body_height <= ring.bottom {
+                    continue;
+                }
+                let center = Vec2::from(ring.center);
+                let inner = ring.radius - ring.half_thickness - radius;
+                let outer = ring.radius + ring.half_thickness + radius;
+                let start_distance = (from - center).length();
+                let offset = p - center;
+                let distance = offset.length();
+                let normal = if distance > 1e-4 {
+                    offset / distance
+                } else if start_distance > 1e-4 {
+                    (from - center) / start_distance
+                } else {
+                    Vec2::X
+                };
+                if start_distance <= ring.radius {
+                    if distance > inner {
+                        p = center + normal * inner;
+                    }
+                } else if distance < outer {
+                    p = center + normal * outer;
+                }
+            }
+        }
+        [p.x, p.y]
+    }
+}
+
 /// Configurable camera rig: movement mode, framing anchor, view lock and the
 /// RPG/RTS control scheme.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
@@ -693,6 +790,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<PlayerInput>()
             .init_resource::<LudifexInputMap>()
             .init_resource::<LudifexCamera>()
+            .init_resource::<LudifexObstacles>()
             .init_resource::<LudifexCharacters>()
             .init_resource::<SculptTool>()
             .init_resource::<TerrainSculptMode>()
@@ -1232,6 +1330,7 @@ fn drive_player(
     time: Option<Res<Time>>,
     camera: Res<LudifexCamera>,
     world: Res<LudifexWorld>,
+    obstacles: Res<LudifexObstacles>,
     mut players: Query<(&mut Transform, &mut LudifexPlayer)>,
     mut view: ResMut<ChunkVisibility>,
 ) {
@@ -1252,11 +1351,13 @@ fn drive_player(
             let right = Vec3::new(player.yaw.cos(), 0.0, -player.yaw.sin());
             let displacement =
                 (right * input.move_axis[0] + forward * input.move_axis[2]) * player.speed * dt;
-            transform.translation.x += displacement.x;
-            transform.translation.z += displacement.z;
+            let from = [transform.translation.x, transform.translation.z];
+            let to = [from[0] + displacement.x, from[1] + displacement.z];
+            let feet_y = transform.translation.y - camera.eye_height;
+            let resolved = obstacles.resolve(from, to, feet_y, PLAYER_RADIUS, 1.7);
             let extent = map.cells as f32 * map.cell_size;
-            transform.translation.x = transform.translation.x.clamp(0.0, extent);
-            transform.translation.z = transform.translation.z.clamp(0.0, extent);
+            transform.translation.x = resolved[0].clamp(0.0, extent);
+            transform.translation.z = resolved[1].clamp(0.0, extent);
             transform.translation.y =
                 map.height_at(transform.translation.x, transform.translation.z) + camera.eye_height;
         } else {

@@ -28,8 +28,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::window::WindowPlugin;
 use ludifex_bevy::{
-    CharacterInfo, ChunkVisibility, LudifexCharacters, LudifexConsole, LudifexPlayer,
-    LudifexPlugin, LudifexWorld,
+    CharacterInfo, ChunkVisibility, CollisionCylinder, CollisionRing, LudifexCharacters,
+    LudifexConsole, LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld,
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
@@ -252,6 +252,49 @@ fn setup_scene(
             can_fly: false,
         },
     ];
+    let flat_y = map.height_at(center_x, center_z);
+    let mut obstacles = LudifexObstacles::default();
+    // Fence ring blocks crossing outside/inside while below its top.
+    obstacles.rings.push(CollisionRing {
+        center: [center_x, center_z],
+        radius: fence_radius,
+        half_thickness: 0.14,
+        bottom: flat_y,
+        top: flat_y + 1.35,
+    });
+    // Characters and deer are vertical cylinders so nothing can pass through
+    // them. The protagonist is the walker, not an obstacle to itself.
+    for spawn in spawn_list.iter().filter(|spawn| !spawn.protagonist) {
+        let (radius, height) = match spawn.model {
+            CharacterModel::Deer => (0.55f32, 1.15f32),
+            _ => (0.34, 1.75),
+        };
+        obstacles.cylinders.push(CollisionCylinder {
+            center: [spawn.position[0], spawn.position[2]],
+            radius,
+            bottom: spawn.position[1],
+            top: spawn.position[1] + height,
+        });
+    }
+    // Trees collide through their trunks (branches will also collide once they
+    // exist); leaves/crowns deliberately have no collision volume.
+    for instance in &vegetation {
+        let base_radius = match instance.kind {
+            VegetationKind::Willow => 0.22f32,
+            VegetationKind::Broadleaf => 0.26,
+            VegetationKind::Conifer => 0.20,
+            _ => continue,
+        };
+        let radius = (base_radius * instance.scale).max(0.14);
+        obstacles.cylinders.push(CollisionCylinder {
+            center: [instance.position[0], instance.position[2]],
+            radius,
+            bottom: instance.position[1],
+            top: instance.position[1] + 3.5 * instance.scale,
+        });
+    }
+    commands.insert_resource(obstacles);
+
     world.0.set_heightmap(map);
 
     characters_resource.characters = spawn_list
