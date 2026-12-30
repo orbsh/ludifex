@@ -7,7 +7,8 @@
 //! removes the latest stage (`Shift-Del` deletes all stages).
 //!
 //! - City wall: stage 1 draw the route curve on the ground; stage 2 drag
-//!   left/right for thickness and up/down for height, both locked to 1 m.
+//!   left/right for thickness and up/down for height, both locked to 1 寸
+//!   (human-scale game unit: 1 尺 = 12 寸 = 0.30 m, mannequin 1.80 m = 6 尺).
 //! - House: stage 1 place square/circle/polygon foundations (move, squash,
 //!   rotate; adjacent foundations share an internal partition that can be
 //!   deleted with `X`); stage 2 drag up/down for the vertical space.
@@ -34,13 +35,41 @@ use crate::FollowCamera;
 use crate::lowpoly::FlatMesh;
 use crate::viewport_frame::{ViewportFrame, ray_from_screen, world_to_frame_screen};
 
-pub(crate) const UNIT_STEP: f32 = 1.0;
-pub(crate) const MIN_THICKNESS: f32 = 1.0;
-pub(crate) const MAX_THICKNESS: f32 = 16.0;
-pub(crate) const DEFAULT_THICKNESS: f32 = 1.0;
-pub(crate) const MIN_HEIGHT: f32 = 1.0;
-pub(crate) const MAX_HEIGHT: f32 = 32.0;
-pub(crate) const DEFAULT_HEIGHT: f32 = 3.0;
+/// Human-scale game unit: the wooden mannequin is 1.80 m tall and defined as
+/// 6 尺, so 1 尺 = 0.30 m. Each 尺 splits into 12 寸 (duodecimal), giving a
+/// 1 寸 = 0.025 m locked step.
+pub(crate) const CHI_METERS: f32 = 0.30;
+pub(crate) const CUN_PER_CHI: i32 = 12;
+pub(crate) const CUN_METERS: f32 = CHI_METERS / CUN_PER_CHI as f32;
+pub(crate) const UNIT_STEP: f32 = CUN_METERS;
+/// Half a 尺 = 6 寸 = 0.15 m, about one human face width.
+pub(crate) const DEFAULT_THICKNESS: f32 = 6.0 * CUN_METERS;
+pub(crate) const MIN_THICKNESS: f32 = 2.0 * CUN_METERS;
+pub(crate) const MAX_THICKNESS: f32 = 10.0 * CHI_METERS;
+pub(crate) const MIN_HEIGHT: f32 = 1.0 * CHI_METERS;
+pub(crate) const MAX_HEIGHT: f32 = 100.0 * CHI_METERS;
+pub(crate) const DEFAULT_HEIGHT: f32 = 10.0 * CHI_METERS;
+
+/// Moves `value` by `steps` locked units (1 寸 each), snapping to the grid so
+/// repeated mouse deltas do not accumulate floating drift.
+fn snap_steps(value: f32, steps: i32, min: f32, max: f32) -> f32 {
+    let units = (value / UNIT_STEP).round() as i32 + steps;
+    (units as f32 * UNIT_STEP).clamp(min, max)
+}
+
+/// Renders a length in the game's human unit (尺/寸, duodecimal) together
+/// with its metric value.
+pub(crate) fn format_length(meters: f32) -> String {
+    let total_cun = (meters / CUN_METERS).round() as i32;
+    let chi = total_cun.div_euclid(CUN_PER_CHI);
+    let cun = total_cun.rem_euclid(CUN_PER_CHI);
+    let human = match (chi, cun) {
+        (0, cun) => format!("{cun}寸"),
+        (chi, 0) => format!("{chi}尺"),
+        (chi, cun) => format!("{chi}尺{cun}寸"),
+    };
+    format!("{human} ({meters:.2}m)")
+}
 const FOUNDATION_HALF: f32 = 2.0;
 const STEP_PIXELS: f32 = 16.0;
 const HANDLE_HIT: f32 = 22.0;
@@ -452,15 +481,14 @@ impl BuildState {
             }
             let mut changed = false;
             if x_steps != 0 {
-                let next = (wall.thickness + x_steps as f32 * UNIT_STEP)
-                    .clamp(MIN_THICKNESS, MAX_THICKNESS);
+                let next = snap_steps(wall.thickness, x_steps, MIN_THICKNESS, MAX_THICKNESS);
                 if next != wall.thickness {
                     wall.thickness = next;
                     changed = true;
                 }
             }
             if y_steps != 0 {
-                let next = (wall.height + y_steps as f32 * UNIT_STEP).clamp(MIN_HEIGHT, MAX_HEIGHT);
+                let next = snap_steps(wall.height, y_steps, MIN_HEIGHT, MAX_HEIGHT);
                 if next != wall.height {
                     wall.height = next;
                     changed = true;
@@ -481,7 +509,7 @@ impl BuildState {
             if house.stage != 1 || y_steps == 0 {
                 return;
             }
-            let next = (house.height + y_steps as f32 * UNIT_STEP).clamp(MIN_HEIGHT, MAX_HEIGHT);
+            let next = snap_steps(house.height, y_steps, MIN_HEIGHT, MAX_HEIGHT);
             if next == house.height {
                 return;
             }
@@ -1969,9 +1997,9 @@ fn prompt_text(state: &BuildState) -> String {
                 if wall.closed { "open" } else { "close" },
             ),
             Some(wall) if wall.stage == 1 => format!(
-                "City Wall stage 2 frame: mouse left/right thickness {:.0} m, up/down height {:.0} m  volume {:.1} m3  Enter confirm frame  Del undo  Esc deselect",
-                wall.thickness,
-                wall.height,
+                "City Wall stage 2 frame: mouse left/right thickness {}, up/down height {}  volume {:.1} m3  Enter confirm frame  Del undo  Esc deselect",
+                format_length(wall.thickness),
+                format_length(wall.height),
                 wall_volume(wall)
             ),
             Some(wall) if wall.stage == 2 => format!(
@@ -1987,8 +2015,8 @@ fn prompt_text(state: &BuildState) -> String {
         BuildMode::House => match state.selected_house.and_then(|index| state.houses.get(index)) {
             Some(house) if house.stage == 0 => "House stage 1 foundation: click ground to place outline (1 square 2 circle 3 polygon)  drag handles move/squash/rotate  I subdivide  X delete partition  Enter finish  Esc deselect".to_string(),
             Some(house) if house.stage == 1 => format!(
-                "House stage 2 frame: move mouse up/down height {:.0} m  Enter confirm frame  Del undo  Esc deselect",
-                house.height
+                "House stage 2 frame: move mouse up/down height {}  Enter confirm frame  Del undo  Esc deselect",
+                format_length(house.height)
             ),
             Some(house) if house.stage == 2 => "House stage 3 hollow: Enter hollow interior  Del undo stage  Esc deselect".to_string(),
             Some(_) => "House hollow frame done  Del undo stage  Esc deselect".to_string(),
@@ -2581,11 +2609,11 @@ mod tests {
         state.confirm_stage();
         assert_eq!(state.walls[0].stage, 1);
         state.step_wall_dimensions(3, 4);
-        assert_eq!(state.walls[0].thickness, 4.0);
-        assert_eq!(state.walls[0].height, 7.0);
-        state.step_wall_dimensions(-10, -20);
-        assert_eq!(state.walls[0].thickness, MIN_THICKNESS);
-        assert_eq!(state.walls[0].height, MIN_HEIGHT);
+        assert!((state.walls[0].thickness - (DEFAULT_THICKNESS + 3.0 * UNIT_STEP)).abs() < 1e-5);
+        assert!((state.walls[0].height - (DEFAULT_HEIGHT + 4.0 * UNIT_STEP)).abs() < 1e-5);
+        state.step_wall_dimensions(-1000, -1000);
+        assert!((state.walls[0].thickness - MIN_THICKNESS).abs() < 1e-5);
+        assert!((state.walls[0].height - MIN_HEIGHT).abs() < 1e-5);
         state.confirm_stage();
         assert_eq!(state.walls[0].stage, 2);
         state.confirm_stage();
@@ -2618,7 +2646,22 @@ mod tests {
         assert!(wall_volume(&state.walls[0]) >= straight);
         state.confirm_stage();
         state.step_wall_dimensions(1, 0);
-        assert_eq!(state.walls[0].thickness, DEFAULT_THICKNESS + 1.0);
+        assert!((state.walls[0].thickness - (DEFAULT_THICKNESS + UNIT_STEP)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn human_scale_units_are_duodecimal_and_wall_defaults_to_face_width() {
+        assert_eq!(CUN_PER_CHI, 12);
+        assert!((CHI_METERS - 0.30).abs() < 1e-6);
+        assert!((CHI_METERS / CUN_METERS - 12.0).abs() < 1e-5);
+        assert!(
+            (DEFAULT_THICKNESS - 0.15).abs() < 1e-6,
+            "six 寸 = face width"
+        );
+        assert!((DEFAULT_HEIGHT - 3.0).abs() < 1e-6, "ten 尺 = 3 m");
+        assert_eq!(format_length(0.15), "6寸 (0.15m)");
+        assert_eq!(format_length(0.30), "1尺 (0.30m)");
+        assert_eq!(format_length(3.0), "10尺 (3.00m)");
     }
 
     #[test]
@@ -2736,9 +2779,9 @@ mod tests {
         state.confirm_stage();
         assert_eq!(state.houses[0].stage, 1);
         state.step_house_height(2);
-        assert_eq!(state.houses[0].height, DEFAULT_HEIGHT + 2.0);
-        state.step_house_height(-100);
-        assert_eq!(state.houses[0].height, MIN_HEIGHT);
+        assert!((state.houses[0].height - (DEFAULT_HEIGHT + 2.0 * UNIT_STEP)).abs() < 1e-5);
+        state.step_house_height(-1000);
+        assert!((state.houses[0].height - MIN_HEIGHT).abs() < 1e-5);
         state.confirm_stage();
         assert_eq!(state.houses[0].stage, 2);
         state.confirm_stage();
