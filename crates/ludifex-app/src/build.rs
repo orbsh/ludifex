@@ -17,6 +17,7 @@
 
 use std::f32::consts::{PI, TAU};
 
+use bevy::camera::visibility::RenderLayers;
 use bevy::input::mouse::MouseMotion;
 use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
@@ -686,10 +687,6 @@ struct BuildBannerText;
 struct BuildVisuals {
     last_revision: u64,
     wall_entity: Entity,
-    line_entity: Entity,
-    overlay_entity: Entity,
-    line_handle: Option<Handle<BevyMesh>>,
-    overlay_handle: Option<Handle<BevyMesh>>,
     terrain_handle: Entity,
     move_handle: Entity,
     squash_handle: Entity,
@@ -745,10 +742,6 @@ struct LineSegments {
 }
 
 impl LineSegments {
-    fn is_empty(&self) -> bool {
-        self.segments.is_empty()
-    }
-
     fn push(&mut self, a: Vec3, b: Vec3) {
         if a.distance_squared(b) > 1e-8 {
             self.segments.push((a, b));
@@ -763,7 +756,7 @@ impl Plugin for LudifexBuildPlugin {
         app.init_resource::<BuildState>()
             .init_resource::<BuildDrag>()
             .insert_resource(BuildLineStyle::from_env())
-            .add_systems(Startup, spawn_build_visuals)
+            .add_systems(Startup, (spawn_build_visuals, spawn_build_overlay_camera))
             .add_systems(
                 Update,
                 (
@@ -774,6 +767,7 @@ impl Plugin for LudifexBuildPlugin {
                     sync_build_handles,
                     sync_build_ui,
                     sync_terrain_armed,
+                    draw_build_gizmos,
                 )
                     .chain(),
             );
@@ -782,7 +776,6 @@ impl Plugin for LudifexBuildPlugin {
 
 fn spawn_build_visuals(
     mut commands: Commands,
-    style: Res<BuildLineStyle>,
     mut meshes: ResMut<Assets<BevyMesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -790,24 +783,6 @@ fn spawn_build_visuals(
         base_color: Color::srgb(0.62, 0.59, 0.53),
         perceptual_roughness: 0.95,
         reflectance: 0.02,
-        ..default()
-    });
-    let wire_material = materials.add(StandardMaterial {
-        base_color: style.color,
-        emissive: style.color.into(),
-        unlit: true,
-        cull_mode: None,
-        perceptual_roughness: 0.8,
-        reflectance: 0.0,
-        ..default()
-    });
-    let overlay_material = materials.add(StandardMaterial {
-        base_color: style.color,
-        emissive: style.color.into(),
-        unlit: true,
-        cull_mode: None,
-        perceptual_roughness: 0.7,
-        reflectance: 0.0,
         ..default()
     });
     let handle_mesh = meshes.add(Sphere::new(0.17));
@@ -829,12 +804,6 @@ fn spawn_build_visuals(
     // by the PBR prepass pipeline, so meshes are attached only once non-empty.
     let wall_entity = commands
         .spawn((MeshMaterial3d(wall_material), Visibility::Hidden))
-        .id();
-    let line_entity = commands
-        .spawn((MeshMaterial3d(wire_material), Visibility::Hidden))
-        .id();
-    let overlay_entity = commands
-        .spawn((MeshMaterial3d(overlay_material), Visibility::Hidden))
         .id();
     let terrain_handle = commands
         .spawn((
@@ -932,10 +901,6 @@ fn spawn_build_visuals(
     commands.insert_resource(BuildVisuals {
         last_revision: u64::MAX,
         wall_entity,
-        line_entity,
-        overlay_entity,
-        line_handle: None,
-        overlay_handle: None,
         terrain_handle,
         move_handle,
         squash_handle,
@@ -1683,178 +1648,105 @@ fn foundation_handle_positions(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Overlay camera above the UI camera: 2D gizmos in render layer 7 draw at
+/// final window resolution, so lines are true 1-screen-pixel strokes instead
+/// of geometry rasterised into the 1280x720 offscreen viewport.
+fn spawn_build_overlay_camera(
+    mut commands: Commands,
+    style: Res<BuildLineStyle>,
+    mut store: ResMut<GizmoConfigStore>,
+) {
+    commands.spawn((
+        Camera2d,
+        Camera {
+            order: 2,
+            clear_color: ClearColorConfig::None,
+            ..default()
+        },
+        RenderLayers::layer(7),
+    ));
+    let (config, _) = store.config_mut::<DefaultGizmoConfigGroup>();
+    config.line.width = style.pixel_width;
+    config.render_layers = RenderLayers::layer(7);
+}
+
 fn sync_build_meshes(
     state: Res<BuildState>,
     world: Res<LudifexWorld>,
-    style: Res<BuildLineStyle>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&GlobalTransform, &Projection), With<FollowCamera>>,
     mut visuals: ResMut<BuildVisuals>,
     mut meshes: ResMut<Assets<BevyMesh>>,
     mut commands: Commands,
 ) {
+    if visuals.last_revision == state.revision {
+        return;
+    }
+    visuals.last_revision = state.revision;
     let Some(map) = world.0.heightmap() else {
         return;
     };
-    let viewport_height = windows
-        .iter()
-        .next()
-        .map(|window| window.height() * window.scale_factor())
-        .filter(|height| *height > 1.0)
-        .unwrap_or(720.0);
-    let (eye, fov_y) = cameras
-        .iter()
-        .next()
-        .map(|(transform, projection)| {
-            let fov = match projection {
-                Projection::Perspective(perspective) => perspective.fov,
-                _ => 0.785,
-            };
-            (transform.translation(), fov)
-        })
-        .unwrap_or((Vec3::new(0.0, 100.0, 0.0), 0.785));
-
-    // Wire visuals are expanded every frame so the stroke stays a constant
-    // pixel width as the camera moves and turns.
-    let mut lines = LineSegments::default();
+    let mut wall_solid = FlatMesh::default();
     for plan in &state.walls {
-        build_wall_wire(&mut lines, plan, map);
+        build_wall_fill(&mut wall_solid, plan, map);
+    }
+    if wall_solid.is_empty() {
+        commands
+            .entity(visuals.wall_entity)
+            .insert(Visibility::Hidden);
+    } else {
+        commands.entity(visuals.wall_entity).insert((
+            Mesh3d(meshes.add(wall_solid.into_bevy())),
+            Visibility::Inherited,
+        ));
+    }
+}
+
+/// Draws all build wire visuals as final-resolution 2D gizmo lines.
+fn draw_build_gizmos(
+    state: Res<BuildState>,
+    world: Res<LudifexWorld>,
+    style: Res<BuildLineStyle>,
+    frame: Res<ViewportFrame>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
+    mut gizmos: Gizmos,
+) {
+    let Some(map) = world.0.heightmap() else {
+        return;
+    };
+    let Some(window) = windows.iter().next() else {
+        return;
+    };
+    let Some((camera, camera_transform)) = cameras.iter().next() else {
+        return;
+    };
+    let half = Vec2::new(window.width() * 0.5, window.height() * 0.5);
+    let to_camera = |screen: Vec2| Vec2::new(screen.x - half.x, half.y - screen.y);
+    let mut segments = LineSegments::default();
+    for plan in &state.walls {
+        build_wall_wire(&mut segments, plan, map);
     }
     for plan in &state.houses {
-        build_house_wire(&mut lines, plan, map);
+        build_house_wire(&mut segments, plan, map);
     }
-    build_ground_box_wire(&mut lines, state.ground_box, map);
+    build_ground_box_wire(&mut segments, state.ground_box, map);
     if matches!(
         state.mode,
         BuildMode::Wall | BuildMode::House | BuildMode::Select
     ) {
-        build_cursor_ring(&mut lines, state.cursor_ground, map);
+        build_cursor_ring(&mut segments, state.cursor_ground, map);
     }
-    let mut overlay_segments = LineSegments::default();
     if let Some(selection) = &state.terrain {
-        build_influence_ring(&mut overlay_segments, selection, map);
+        build_influence_ring(&mut segments, selection, map);
     }
-    let line_mesh = screen_line_mesh(&lines, eye, viewport_height, fov_y, style.pixel_width);
-    let overlay_mesh = screen_line_mesh(
-        &overlay_segments,
-        eye,
-        viewport_height,
-        fov_y,
-        style.pixel_width,
-    );
-    if !lines.is_empty() {
-        let needs_new = visuals
-            .line_handle
-            .as_ref()
-            .is_none_or(|handle| !meshes.contains(handle));
-        if needs_new {
-            let handle = meshes.add(line_mesh);
-            visuals.line_handle = Some(handle.clone());
-            commands
-                .entity(visuals.line_entity)
-                .insert((Mesh3d(handle), Visibility::Inherited));
-        } else if let Some(handle) = visuals.line_handle.clone() {
-            if let Some(mut existing) = meshes.get_mut(&handle) {
-                *existing = line_mesh;
-            }
-            commands.entity(visuals.line_entity).insert(Mesh3d(handle));
-        }
-    } else {
-        commands
-            .entity(visuals.line_entity)
-            .insert(Visibility::Hidden);
-    }
-    if !overlay_segments.is_empty() {
-        let needs_new = visuals
-            .overlay_handle
-            .as_ref()
-            .is_none_or(|handle| !meshes.contains(handle));
-        if needs_new {
-            let handle = meshes.add(overlay_mesh);
-            visuals.overlay_handle = Some(handle.clone());
-            commands
-                .entity(visuals.overlay_entity)
-                .insert((Mesh3d(handle), Visibility::Inherited));
-        } else if let Some(handle) = visuals.overlay_handle.clone() {
-            if let Some(mut existing) = meshes.get_mut(&handle) {
-                *existing = overlay_mesh;
-            }
-            commands
-                .entity(visuals.overlay_entity)
-                .insert(Mesh3d(handle));
-        }
-    } else {
-        commands
-            .entity(visuals.overlay_entity)
-            .insert(Visibility::Hidden);
-    }
-    if visuals.last_revision != state.revision {
-        visuals.last_revision = state.revision;
-        let mut wall_solid = FlatMesh::default();
-        for plan in &state.walls {
-            build_wall_fill(&mut wall_solid, plan, map);
-        }
-        if wall_solid.is_empty() {
-            commands
-                .entity(visuals.wall_entity)
-                .insert(Visibility::Hidden);
-        } else {
-            commands.entity(visuals.wall_entity).insert((
-                Mesh3d(meshes.add(wall_solid.into_bevy())),
-                Visibility::Inherited,
-            ));
-        }
-    }
-}
-
-/// Expands world-space segments to camera-facing quads whose on-screen width
-/// is exactly `pixel_width` pixels.
-fn screen_line_mesh(
-    lines: &LineSegments,
-    eye: Vec3,
-    viewport_height: f32,
-    fov_y: f32,
-    pixel_width: f32,
-) -> BevyMesh {
-    let mut mesh = FlatMesh::default();
-    let tan_half = (fov_y * 0.5).tan();
-    for &(a, b) in &lines.segments {
-        let delta = b - a;
-        let length_sq = delta.length_squared();
-        if length_sq < 1e-8 {
-            continue;
-        }
-        let dir = delta / length_sq.sqrt();
-        let distance_a = (a - eye).length().max(0.05);
-        let distance_b = (b - eye).length().max(0.05);
-        let view_a = (a - eye) / distance_a;
-        let view_b = (b - eye) / distance_b;
-        let mut side_a = dir.cross(view_a);
-        if side_a.length_squared() < 1e-8 {
-            side_a = dir.cross(Vec3::Y);
-        }
-        let mut side_b = dir.cross(view_b);
-        if side_b.length_squared() < 1e-8 {
-            side_b = dir.cross(Vec3::Y);
-        }
-        let Some(side_a) = side_a.try_normalize() else {
+    for &(a, b) in &segments.segments {
+        let (Some(screen_a), Some(screen_b)) = (
+            world_to_frame_screen(&frame, camera, camera_transform, a),
+            world_to_frame_screen(&frame, camera, camera_transform, b),
+        ) else {
             continue;
         };
-        let Some(side_b) = side_b.try_normalize() else {
-            continue;
-        };
-        let half_a = pixel_width * 0.5 * 2.0 * distance_a * tan_half / viewport_height;
-        let half_b = pixel_width * 0.5 * 2.0 * distance_b * tan_half / viewport_height;
-        let p0 = a - side_a * half_a;
-        let p1 = a + side_a * half_a;
-        let p2 = b + side_b * half_b;
-        let p3 = b - side_b * half_b;
-        let hint = -(view_a + view_b);
-        mesh.triangle(p0, p1, p2, hint);
-        mesh.triangle(p0, p2, p3, hint);
+        gizmos.line_2d(to_camera(screen_a), to_camera(screen_b), style.color);
     }
-    mesh.into_bevy()
 }
 
 /// Regenerates collision volumes for built walls and houses from the current

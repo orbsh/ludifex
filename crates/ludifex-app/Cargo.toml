@@ -18,6 +18,8 @@ bevy = { workspace = true, features = [
     "bevy_animation",
     "bevy_asset",
     "bevy_core_pipeline",
+    "bevy_gizmos",
+    "bevy_gizmos_render",
     "bevy_gltf",
     "bevy_scene",
     "bevy_log",

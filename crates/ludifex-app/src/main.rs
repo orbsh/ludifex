@@ -26,7 +26,7 @@ use bevy::mesh::Mesh as BevyMesh;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
-use bevy::window::WindowPlugin;
+use bevy::window::{PrimaryWindow, WindowPlugin};
 use ludifex_bevy::{
     CharacterInfo, ChunkVisibility, CollisionCylinder, CollisionRing, LudifexCharacters,
     LudifexConsole, LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld,
@@ -129,6 +129,7 @@ fn main() {
             viewport_frame::LudifexViewportFramePlugin,
         ))
         .add_systems(Startup, setup_scene)
+        .add_systems(Update, draw_character_rings)
         .add_systems(
             PostUpdate,
             (
@@ -500,6 +501,58 @@ fn register_parts(
         .collect()
 }
 
+/// Selection rings drawn as final-resolution 2D gizmo lines (1 screen pixel),
+/// ground-projected around each selected character.
+#[allow(clippy::too_many_arguments)]
+fn draw_character_rings(
+    console: Res<LudifexConsole>,
+    world: Res<LudifexWorld>,
+    camera_cfg: Res<ludifex_bevy::LudifexCamera>,
+    frame: Res<viewport_frame::ViewportFrame>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
+    actors: Query<(&CharacterActor, &GlobalTransform)>,
+    mut gizmos: Gizmos,
+) {
+    if camera_cfg.view_distance < 0.05 || console.selected_characters.is_empty() {
+        return;
+    }
+    let Some(map) = world.0.heightmap() else {
+        return;
+    };
+    let Some(window) = windows.iter().next() else {
+        return;
+    };
+    let Some((camera, camera_transform)) = cameras.iter().next() else {
+        return;
+    };
+    let half = Vec2::new(window.width() * 0.5, window.height() * 0.5);
+    let to_camera = |screen: Vec2| Vec2::new(screen.x - half.x, half.y - screen.y);
+    let color = Color::srgb(1.0, 0.95, 0.1);
+    let segments = 40;
+    let radius = 0.62;
+    for (actor, transform) in &actors {
+        if !console.selected_characters.contains(&actor.id) {
+            continue;
+        }
+        let center = transform.translation();
+        let mut previous: Option<Vec2> = None;
+        for index in 0..=segments {
+            let angle = index as f32 / segments as f32 * std::f32::consts::TAU;
+            let x = center.x + angle.cos() * radius;
+            let z = center.z + angle.sin() * radius;
+            let point = Vec3::new(x, map.height_at(x, z) + 0.06, z);
+            let screen =
+                viewport_frame::world_to_frame_screen(&frame, camera, camera_transform, point)
+                    .map(to_camera);
+            if let (Some(a), Some(b)) = (previous, screen) {
+                gizmos.line_2d(a, b, color);
+            }
+            previous = screen;
+        }
+    }
+}
+
 /// Flattens a clearing around `center`: fully level inside `radius - 3`, then
 /// smoothly blends back into the surrounding hills up to `radius`.
 fn flatten_clearing(map: &mut HeightMap, center: [f32; 2], radius: f32) {
@@ -601,25 +654,6 @@ fn build_fence_ring(map: &HeightMap, center: [f32; 2], radius: f32, posts: usize
     mesh.into_bevy()
 }
 
-/// Thin selection ring projected on the ground (Blender/Tiny Glade style, not
-/// a filled disk).
-fn selection_ring_mesh() -> BevyMesh {
-    let mut mesh = lowpoly::FlatMesh::default();
-    let segments = 48;
-    let inner = 0.615;
-    let outer = 0.635;
-    for index in 0..segments {
-        let a0 = index as f32 / segments as f32 * std::f32::consts::TAU;
-        let a1 = (index + 1) as f32 / segments as f32 * std::f32::consts::TAU;
-        let p =
-            |angle: f32, radius: f32| Vec3::new(angle.cos() * radius, 0.0, angle.sin() * radius);
-        let (a, b, c, d) = (p(a0, inner), p(a0, outer), p(a1, outer), p(a1, inner));
-        mesh.triangle(a, b, c, Vec3::Y);
-        mesh.triangle(a, c, d, Vec3::Y);
-    }
-    mesh.into_bevy()
-}
-
 /// The protagonist loads the rigged CC0 glTF mannequin; companions use the
 /// algorithm-generated humanoid; the comparison character "Ash" uses the
 /// algorithm-generated wooden mannequin. Every character gets a selection disk.
@@ -631,17 +665,6 @@ fn spawn_characters(
     spawns: &[CharacterSpawn],
     face_budget: Option<usize>,
 ) {
-    let ring_mesh = meshes.add(selection_ring_mesh());
-    let ring_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.92, 0.1),
-        emissive: Color::srgb(1.0, 0.88, 0.1).into(),
-        unlit: true,
-        cull_mode: None,
-        metallic: 0.0,
-        perceptual_roughness: 0.8,
-        reflectance: 0.0,
-        ..default()
-    });
     for spawn in spawns {
         let generated_parts = match spawn.model {
             CharacterModel::MannequinGlb => Vec::new(),
@@ -691,13 +714,6 @@ fn spawn_characters(
                 mannequin::MannequinMotion::default(),
             ))
             .with_children(|parent| {
-                parent.spawn((
-                    SelectionRing { id: spawn.id },
-                    Mesh3d(ring_mesh.clone()),
-                    MeshMaterial3d(ring_material.clone()),
-                    Transform::from_xyz(0.0, 0.05, 0.0),
-                    Visibility::Hidden,
-                ));
                 if spawn.model == CharacterModel::MannequinGlb {
                     mannequin::spawn_mannequin(parent, mannequin_assets);
                 } else {
