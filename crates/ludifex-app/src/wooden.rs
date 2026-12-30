@@ -44,7 +44,7 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             length: 0.18,
             radii: &[0.095, 0.135, 0.150, 0.115],
             sides: 8,
-            bands: 3,
+            bands: 2,
             width_scale: 1.12,
             depth_scale: 0.80,
             material: 0,
@@ -62,7 +62,7 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             length: 0.38,
             radii: &[0.082, 0.105, 0.158, 0.165, 0.120],
             sides: 8,
-            bands: 4,
+            bands: 3,
             width_scale: 1.18,
             depth_scale: 0.72,
             material: 0,
@@ -103,7 +103,7 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             length: 0.28,
             radii: &[0.045, 0.080, 0.105, 0.098, 0.060],
             sides: 8,
-            bands: 4,
+            bands: 2,
             width_scale: 1.0,
             depth_scale: 0.95,
             material: 0,
@@ -121,7 +121,7 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             length: 0.27,
             radii: &[0.052, 0.062, 0.060, 0.052],
             sides: 8,
-            bands: 4,
+            bands: 1,
             width_scale: 1.0,
             depth_scale: 1.0,
             material: 0,
@@ -141,7 +141,7 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             length: 0.24,
             radii: &[0.038, 0.048, 0.046, 0.040],
             sides: 8,
-            bands: 4,
+            bands: 1,
             width_scale: 1.0,
             depth_scale: 1.0,
             material: 0,
@@ -161,7 +161,7 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             length: 0.115,
             radii: &[0.026, 0.038, 0.044, 0.028],
             sides: 8,
-            bands: 2,
+            bands: 1,
             width_scale: 1.0,
             depth_scale: 0.55,
             material: 0,
@@ -182,7 +182,7 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             length: 0.39,
             radii: &[0.065, 0.080, 0.078, 0.062],
             sides: 8,
-            bands: 4,
+            bands: 2,
             width_scale: 1.0,
             depth_scale: 1.0,
             material: 0,
@@ -202,7 +202,7 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             length: 0.37,
             radii: &[0.040, 0.056, 0.064, 0.050],
             sides: 8,
-            bands: 4,
+            bands: 2,
             width_scale: 1.0,
             depth_scale: 1.0,
             material: 0,
@@ -222,7 +222,7 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             length: 0.18,
             radii: &[0.040, 0.052, 0.048, 0.030],
             sides: 8,
-            bands: 2,
+            bands: 1,
             width_scale: 1.05,
             depth_scale: 0.90,
             material: 0,
@@ -510,7 +510,7 @@ mod tests {
     fn wooden_mannequin_is_data_driven_symmetric_lowpoly() {
         let model = generate_wooden_mannequin();
         assert_eq!(model.parts.len(), 2, "wood and walnut parts");
-        let (min, max) = check_model(&model, 900, 1400);
+        let (min, max) = check_model(&model, 900, 1_000);
         assert!((1.75..=1.85).contains(&max.y), "height: {}", max.y);
         assert!(min.y.abs() < 0.03, "feet at ground: {}", min.y);
     }

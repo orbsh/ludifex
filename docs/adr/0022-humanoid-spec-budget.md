@@ -20,5 +20,5 @@
 ## Consequences
 
 - All three generated characters (ordinary humanoid, wooden mannequin, deer) now use the same data-driven generator; changing shape means editing bone/blob spec data, and changing smoothness means changing a budget number rather than editing every part.
-- The mannequin and deer stay on exact data budgets (1,368 / 832 triangles); the humanoids default to 5,000 triangles and can be raised or lowered via spec/invocation/env.
+- The mannequin and deer stay on exact data budgets (920 / 832 triangles); the humanoids default to 5,000 triangles and can be raised or lowered via spec/invocation/env.
 - Blob decorations are 20-triangle icosahedra and do not scale with the budget; hair/eyes/feet stay low-poly while tubes become smoother.

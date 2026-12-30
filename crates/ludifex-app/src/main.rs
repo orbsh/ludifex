@@ -234,7 +234,7 @@ fn setup_scene(
             id: 1,
             name: "Lina",
             protagonist: false,
-            model: CharacterModel::Skirted,
+            model: CharacterModel::WoodenMannequin,
             position: [
                 skirt_pos.0,
                 map.height_at(skirt_pos.0, skirt_pos.1),
