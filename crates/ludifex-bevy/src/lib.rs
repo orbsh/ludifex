@@ -2064,11 +2064,15 @@ fn drive_player(
                             previous + 0.05,
                             terrain,
                         );
-                        if locomotion.vertical_velocity <= 0.0
-                            && next <= support
-                            && previous >= support - 0.02
-                        {
-                            locomotion.feet_y = support;
+                        // The terrain heightfield is an always-solid floor: a
+                        // foot below it snaps up even when the ground rose
+                        // under the falling player (slopes/cliffs). Platform
+                        // tops only catch a descending player and only when
+                        // they were reachable from above.
+                        let hit_terrain = next <= terrain;
+                        let hit_support = locomotion.vertical_velocity <= 0.0 && next <= support;
+                        if hit_terrain || hit_support {
+                            locomotion.feet_y = support.max(terrain);
                             locomotion.vertical_velocity = 0.0;
                             locomotion.grounded = true;
                             locomotion.jumps_used = 0;

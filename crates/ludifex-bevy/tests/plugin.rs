@@ -1781,3 +1781,60 @@ fn walls_block_from_both_sides_and_can_be_climbed() {
     let pos = player_pos(&app, player);
     assert!(pos.z < 60.5, "moved onto the wall top: z {}", pos.z);
 }
+
+#[test]
+fn jumping_on_rising_terrain_lands_on_the_solid_ground() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    let mut map = HeightMap::new_flat(128, 1.0, 10.0);
+    let nodes = 129usize;
+    let mut terrain = vec![0.0f32; nodes * nodes];
+    for j in 0..nodes {
+        for i in 0..nodes {
+            terrain[j * nodes + i] = 10.0 + (128.0 - j as f32) * 0.25;
+        }
+    }
+    map.heights = terrain;
+    let spawn_y = map.height_at(64.0, 64.0) + 1.7;
+    app.world_mut()
+        .resource_mut::<LudifexWorld>()
+        .0
+        .set_heightmap(map);
+    let player = app
+        .world_mut()
+        .spawn((
+            Transform::from_xyz(64.0, spawn_y, 64.0),
+            LudifexPlayer {
+                yaw: 0.0,
+                pitch: 0.0,
+                speed: 3.2,
+            },
+        ))
+        .id();
+    tick(&mut app, 0.05, |input| {
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.jump_pressed = true;
+    });
+    assert_eq!(action(&app), MoveAction::Air);
+    for _ in 0..80 {
+        tick(&mut app, 0.05, |input| input.move_axis = [0.0, 0.0, 1.0]);
+    }
+    let loco = app.world().resource::<PlayerLocomotion>();
+    let position = player_pos(&app, player);
+    let ground = app
+        .world()
+        .resource::<LudifexWorld>()
+        .0
+        .heightmap()
+        .unwrap()
+        .height_at(position.x, position.z);
+    assert!(
+        loco.grounded,
+        "jump on a slope lands instead of falling through"
+    );
+    assert!(
+        (loco.feet_y - ground).abs() < 0.05,
+        "feet stay on the heightfield: feet {} ground {ground}",
+        loco.feet_y
+    );
+}
