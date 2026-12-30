@@ -20,6 +20,7 @@ use std::f32::consts::{PI, TAU};
 use bevy::camera::RenderTarget;
 use bevy::image::Image;
 use bevy::input::mouse::MouseMotion;
+use bevy::light::NotShadowCaster;
 use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -817,7 +818,11 @@ fn spawn_build_visuals(
         .spawn((MeshMaterial3d(wall_material), Visibility::Hidden))
         .id();
     let line_entity = commands
-        .spawn((MeshMaterial3d(wire_material), Visibility::Hidden))
+        .spawn((
+            MeshMaterial3d(wire_material),
+            NotShadowCaster,
+            Visibility::Hidden,
+        ))
         .id();
     let terrain_handle = commands
         .spawn((

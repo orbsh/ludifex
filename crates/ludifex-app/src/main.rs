@@ -24,6 +24,7 @@ use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::ecs::system::SystemParam;
 use bevy::image::Image;
+use bevy::light::NotShadowCaster;
 use bevy::mesh::Mesh as BevyMesh;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
@@ -500,7 +501,11 @@ fn setup_scene(
         ..default()
     });
     let ring_entity = commands
-        .spawn((MeshMaterial3d(ring_material), Visibility::Hidden))
+        .spawn((
+            MeshMaterial3d(ring_material),
+            NotShadowCaster,
+            Visibility::Hidden,
+        ))
         .id();
     commands.insert_resource(CharacterRingVisual {
         entity: ring_entity,
