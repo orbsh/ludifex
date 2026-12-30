@@ -21,7 +21,10 @@ use bevy::input::mouse::MouseMotion;
 use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use ludifex_bevy::{LudifexConsole, LudifexWorld, TerrainSculptMode};
+use ludifex_bevy::{
+    CollisionBox, CollisionCylinder, CollisionSegment, LudifexConsole, LudifexObstacles,
+    LudifexWorld, TerrainSculptMode,
+};
 use ludifex_world::{Command, HeightMap, SculptMode, apply};
 
 use crate::FollowCamera;
@@ -97,6 +100,9 @@ pub(crate) struct CurvePoint {
 #[derive(Debug, Clone)]
 pub(crate) struct WallPlan {
     pub route: Vec<CurvePoint>,
+    /// Cyclic route: the last point wraps back to the first (Blender-style
+    /// closed curve).
+    pub closed: bool,
     /// Completed stages: 0 curve input in progress, 1 curve line confirmed
     /// (frame input: thickness/height), 2 frame confirmed (wireframe with
     /// volume), 3 filled with material.
@@ -109,6 +115,7 @@ impl WallPlan {
     fn new() -> Self {
         Self {
             route: Vec::new(),
+            closed: false,
             stage: 0,
             thickness: DEFAULT_THICKNESS,
             height: DEFAULT_HEIGHT,
@@ -547,11 +554,29 @@ impl BuildState {
         }
     }
 
+    /// Cyclic toggle for the selected wall curve (stage 0 only, at least 3
+    /// control points).
+    pub(crate) fn toggle_wall_closed(&mut self) {
+        let changed = {
+            let Some(wall) = self.selected_wall.and_then(|i| self.walls.get_mut(i)) else {
+                return;
+            };
+            if wall.stage != 0 || wall.route.len() < 3 {
+                return;
+            }
+            wall.closed = !wall.closed;
+            true
+        };
+        if changed {
+            self.touch();
+        }
+    }
+
     pub(crate) fn wall_at(&self, point: [f32; 2]) -> Option<usize> {
         let mut best: Option<(usize, f32)> = None;
         for (index, wall) in self.walls.iter().enumerate().rev() {
             let threshold = (wall.thickness * 0.75).max(1.2);
-            let sampled = sample_curve(&wall.route);
+            let sampled = sample_curve(&wall.route, wall.closed);
             let distance = if sampled.len() == 1 {
                 dist2(point, sampled[0])
             } else {
@@ -684,7 +709,7 @@ pub(crate) struct BuildLineStyle {
 impl Default for BuildLineStyle {
     fn default() -> Self {
         Self {
-            pixel_width: 1.5,
+            pixel_width: 1.0,
             color: Color::srgb(0.05, 0.95, 1.0),
         }
     }
@@ -745,6 +770,7 @@ impl Plugin for LudifexBuildPlugin {
                     build_hotkeys,
                     build_pointer,
                     sync_build_meshes,
+                    sync_build_obstacles,
                     sync_build_handles,
                     sync_build_ui,
                     sync_terrain_armed,
@@ -1031,6 +1057,10 @@ fn build_hotkeys(
         state.confirm_stage();
         drag.reset_accumulators();
     }
+    if keys.just_pressed(KeyCode::KeyC) {
+        state.toggle_wall_closed();
+        drag.reset();
+    }
     if keys.just_pressed(KeyCode::Escape) {
         state.exit_mode();
         drag.reset();
@@ -1292,11 +1322,24 @@ fn build_pointer(
             if buttons.just_pressed(MouseButton::Left)
                 && let Some(point) = cursor_ground
             {
-                let added = state.select_or_start_wall(point);
-                drag.reset_accumulators();
-                if added {
-                    drag.begin(DragKind::CurveHandle);
-                    drag.grab_offset = point;
+                let close_hit = state
+                    .selected_wall
+                    .and_then(|index| state.walls.get(index))
+                    .is_some_and(|wall| {
+                        wall.stage == 0
+                            && wall.route.len() >= 3
+                            && dist2(point, wall.route[0].point) <= 0.6 * 0.6
+                    });
+                if close_hit {
+                    state.toggle_wall_closed();
+                    drag.reset();
+                } else {
+                    let added = state.select_or_start_wall(point);
+                    drag.reset_accumulators();
+                    if added {
+                        drag.begin(DragKind::CurveHandle);
+                        drag.grab_offset = point;
+                    }
                 }
             }
             if buttons.just_pressed(MouseButton::Right) {
@@ -1657,7 +1700,7 @@ fn sync_build_meshes(
     let viewport_height = windows
         .iter()
         .next()
-        .map(|window| window.height())
+        .map(|window| window.height() * window.scale_factor())
         .filter(|height| *height > 1.0)
         .unwrap_or(720.0);
     let (eye, fov_y) = cameras
@@ -1814,6 +1857,78 @@ fn screen_line_mesh(
     mesh.into_bevy()
 }
 
+/// Regenerates collision volumes for built walls and houses from the current
+/// build state, so nothing can walk through something that was built.
+fn sync_build_obstacles(
+    state: Res<BuildState>,
+    world: Res<LudifexWorld>,
+    mut obstacles: ResMut<LudifexObstacles>,
+) {
+    let Some(map) = world.0.heightmap() else {
+        return;
+    };
+    let mut cylinders = Vec::new();
+    let mut segments = Vec::new();
+    let mut boxes = Vec::new();
+    for wall in &state.walls {
+        if wall.stage < 1 {
+            continue;
+        }
+        let sampled = sample_curve(&wall.route, wall.closed);
+        if sampled.len() < 2 {
+            continue;
+        }
+        let radius = wall.thickness.max(MIN_THICKNESS) * 0.5;
+        let height = wall.height.max(MIN_HEIGHT);
+        for pair in sampled.windows(2) {
+            let mid = [
+                (pair[0][0] + pair[1][0]) * 0.5,
+                (pair[0][1] + pair[1][1]) * 0.5,
+            ];
+            let bottom = map.height_at(mid[0], mid[1]);
+            segments.push(CollisionSegment {
+                a: pair[0],
+                b: pair[1],
+                radius,
+                bottom,
+                top: bottom + height,
+            });
+        }
+    }
+    for house in &state.houses {
+        if house.stage < 1 {
+            continue;
+        }
+        let height = house.height.max(MIN_HEIGHT);
+        for foundation in &house.foundations {
+            let base = map.height_at(foundation.center[0], foundation.center[1]);
+            match foundation.shape {
+                FoundationShape::Circle => cylinders.push(CollisionCylinder {
+                    center: foundation.center,
+                    radius: foundation.half[0].max(foundation.half[1]),
+                    bottom: base,
+                    top: base + height,
+                }),
+                _ => boxes.push(CollisionBox {
+                    center: foundation.center,
+                    half: foundation.half,
+                    rotation: foundation.rotation,
+                    bottom: base,
+                    top: base + height,
+                }),
+            }
+        }
+    }
+    if obstacles.built_cylinders != cylinders
+        || obstacles.built_segments != segments
+        || obstacles.built_boxes != boxes
+    {
+        obstacles.built_cylinders = cylinders;
+        obstacles.built_segments = segments;
+        obstacles.built_boxes = boxes;
+    }
+}
+
 fn sync_build_handles(
     state: Res<BuildState>,
     world: Res<LudifexWorld>,
@@ -1930,8 +2045,10 @@ fn prompt_text(state: &BuildState) -> String {
         },
         BuildMode::Wall => match state.selected_wall.and_then(|index| state.walls.get(index)) {
             Some(wall) if wall.stage == 0 => format!(
-                "City Wall stage 1 curve: click ground adds control point, hold-drag sets curve handle ({} points)  Enter finish  Backspace undo  Esc exit",
-                wall.route.len()
+                "City Wall stage 1 curve: click ground adds control point, hold-drag sets curve handle ({} points{})  click first point / C {}  Enter finish  Backspace undo  Esc exit",
+                wall.route.len(),
+                if wall.closed { ", closed" } else { "" },
+                if wall.closed { "open" } else { "close" },
             ),
             Some(wall) if wall.stage == 1 => format!(
                 "City Wall stage 2 frame: mouse left/right thickness {:.0} m, up/down height {:.0} m  volume {:.1} m3  Enter confirm frame  Del undo  Esc deselect",
@@ -1991,27 +2108,35 @@ fn bezier(a: CurvePoint, b: CurvePoint, t: f32) -> [f32; 2] {
 
 /// Samples the bezier route into a polyline (no extra control rings are
 /// introduced; the curve is the authored geometry, not a subdivided wall).
-pub(crate) fn sample_curve(route: &[CurvePoint]) -> Vec<[f32; 2]> {
+/// A closed route wraps the last span back to the first control point.
+pub(crate) fn sample_curve(route: &[CurvePoint], closed: bool) -> Vec<[f32; 2]> {
     if route.is_empty() {
         return Vec::new();
     }
     if route.len() == 1 {
         return vec![route[0].point];
     }
-    let mut sampled = Vec::with_capacity(route.len() * 12);
-    for pair in route.windows(2) {
+    let spans = if closed { route.len() } else { route.len() - 1 };
+    let mut sampled = Vec::with_capacity(spans * 12 + 1);
+    for span in 0..spans {
+        let a = route[span];
+        let b = route[(span + 1) % route.len()];
         for step in 0..12 {
             let t = step as f32 / 12.0;
-            sampled.push(bezier(pair[0], pair[1], t));
+            sampled.push(bezier(a, b, t));
         }
     }
-    sampled.push(route[route.len() - 1].point);
+    if closed {
+        sampled.push(route[0].point);
+    } else {
+        sampled.push(route[route.len() - 1].point);
+    }
     sampled
 }
 
 /// Wall volume from the evaluated swept solid (length x thickness x height).
 pub(crate) fn wall_volume(wall: &WallPlan) -> f32 {
-    let sampled = sample_curve(&wall.route);
+    let sampled = sample_curve(&wall.route, wall.closed);
     if sampled.len() < 2 {
         return 0.0;
     }
@@ -2024,7 +2149,7 @@ fn build_wall_fill(mesh: &mut FlatMesh, wall: &WallPlan, map: &HeightMap) {
     if wall.stage < 3 {
         return;
     }
-    let sampled = sample_curve(&wall.route);
+    let sampled = sample_curve(&wall.route, wall.closed);
     if sampled.len() < 2 {
         return;
     }
@@ -2076,7 +2201,7 @@ fn build_wall_wire(mesh: &mut LineSegments, wall: &WallPlan, map: &HeightMap) {
     if wall.stage > 2 {
         return;
     }
-    let sampled = sample_curve(&wall.route);
+    let sampled = sample_curve(&wall.route, wall.closed);
     if sampled.is_empty() {
         return;
     }
@@ -2518,13 +2643,36 @@ mod tests {
         let straight = wall_volume(&state.walls[0]);
         assert!(straight > 0.0);
         state.set_last_curve_handle([0.0, 4.0]);
-        let bend = sample_curve(&state.walls[0].route);
+        let bend = sample_curve(&state.walls[0].route, state.walls[0].closed);
         let min_z = bend.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
         assert!(min_z < -1.0, "bezier handle pulls the curve out ({min_z})");
         assert!(wall_volume(&state.walls[0]) >= straight);
         state.confirm_stage();
         state.step_wall_dimensions(1, 0);
         assert_eq!(state.walls[0].thickness, DEFAULT_THICKNESS + 1.0);
+    }
+
+    #[test]
+    fn wall_route_can_be_closed_like_a_cyclic_curve() {
+        let mut state = wall_state();
+        state.select_or_start_wall([0.0, 0.0]);
+        state.select_or_start_wall([6.0, 0.0]);
+        state.select_or_start_wall([6.0, 6.0]);
+        let open_length: f32 = sample_curve(&state.walls[0].route, false)
+            .windows(2)
+            .map(|pair| dist2(pair[0], pair[1]))
+            .sum();
+        state.toggle_wall_closed();
+        assert!(state.walls[0].closed);
+        let closed = sample_curve(&state.walls[0].route, true);
+        assert_eq!(closed.first(), closed.last(), "closed route wraps around");
+        let closed_length: f32 = closed.windows(2).map(|pair| dist2(pair[0], pair[1])).sum();
+        assert!(
+            closed_length > open_length + 5.0,
+            "closing adds the last span"
+        );
+        state.toggle_wall_closed();
+        assert!(!state.walls[0].closed);
     }
 
     #[test]

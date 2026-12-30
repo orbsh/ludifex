@@ -7,10 +7,10 @@ use bevy::mesh::{Mesh as BevyMesh, Mesh3d, PrimitiveTopology};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use ludifex_bevy::{
-    CameraMode, ChunkLodTier, ChunkStreaming, ChunkVisibility, CollisionCylinder, CollisionRing,
-    LudifexCamera, LudifexChunk, LudifexEdit, LudifexNode, LudifexObstacles, LudifexPlayer,
-    LudifexPlugin, LudifexPreview, LudifexSnapshot, LudifexTool, LudifexWorld, PlayerInput,
-    StreamedChunk, StreamedTerrainChunk,
+    CameraMode, ChunkLodTier, ChunkStreaming, ChunkVisibility, CollisionBox, CollisionCylinder,
+    CollisionRing, CollisionSegment, LudifexCamera, LudifexChunk, LudifexEdit, LudifexNode,
+    LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexPreview, LudifexSnapshot, LudifexTool,
+    LudifexWorld, PlayerInput, StreamedChunk, StreamedTerrainChunk,
 };
 use ludifex_eval::Tessellation;
 use ludifex_ext::{PackId, PackManifest, PackVersion, Snapshot, VersionRange};
@@ -1242,6 +1242,26 @@ fn obstacles_block_cylinders_and_the_fence_ring() {
     // Flying above the fence top passes over it.
     let above = obstacles.resolve([9.0, 0.0], [10.5, 0.0], 2.0, 0.32, 1.7);
     assert!((above[0] - 10.5).abs() < 1e-3, "above fence: {above:?}");
+
+    // Built wall segments and house boxes also block the player.
+    obstacles.built_segments.push(CollisionSegment {
+        a: [-2.0, 5.0],
+        b: [2.0, 5.0],
+        radius: 0.5,
+        bottom: 0.0,
+        top: 3.0,
+    });
+    let blocked = obstacles.resolve([0.0, 4.0], [0.0, 4.9], 0.0, 0.32, 1.7);
+    assert!(blocked[1] <= 4.2 + 1e-3, "wall segment stop: {blocked:?}");
+    obstacles.built_boxes.push(CollisionBox {
+        center: [8.0, 8.0],
+        half: [1.5, 1.0],
+        rotation: 0.0,
+        bottom: 0.0,
+        top: 3.0,
+    });
+    let house = obstacles.resolve([8.0, 6.0], [8.0, 6.9], 0.0, 0.32, 1.7);
+    assert!(house[1] <= 6.7 + 1e-3, "house box stop: {house:?}");
 }
 
 #[test]

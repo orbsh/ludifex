@@ -350,11 +350,37 @@ pub struct CollisionRing {
     pub top: f32,
 }
 
-/// Static collision volumes the roaming player cannot pass through.
+/// Capsule-like 2D segment collider (built walls): a thick line from `a` to
+/// `b` with radius `radius`, spanning `bottom..top` vertically.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CollisionSegment {
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+    pub radius: f32,
+    pub bottom: f32,
+    pub top: f32,
+}
+
+/// Oriented box collider footprint (built house volumes).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CollisionBox {
+    pub center: [f32; 2],
+    pub half: [f32; 2],
+    pub rotation: f32,
+    pub bottom: f32,
+    pub top: f32,
+}
+
+/// Static collision volumes the roaming player cannot pass through. `built_*`
+/// lists are regenerated from the build state (walls, houses) while the object
+/// exists.
 #[derive(Resource, Debug, Default, Clone)]
 pub struct LudifexObstacles {
     pub cylinders: Vec<CollisionCylinder>,
     pub rings: Vec<CollisionRing>,
+    pub built_cylinders: Vec<CollisionCylinder>,
+    pub built_segments: Vec<CollisionSegment>,
+    pub built_boxes: Vec<CollisionBox>,
 }
 
 impl LudifexObstacles {
@@ -372,7 +398,7 @@ impl LudifexObstacles {
         let mut p = Vec2::from(to);
         let from = Vec2::from(from);
         for _ in 0..3 {
-            for cylinder in &self.cylinders {
+            for cylinder in self.cylinders.iter().chain(self.built_cylinders.iter()) {
                 if feet_y >= cylinder.top || feet_y + body_height <= cylinder.bottom {
                     continue;
                 }
@@ -392,6 +418,59 @@ impl LudifexObstacles {
                         }
                     };
                     p = center + normal * min_distance;
+                }
+            }
+            for segment in &self.built_segments {
+                if feet_y >= segment.top || feet_y + body_height <= segment.bottom {
+                    continue;
+                }
+                let start = Vec2::from(segment.a);
+                let end = Vec2::from(segment.b);
+                let line = end - start;
+                let length_sq = line.length_squared();
+                let t = if length_sq > 1e-8 {
+                    ((p - start).dot(line) / length_sq).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let closest = start + line * t;
+                let offset = p - closest;
+                let min_distance = segment.radius + radius;
+                let distance = offset.length();
+                if distance < min_distance {
+                    let normal = if distance > 1e-4 {
+                        offset / distance
+                    } else {
+                        let perpendicular = Vec2::new(-line.y, line.x);
+                        if perpendicular.length_squared() > 1e-8 {
+                            perpendicular.normalize()
+                        } else {
+                            Vec2::X
+                        }
+                    };
+                    p = closest + normal * min_distance;
+                }
+            }
+            for box_collider in &self.built_boxes {
+                if feet_y >= box_collider.top || feet_y + body_height <= box_collider.bottom {
+                    continue;
+                }
+                let center = Vec2::from(box_collider.center);
+                let (sin, cos) = box_collider.rotation.sin_cos();
+                let rel = p - center;
+                let mut local = Vec2::new(rel.x * cos + rel.y * sin, -rel.x * sin + rel.y * cos);
+                let limit_x = box_collider.half[0] + radius;
+                let limit_y = box_collider.half[1] + radius;
+                if local.x.abs() < limit_x && local.y.abs() < limit_y {
+                    let push_x = limit_x - local.x.abs();
+                    let push_y = limit_y - local.y.abs();
+                    if push_x < push_y {
+                        local.x = if local.x >= 0.0 { limit_x } else { -limit_x };
+                    } else {
+                        local.y = if local.y >= 0.0 { limit_y } else { -limit_y };
+                    }
+                    p = center
+                        + Vec2::new(local.x * cos - local.y * sin, local.x * sin + local.y * cos);
                 }
             }
             for ring in &self.rings {
