@@ -13,6 +13,7 @@ mod humanoid;
 mod lock_hud;
 mod lowpoly;
 mod mannequin;
+mod screen_lines;
 mod selection;
 mod ui;
 mod viewport_frame;
@@ -26,7 +27,7 @@ use bevy::mesh::Mesh as BevyMesh;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
-use bevy::window::{PrimaryWindow, WindowPlugin};
+use bevy::window::WindowPlugin;
 use ludifex_bevy::{
     CharacterInfo, ChunkVisibility, CollisionCylinder, CollisionRing, LudifexCharacters,
     LudifexConsole, LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld,
@@ -127,6 +128,7 @@ fn main() {
             selection::LudifexSelectionPlugin,
             lock_hud::LudifexLockHudPlugin,
             viewport_frame::LudifexViewportFramePlugin,
+            screen_lines::LudifexScreenLinesPlugin,
         ))
         .add_systems(Startup, setup_scene)
         .add_systems(Update, draw_character_rings)
@@ -503,16 +505,17 @@ fn register_parts(
 
 /// Selection rings drawn as final-resolution 2D gizmo lines (1 screen pixel),
 /// ground-projected around each selected character.
+/// Selection rings drawn in the 1-pixel screen-line overlay, ground-projected
+/// around each selected character.
 #[allow(clippy::too_many_arguments)]
 fn draw_character_rings(
     console: Res<LudifexConsole>,
     world: Res<LudifexWorld>,
     camera_cfg: Res<ludifex_bevy::LudifexCamera>,
     frame: Res<viewport_frame::ViewportFrame>,
-    windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
     actors: Query<(&CharacterActor, &GlobalTransform)>,
-    mut gizmos: Gizmos,
+    mut lines: ResMut<screen_lines::ScreenLines>,
 ) {
     if camera_cfg.view_distance < 0.05 || console.selected_characters.is_empty() {
         return;
@@ -520,14 +523,9 @@ fn draw_character_rings(
     let Some(map) = world.0.heightmap() else {
         return;
     };
-    let Some(window) = windows.iter().next() else {
-        return;
-    };
     let Some((camera, camera_transform)) = cameras.iter().next() else {
         return;
     };
-    let half = Vec2::new(window.width() * 0.5, window.height() * 0.5);
-    let to_camera = |screen: Vec2| Vec2::new(screen.x - half.x, half.y - screen.y);
     let color = Color::srgb(1.0, 0.95, 0.1);
     let segments = 40;
     let radius = 0.62;
@@ -543,10 +541,9 @@ fn draw_character_rings(
             let z = center.z + angle.sin() * radius;
             let point = Vec3::new(x, map.height_at(x, z) + 0.06, z);
             let screen =
-                viewport_frame::world_to_frame_screen(&frame, camera, camera_transform, point)
-                    .map(to_camera);
+                viewport_frame::world_to_frame_screen(&frame, camera, camera_transform, point);
             if let (Some(a), Some(b)) = (previous, screen) {
-                gizmos.line_2d(a, b, color);
+                lines.push(a, b, color);
             }
             previous = screen;
         }

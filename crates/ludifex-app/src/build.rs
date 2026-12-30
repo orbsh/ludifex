@@ -17,7 +17,6 @@
 
 use std::f32::consts::{PI, TAU};
 
-use bevy::camera::visibility::RenderLayers;
 use bevy::input::mouse::MouseMotion;
 use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
@@ -30,6 +29,7 @@ use ludifex_world::{Command, HeightMap, SculptMode, apply};
 
 use crate::FollowCamera;
 use crate::lowpoly::FlatMesh;
+use crate::screen_lines::ScreenLines;
 use crate::viewport_frame::{ViewportFrame, ray_from_screen, world_to_frame_screen};
 
 pub(crate) const UNIT_STEP: f32 = 1.0;
@@ -756,7 +756,7 @@ impl Plugin for LudifexBuildPlugin {
         app.init_resource::<BuildState>()
             .init_resource::<BuildDrag>()
             .insert_resource(BuildLineStyle::from_env())
-            .add_systems(Startup, (spawn_build_visuals, spawn_build_overlay_camera))
+            .add_systems(Startup, spawn_build_visuals)
             .add_systems(
                 Update,
                 (
@@ -767,7 +767,7 @@ impl Plugin for LudifexBuildPlugin {
                     sync_build_handles,
                     sync_build_ui,
                     sync_terrain_armed,
-                    draw_build_gizmos,
+                    draw_build_lines,
                 )
                     .chain(),
             );
@@ -1648,28 +1648,6 @@ fn foundation_handle_positions(
     ))
 }
 
-/// Overlay camera above the UI camera: 2D gizmos in render layer 7 draw at
-/// final window resolution, so lines are true 1-screen-pixel strokes instead
-/// of geometry rasterised into the 1280x720 offscreen viewport.
-fn spawn_build_overlay_camera(
-    mut commands: Commands,
-    style: Res<BuildLineStyle>,
-    mut store: ResMut<GizmoConfigStore>,
-) {
-    commands.spawn((
-        Camera2d,
-        Camera {
-            order: 2,
-            clear_color: ClearColorConfig::None,
-            ..default()
-        },
-        RenderLayers::layer(7),
-    ));
-    let (config, _) = store.config_mut::<DefaultGizmoConfigGroup>();
-    config.line.width = style.pixel_width;
-    config.render_layers = RenderLayers::layer(7);
-}
-
 fn sync_build_meshes(
     state: Res<BuildState>,
     world: Res<LudifexWorld>,
@@ -1700,27 +1678,23 @@ fn sync_build_meshes(
     }
 }
 
-/// Draws all build wire visuals as final-resolution 2D gizmo lines.
-fn draw_build_gizmos(
+/// Projects build wire segments to screen space and queues them for the
+/// 1-pixel UI line overlay.
+fn draw_build_lines(
     state: Res<BuildState>,
     world: Res<LudifexWorld>,
     style: Res<BuildLineStyle>,
     frame: Res<ViewportFrame>,
-    windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
-    mut gizmos: Gizmos,
+    mut lines: ResMut<ScreenLines>,
 ) {
     let Some(map) = world.0.heightmap() else {
-        return;
-    };
-    let Some(window) = windows.iter().next() else {
         return;
     };
     let Some((camera, camera_transform)) = cameras.iter().next() else {
         return;
     };
-    let half = Vec2::new(window.width() * 0.5, window.height() * 0.5);
-    let to_camera = |screen: Vec2| Vec2::new(screen.x - half.x, half.y - screen.y);
+    lines.thickness = style.pixel_width;
     let mut segments = LineSegments::default();
     for plan in &state.walls {
         build_wall_wire(&mut segments, plan, map);
@@ -1745,7 +1719,7 @@ fn draw_build_gizmos(
         ) else {
             continue;
         };
-        gizmos.line_2d(to_camera(screen_a), to_camera(screen_b), style.color);
+        lines.push(screen_a, screen_b, style.color);
     }
 }
 
