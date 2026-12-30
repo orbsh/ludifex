@@ -50,6 +50,7 @@ pub(crate) enum BuildMode {
     Radial,
     Wall,
     House,
+    Select,
     Terrain,
 }
 
@@ -57,6 +58,15 @@ pub(crate) enum BuildMode {
 pub(crate) enum BuildCategory {
     Wall,
     House,
+    Select,
+}
+
+/// Ground-plane box (normal = ground normal, projected onto terrain).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct GroundBox {
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub ground_y: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -152,6 +162,10 @@ pub(crate) struct BuildState {
     pub selected_house: Option<usize>,
     pub terrain: Option<TerrainEdit>,
     pub shape: FoundationShape,
+    /// Ground-plane box drag result (base ground tool).
+    pub ground_box: Option<GroundBox>,
+    /// Ground point under the pointer while a ground tool is active.
+    pub cursor_ground: Option<[f32; 2]>,
     pub revision: u64,
 }
 
@@ -194,7 +208,27 @@ impl BuildState {
                 self.selected_wall = None;
                 self.mode = BuildMode::House;
             }
+            BuildCategory::Select => {
+                self.selected_wall = None;
+                self.selected_house = None;
+                self.mode = BuildMode::Select;
+            }
         }
+        self.touch();
+    }
+
+    /// Leave build/terrain mode completely (B toggle / Esc). Plan geometry is
+    /// kept and stays re-enterable.
+    pub(crate) fn exit_mode(&mut self) {
+        if self.mode == BuildMode::Idle {
+            return;
+        }
+        self.mode = BuildMode::Idle;
+        self.selected_wall = None;
+        self.selected_house = None;
+        self.terrain = None;
+        self.ground_box = None;
+        self.cursor_ground = None;
         self.touch();
     }
 
@@ -225,6 +259,11 @@ impl BuildState {
                 if self.terrain.is_some() {
                     self.terrain = None;
                 } else {
+                    self.mode = BuildMode::Idle;
+                }
+            }
+            BuildMode::Select => {
+                if self.ground_box.take().is_none() {
                     self.mode = BuildMode::Idle;
                 }
             }
@@ -568,6 +607,8 @@ impl BuildState {
 enum DragKind {
     TerrainHandle,
     CurveHandle,
+    GroundBox,
+    FoundationDraw,
     FoundationMove,
     FoundationSquash,
     FoundationRotate,
@@ -577,6 +618,7 @@ enum DragKind {
 struct BuildDrag {
     kind: Option<DragKind>,
     grab_offset: [f32; 2],
+    ground_y: f32,
     accum_x: f32,
     accum_y: f32,
 }
@@ -585,6 +627,7 @@ impl BuildDrag {
     fn reset(&mut self) {
         self.kind = None;
         self.grab_offset = [0.0; 2];
+        self.ground_y = 0.0;
         self.accum_x = 0.0;
         self.accum_y = 0.0;
     }
@@ -610,6 +653,9 @@ struct BuildPromptText;
 
 #[derive(Component)]
 struct BuildRadialRoot;
+
+#[derive(Component)]
+struct BuildBannerText;
 
 #[derive(Resource)]
 struct BuildVisuals {
@@ -735,14 +781,18 @@ fn spawn_build_visuals(
             position_type: PositionType::Absolute,
             left: px(0),
             top: px(0),
-            width: px(RADIAL_W * 2.0 + RADIAL_GAP),
+            width: px(RADIAL_W * 3.0 + RADIAL_GAP * 2.0),
             height: px(RADIAL_H),
             column_gap: px(RADIAL_GAP),
             ..default()
         },
         GlobalZIndex(70),
         Visibility::Hidden,
-        children![radial_button("1  City Wall"), radial_button("2  House"),],
+        children![
+            radial_button("1  City Wall"),
+            radial_button("2  House"),
+            radial_button("3  Select"),
+        ],
     ));
     commands.spawn((
         Node {
@@ -762,6 +812,26 @@ fn spawn_build_visuals(
                 ..default()
             },
             TextColor(Color::srgb(0.94, 0.97, 1.0)),
+        )],
+    ));
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            right: px(0),
+            top: px(16),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        GlobalZIndex(70),
+        children![(
+            BuildBannerText,
+            Text::new(""),
+            TextFont {
+                font_size: FontSize::Px(15.0),
+                ..default()
+            },
+            TextColor(Color::srgb(1.0, 0.88, 0.45)),
         )],
     ));
 
@@ -801,8 +871,8 @@ fn radial_button(label: &str) -> impl Bundle {
     )
 }
 
-fn radial_button_rects(window: Vec2) -> [(Rect, BuildCategory); 2] {
-    let total = RADIAL_W * 2.0 + RADIAL_GAP;
+fn radial_button_rects(window: Vec2) -> [(Rect, BuildCategory); 3] {
+    let total = RADIAL_W * 3.0 + RADIAL_GAP * 2.0;
     let left = window.x * 0.5 - total * 0.5;
     let top = window.y * 0.5 - RADIAL_H * 0.5 - RADIAL_TOP_OFFSET;
     [
@@ -816,9 +886,16 @@ fn radial_button_rects(window: Vec2) -> [(Rect, BuildCategory); 2] {
         (
             Rect::from_corners(
                 Vec2::new(left + RADIAL_W + RADIAL_GAP, top),
-                Vec2::new(left + total, top + RADIAL_H),
+                Vec2::new(left + RADIAL_W * 2.0 + RADIAL_GAP, top + RADIAL_H),
             ),
             BuildCategory::House,
+        ),
+        (
+            Rect::from_corners(
+                Vec2::new(left + (RADIAL_W + RADIAL_GAP) * 2.0, top),
+                Vec2::new(left + total, top + RADIAL_H),
+            ),
+            BuildCategory::Select,
         ),
     ]
 }
@@ -840,8 +917,10 @@ fn build_hotkeys(
     if keys.just_pressed(KeyCode::KeyB) {
         if ctrl {
             state.toggle_terrain();
-        } else {
+        } else if state.mode == BuildMode::Idle {
             state.open_radial();
+        } else {
+            state.exit_mode();
         }
         drag.reset();
         return;
@@ -853,6 +932,9 @@ fn build_hotkeys(
                 drag.reset();
             } else if keys.just_pressed(KeyCode::Digit2) || keys.just_pressed(KeyCode::Numpad2) {
                 state.choose_category(BuildCategory::House);
+                drag.reset();
+            } else if keys.just_pressed(KeyCode::Digit3) || keys.just_pressed(KeyCode::Numpad3) {
+                state.choose_category(BuildCategory::Select);
                 drag.reset();
             }
         }
@@ -880,7 +962,7 @@ fn build_hotkeys(
         drag.reset_accumulators();
     }
     if keys.just_pressed(KeyCode::Escape) {
-        state.cancel_or_exit();
+        state.exit_mode();
         drag.reset();
     }
     if keys.just_pressed(KeyCode::Delete) || keys.just_pressed(KeyCode::Backspace) {
@@ -916,6 +998,21 @@ fn ground_point(
         .heightmap()?
         .raycast(origin.to_array(), direction.to_array(), 400.0)?;
     Some([hit[0], hit[2]])
+}
+
+fn plane_ground_point(
+    frame: &ViewportFrame,
+    cameras: &Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
+    cursor: Vec2,
+    plane_y: f32,
+) -> Option<[f32; 2]> {
+    let (camera, transform) = cameras.iter().next()?;
+    let (origin, direction) = ray_from_screen(frame, camera, transform, cursor)?;
+    if direction.y.abs() < 1e-5 {
+        return None;
+    }
+    let t = (plane_y - origin.y) / direction.y;
+    (t > 0.0).then_some([origin.x + direction.x * t, origin.z + direction.z * t])
 }
 
 fn project_point(
@@ -964,6 +1061,19 @@ fn build_pointer(
     };
     let window_size = Vec2::new(window.width(), window.height());
     let cursor = window.cursor_position();
+    let cursor_ground = cursor.and_then(|c| ground_point(&frames, &cameras, &world.0, c));
+    let hover = if matches!(
+        state.mode,
+        BuildMode::Wall | BuildMode::House | BuildMode::Select
+    ) {
+        cursor_ground
+    } else {
+        None
+    };
+    if state.cursor_ground != hover {
+        state.cursor_ground = hover;
+        state.touch();
+    }
 
     match state.mode {
         BuildMode::Idle => {}
@@ -977,6 +1087,49 @@ fn build_pointer(
                         drag.reset();
                         break;
                     }
+                }
+            }
+        }
+        BuildMode::Select => {
+            if buttons.just_pressed(MouseButton::Left)
+                && let Some(point) = cursor_ground
+            {
+                let ground_y = world
+                    .0
+                    .heightmap()
+                    .map(|map| map.height_at(point[0], point[1]))
+                    .unwrap_or(0.0);
+                drag.begin(DragKind::GroundBox);
+                drag.grab_offset = point;
+                drag.ground_y = ground_y;
+                state.ground_box = Some(GroundBox {
+                    start: point,
+                    end: point,
+                    ground_y,
+                });
+                state.touch();
+            }
+            if buttons.just_pressed(MouseButton::Right) {
+                state.cancel_or_exit();
+                drag.reset();
+            }
+            if buttons.just_released(MouseButton::Left) {
+                drag.end();
+            }
+            if drag.kind == Some(DragKind::GroundBox)
+                && buttons.pressed(MouseButton::Left)
+                && let Some(cursor) = cursor
+                && let Some(end) = plane_ground_point(&frames, &cameras, cursor, drag.ground_y)
+            {
+                let mut changed = false;
+                if let Some(box_state) = state.ground_box.as_mut()
+                    && box_state.end != end
+                {
+                    box_state.end = end;
+                    changed = true;
+                }
+                if changed {
+                    state.touch();
                 }
             }
         }
@@ -1067,8 +1220,7 @@ fn build_pointer(
         }
         BuildMode::Wall => {
             if buttons.just_pressed(MouseButton::Left)
-                && let Some(point) =
-                    cursor.and_then(|c| ground_point(&frames, &cameras, &world.0, c))
+                && let Some(point) = cursor_ground
             {
                 let added = state.select_or_start_wall(point);
                 drag.reset_accumulators();
@@ -1181,21 +1333,53 @@ fn build_pointer(
                         .and_then(|index| state.houses.get(index))
                         .is_some_and(|house| house.stage == 0)
                     {
+                        let ground_y = world
+                            .0
+                            .heightmap()
+                            .map(|map| map.height_at(point[0], point[1]))
+                            .unwrap_or(0.0);
                         state.add_foundation(point);
-                        drag.begin(DragKind::FoundationMove);
-                        drag.grab_offset = [0.0, 0.0];
+                        drag.begin(DragKind::FoundationDraw);
+                        drag.grab_offset = point;
+                        drag.ground_y = ground_y;
                     } else if state.selected_house.is_none() {
                         state.houses.push(HousePlan::new());
                         let index = state.houses.len() - 1;
                         state.selected_house = Some(index);
                         state.mode = BuildMode::House;
+                        let ground_y = world
+                            .0
+                            .heightmap()
+                            .map(|map| map.height_at(point[0], point[1]))
+                            .unwrap_or(0.0);
                         state.add_foundation(point);
-                        drag.begin(DragKind::FoundationMove);
-                        drag.grab_offset = [0.0, 0.0];
+                        drag.begin(DragKind::FoundationDraw);
+                        drag.grab_offset = point;
+                        drag.ground_y = ground_y;
                     }
                 }
             }
             if buttons.just_released(MouseButton::Left) {
+                if drag.kind == Some(DragKind::FoundationDraw) {
+                    let changed = {
+                        if let Some((house_index, foundation_index)) = state.selected_foundation()
+                            && let Some(foundation) = state
+                                .houses
+                                .get_mut(house_index)
+                                .and_then(|house| house.foundations.get_mut(foundation_index))
+                            && foundation.half[0] <= 0.3
+                            && foundation.half[1] <= 0.3
+                        {
+                            foundation.half = [FOUNDATION_HALF, FOUNDATION_HALF];
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if changed {
+                        state.touch();
+                    }
+                }
                 drag.end();
             }
             if buttons.just_pressed(MouseButton::Right) {
@@ -1204,6 +1388,44 @@ fn build_pointer(
             }
             if buttons.pressed(MouseButton::Left) {
                 match drag.kind {
+                    Some(DragKind::FoundationDraw) => {
+                        if let Some(cursor) = cursor
+                            && let Some(end) =
+                                plane_ground_point(&frames, &cameras, cursor, drag.ground_y)
+                        {
+                            let start = drag.grab_offset;
+                            let min_x = start[0].min(end[0]);
+                            let max_x = start[0].max(end[0]);
+                            let min_z = start[1].min(end[1]);
+                            let max_z = start[1].max(end[1]);
+                            let changed = {
+                                let Some((house_index, foundation_index)) =
+                                    state.selected_foundation()
+                                else {
+                                    return;
+                                };
+                                if let Some(foundation) = state
+                                    .houses
+                                    .get_mut(house_index)
+                                    .and_then(|house| house.foundations.get_mut(foundation_index))
+                                {
+                                    foundation.center =
+                                        [(min_x + max_x) * 0.5, (min_z + max_z) * 0.5];
+                                    foundation.half = [
+                                        ((max_x - min_x) * 0.5).max(0.25),
+                                        ((max_z - min_z) * 0.5).max(0.25),
+                                    ];
+                                    foundation.rotation = 0.0;
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if changed {
+                                state.touch();
+                            }
+                        }
+                    }
                     Some(DragKind::FoundationMove) => {
                         if let Some(point) =
                             cursor.and_then(|c| ground_point(&frames, &cameras, &world.0, c))
@@ -1371,6 +1593,13 @@ fn sync_build_meshes(
     for plan in &state.houses {
         build_house_wire(&mut lines, plan, map);
     }
+    build_ground_box_wire(&mut lines, state.ground_box, map);
+    if matches!(
+        state.mode,
+        BuildMode::Wall | BuildMode::House | BuildMode::Select
+    ) {
+        build_cursor_ring(&mut lines, state.cursor_ground, map);
+    }
     let mut overlay = FlatMesh::default();
     if let Some(selection) = &state.terrain {
         build_influence_ring(&mut overlay, selection, map);
@@ -1453,19 +1682,24 @@ fn sync_build_handles(
 fn sync_build_ui(
     state: Res<BuildState>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut prompt: Query<&mut Text, With<BuildPromptText>>,
+    mut prompt: Query<&mut Text, (With<BuildPromptText>, Without<BuildBannerText>)>,
+    mut banner: Query<&mut Text, With<BuildBannerText>>,
     mut radial: Query<(&mut Node, &mut Visibility), With<BuildRadialRoot>>,
 ) {
     let text = prompt_text(&state);
     for mut prompt in &mut prompt {
         **prompt = text.clone();
     }
+    let banner_text = mode_banner(&state);
+    for mut banner in &mut banner {
+        **banner = banner_text.clone();
+    }
     let window = windows
         .iter()
         .next()
         .map(|window| Vec2::new(window.width(), window.height()))
         .unwrap_or(Vec2::new(1280.0, 720.0));
-    let total = RADIAL_W * 2.0 + RADIAL_GAP;
+    let total = RADIAL_W * 3.0 + RADIAL_GAP * 2.0;
     for (mut node, mut visibility) in &mut radial {
         *visibility = if state.mode == BuildMode::Radial {
             Visibility::Inherited
@@ -1480,7 +1714,19 @@ fn sync_build_ui(
 fn prompt_text(state: &BuildState) -> String {
     match state.mode {
         BuildMode::Idle => "B build   Ctrl-B terrain edit".to_string(),
-        BuildMode::Radial => "Build: 1 City Wall  2 House   (click or 1/2, Esc close)".to_string(),
+        BuildMode::Radial => {
+            "Build: 1 City Wall  2 House  3 Select   (click or 1/2/3, Esc exit)".to_string()
+        }
+        BuildMode::Select => match state.ground_box {
+            None => "Ground select: drag a box on the ground (plane normal = ground normal, projected onto terrain)  Esc exit".to_string(),
+            Some(box_state) => format!(
+                "Ground box: x {:.1}..{:.1}  z {:.1}..{:.1}   drag again to redraw  Esc exit",
+                box_state.start[0].min(box_state.end[0]),
+                box_state.start[0].max(box_state.end[0]),
+                box_state.start[1].min(box_state.end[1]),
+                box_state.start[1].max(box_state.end[1]),
+            ),
+        },
         BuildMode::Terrain => match state.terrain {
             None => "Terrain edit: click ground to pick a vertex  (Esc exit)".to_string(),
             Some(selection) => format!(
@@ -1490,7 +1736,7 @@ fn prompt_text(state: &BuildState) -> String {
         },
         BuildMode::Wall => match state.selected_wall.and_then(|index| state.walls.get(index)) {
             Some(wall) if wall.stage == 0 => format!(
-                "City Wall stage 1 curve: click ground adds control point, hold-drag sets curve handle ({} points)  Enter finish  Backspace undo  Esc deselect",
+                "City Wall stage 1 curve: click ground adds control point, hold-drag sets curve handle ({} points)  Enter finish  Backspace undo  Esc exit",
                 wall.route.len()
             ),
             Some(wall) if wall.stage == 1 => format!(
@@ -1519,6 +1765,17 @@ fn prompt_text(state: &BuildState) -> String {
             Some(_) => "House hollow frame done  Del undo stage  Esc deselect".to_string(),
             None => "House: click a foundation to resume or click ground to start  Esc exit".to_string(),
         },
+    }
+}
+
+fn mode_banner(state: &BuildState) -> String {
+    match state.mode {
+        BuildMode::Idle => String::new(),
+        BuildMode::Radial => "BUILD MODE · pick a category (Esc exit)".to_string(),
+        BuildMode::Wall => "BUILD MODE · CITY WALL — Esc/B exit".to_string(),
+        BuildMode::House => "BUILD MODE · HOUSE — Esc/B exit".to_string(),
+        BuildMode::Select => "BUILD MODE · GROUND SELECT — Esc/B exit".to_string(),
+        BuildMode::Terrain => "TERRAIN EDIT MODE — Ctrl-B/Esc exit".to_string(),
     }
 }
 
@@ -1882,6 +2139,56 @@ fn push_box_edge(mesh: &mut FlatMesh, a: Vec3, b: Vec3, width: f32) {
     }
 }
 
+fn build_ground_box_wire(mesh: &mut FlatMesh, box_state: Option<GroundBox>, map: &HeightMap) {
+    let Some(box_state) = box_state else {
+        return;
+    };
+    let min_x = box_state.start[0].min(box_state.end[0]);
+    let max_x = box_state.start[0].max(box_state.end[0]);
+    let min_z = box_state.start[1].min(box_state.end[1]);
+    let max_z = box_state.start[1].max(box_state.end[1]);
+    if max_x - min_x < 0.05 && max_z - min_z < 0.05 {
+        return;
+    }
+    let corners = [
+        [min_x, min_z],
+        [max_x, min_z],
+        [max_x, max_z],
+        [min_x, max_z],
+    ];
+    for index in 0..4 {
+        let a = corners[index];
+        let b = corners[(index + 1) % 4];
+        push_ground_ribbon(mesh, a, b, 0.14, 0.22, map);
+    }
+}
+
+fn build_cursor_ring(mesh: &mut FlatMesh, cursor: Option<[f32; 2]>, map: &HeightMap) {
+    let Some(center) = cursor else {
+        return;
+    };
+    let segments = 24;
+    let radius = 0.38;
+    let half_width = 0.035;
+    let point = |angle: f32, r: f32| -> Vec3 {
+        let x = center[0] + angle.cos() * r;
+        let z = center[1] + angle.sin() * r;
+        Vec3::new(x, map.height_at(x, z) + 0.16, z)
+    };
+    for index in 0..segments {
+        let a0 = index as f32 / segments as f32 * TAU;
+        let a1 = (index + 1) as f32 / segments as f32 * TAU;
+        quad(
+            mesh,
+            point(a0, radius - half_width),
+            point(a0, radius + half_width),
+            point(a1, radius + half_width),
+            point(a1, radius - half_width),
+            Vec3::Y,
+        );
+    }
+}
+
 fn build_influence_ring(mesh: &mut FlatMesh, selection: &TerrainEdit, map: &HeightMap) {
     let segments = 64;
     let radius = selection.radius as f32;
@@ -2058,6 +2365,32 @@ mod tests {
         state.confirm_stage();
         state.step_wall_dimensions(1, 0);
         assert_eq!(state.walls[0].thickness, DEFAULT_THICKNESS + 1.0);
+    }
+
+    #[test]
+    fn exit_mode_leaves_build_completely_and_select_mode_has_a_ground_box() {
+        let mut state = wall_state();
+        state.select_or_start_wall([0.0, 0.0]);
+        state.select_or_start_wall([4.0, 0.0]);
+        assert_eq!(state.mode, BuildMode::Wall);
+        state.exit_mode();
+        assert_eq!(state.mode, BuildMode::Idle);
+        assert!(state.selected_wall.is_none());
+        assert_eq!(state.walls.len(), 1, "plan geometry is kept for re-entry");
+
+        state.open_radial();
+        state.choose_category(BuildCategory::Select);
+        assert_eq!(state.mode, BuildMode::Select);
+        state.ground_box = Some(GroundBox {
+            start: [1.0, 2.0],
+            end: [5.0, 6.0],
+            ground_y: 0.0,
+        });
+        state.cancel_or_exit();
+        assert!(state.ground_box.is_none());
+        assert_eq!(state.mode, BuildMode::Select);
+        state.cancel_or_exit();
+        assert_eq!(state.mode, BuildMode::Idle);
     }
 
     #[test]

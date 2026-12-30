@@ -421,6 +421,25 @@ fn register_parts(
         .collect()
 }
 
+/// Thin selection ring projected on the ground (Blender/Tiny Glade style, not
+/// a filled disk).
+fn selection_ring_mesh() -> BevyMesh {
+    let mut mesh = lowpoly::FlatMesh::default();
+    let segments = 48;
+    let inner = 0.58;
+    let outer = 0.64;
+    for index in 0..segments {
+        let a0 = index as f32 / segments as f32 * std::f32::consts::TAU;
+        let a1 = (index + 1) as f32 / segments as f32 * std::f32::consts::TAU;
+        let p =
+            |angle: f32, radius: f32| Vec3::new(angle.cos() * radius, 0.0, angle.sin() * radius);
+        let (a, b, c, d) = (p(a0, inner), p(a0, outer), p(a1, outer), p(a1, inner));
+        mesh.triangle(a, b, c, Vec3::Y);
+        mesh.triangle(a, c, d, Vec3::Y);
+    }
+    mesh.into_bevy()
+}
+
 /// The protagonist loads the rigged CC0 glTF mannequin; companions use the
 /// algorithm-generated humanoid; the comparison character "Ash" uses the
 /// algorithm-generated wooden mannequin. Every character gets a selection disk.
@@ -432,7 +451,7 @@ fn spawn_characters(
     spawns: &[CharacterSpawn],
     face_budget: Option<usize>,
 ) {
-    let ring_mesh = meshes.add(Cylinder::new(0.62, 0.04));
+    let ring_mesh = meshes.add(selection_ring_mesh());
     let ring_material = materials.add(StandardMaterial {
         base_color: Color::srgb(1.0, 0.86, 0.28),
         emissive: Color::srgb(1.0, 0.72, 0.12).into(),
@@ -485,7 +504,7 @@ fn spawn_characters(
                     SelectionRing { id: spawn.id },
                     Mesh3d(ring_mesh.clone()),
                     MeshMaterial3d(ring_material.clone()),
-                    Transform::from_xyz(0.0, 0.04, 0.0),
+                    Transform::from_xyz(0.0, 0.05, 0.0),
                     Visibility::Hidden,
                 ));
                 if spawn.model == CharacterModel::MannequinGlb {

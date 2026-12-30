@@ -1191,7 +1191,7 @@ fn keyboard_and_mouse_drive_the_player() {
 }
 
 #[test]
-fn vertical_look_follows_the_mouse_and_invert_y_flips_it() {
+fn vertical_look_responds_and_invert_y_flips_the_sign() {
     let mut app = App::new();
     app.add_plugins(LudifexPlugin::new(TestBackend));
     app.insert_resource(ButtonInput::<KeyCode>::default());
@@ -1201,7 +1201,7 @@ fn vertical_look_follows_the_mouse_and_invert_y_flips_it() {
     app.update();
     assert!(
         (app.world().resource::<PlayerInput>().look_delta[1] - 0.1).abs() < 1e-4,
-        "natural look: mouse down looks down (+pitch), got {:?}",
+        "natural look: positive delta.y raises the view (+pitch), got {:?}",
         app.world().resource::<PlayerInput>().look_delta
     );
     app.world_mut().resource_mut::<LudifexCamera>().invert_y = true;
@@ -1211,7 +1211,7 @@ fn vertical_look_follows_the_mouse_and_invert_y_flips_it() {
     app.update();
     assert!(
         (app.world().resource::<PlayerInput>().look_delta[1] + 0.1).abs() < 1e-4,
-        "invert_y: mouse down looks up (-pitch), got {:?}",
+        "invert_y flips the vertical look sign, got {:?}",
         app.world().resource::<PlayerInput>().look_delta
     );
 }
