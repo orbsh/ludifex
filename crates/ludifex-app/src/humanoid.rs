@@ -387,6 +387,42 @@ const HUMANS: [CreatureSpec; 4] = [
     },
 ];
 
+/// Skirted human variant: the same symmetric humanoid plus a flared,
+/// slightly pleated skirt (no gender distinction yet, just a skirted person).
+pub(crate) fn generate_skirted(look: u64, budget: Option<usize>) -> GeneratedModel {
+    let mut model = generate_humanoid(look, budget);
+    let mut skirt = crate::lowpoly::FlatMesh::default();
+    let segments = 16usize;
+    // (height, radius) profile from waist to hem around the knees.
+    let rings = [(1.0f32, 0.175f32), (0.78, 0.25), (0.46, 0.36)];
+    for pair in rings.windows(2) {
+        let (y0, r0) = pair[0];
+        let (y1, r1) = pair[1];
+        for index in 0..segments {
+            let a0 = index as f32 / segments as f32 * std::f32::consts::TAU;
+            let a1 = (index + 1) as f32 / segments as f32 * std::f32::consts::TAU;
+            let (s0, c0) = a0.sin_cos();
+            let (s1, c1) = a1.sin_cos();
+            // Alternate hem radius for light pleating.
+            let pleat0 = if index % 2 == 0 { 1.06 } else { 0.94 };
+            let pleat1 = if (index + 1) % 2 == 0 { 1.06 } else { 0.94 };
+            let top0 = Vec3::new(c0 * r0, y0, s0 * r0);
+            let top1 = Vec3::new(c1 * r0, y0, s1 * r0);
+            let hem1 = Vec3::new(c1 * r1 * pleat1, y1, s1 * r1 * pleat1);
+            let hem0 = Vec3::new(c0 * r1 * pleat0, y1, s0 * r1 * pleat0);
+            let hint = Vec3::new(c0 + c1, 0.0, s0 + s1);
+            skirt.triangle(top0, top1, hem1, hint);
+            skirt.triangle(top0, hem1, hem0, hint);
+        }
+    }
+    model.parts.push(creature::ModelPart {
+        mesh: skirt.into_bevy(),
+        color: Color::srgb(0.56, 0.21, 0.28),
+        roughness: 0.9,
+    });
+    model
+}
+
 /// Builds one symmetric ordinary human; `look` selects the colour palette,
 /// `budget` overrides the triangle target (default 5,000, higher = smoother).
 pub(crate) fn generate_humanoid(look: u64, budget: Option<usize>) -> GeneratedModel {

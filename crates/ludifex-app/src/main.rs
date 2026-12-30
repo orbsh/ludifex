@@ -68,6 +68,7 @@ struct PlantAsset {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub(crate) enum CharacterModel {
     /// Downloaded CC0 rigged wooden mannequin GLB (protagonist during dev).
     MannequinGlb,
@@ -77,6 +78,8 @@ pub(crate) enum CharacterModel {
     WoodenMannequin,
     /// Algorithm-generated quadruped deer (same spec generator as the models).
     Deer,
+    /// Humanoid with a flared skirt (female stand-in until gender exists).
+    Skirted,
 }
 
 pub(crate) struct CharacterSpawn {
@@ -171,53 +174,84 @@ fn setup_scene(
     visibility.radius_chunks = 16;
     visibility.max_distance = 1024.0;
     let map = HeightMap::dev(seed.0);
-    let spawn_x = 64.0f32;
-    let spawn_z = 104.0f32;
+    let center_x = 64.0f32;
+    let center_z = 64.0f32;
+    let clearing_radius = 13.0f32;
+    let fence_radius = 10.0f32;
+    let mut map = map;
+    flatten_clearing(&mut map, [center_x, center_z], clearing_radius);
+    let fence_handle = meshes.add(build_fence_ring(
+        &map,
+        [center_x, center_z],
+        fence_radius,
+        36,
+    ));
+    let spawn_x = center_x;
+    let spawn_z = center_z;
     let spawn_y = map.height_at(spawn_x, spawn_z) + 1.7;
-    let vegetation = map.scatter_vegetation();
-    let companion_specs = [(56.0f32, 98.0f32), (72.0, 99.0), (68.0, 111.0)];
-    let mut spawn_list = vec![CharacterSpawn {
-        id: 0,
-        name: "Hero",
-        protagonist: true,
-        model: CharacterModel::MannequinGlb,
-        position: [spawn_x, map.height_at(spawn_x, spawn_z), spawn_z],
-        yaw: 0.0,
-        can_fly: true,
-    }];
-    for (index, (x, z)) in companion_specs.into_iter().enumerate() {
-        spawn_list.push(CharacterSpawn {
-            id: (index + 1) as u32,
-            name: ["Mira", "Bran", "Tess"][index],
+    let vegetation: Vec<_> = map
+        .scatter_vegetation()
+        .into_iter()
+        .filter(|instance| {
+            let dx = instance.position[0] - center_x;
+            let dz = instance.position[2] - center_z;
+            dx * dx + dz * dz > clearing_radius * clearing_radius
+        })
+        .collect();
+    let face_center = |x: f32, z: f32| -> f32 {
+        let dx = center_x - x;
+        let dz = center_z - z;
+        (-dx).atan2(-dz)
+    };
+    let skirt_pos = (center_x + 3.0, center_z - 1.5);
+    let doe_pos = (center_x - 2.6, center_z + 2.2);
+    let buck_pos = (center_x + 2.0, center_z + 3.2);
+    let spawn_list = vec![
+        CharacterSpawn {
+            id: 0,
+            name: "Hero",
+            protagonist: true,
+            model: CharacterModel::MannequinGlb,
+            position: [spawn_x, map.height_at(spawn_x, spawn_z), spawn_z],
+            yaw: 0.0,
+            can_fly: true,
+        },
+        CharacterSpawn {
+            id: 1,
+            name: "Lina",
             protagonist: false,
-            model: CharacterModel::Humanoid,
-            position: [x, map.height_at(x, z), z],
-            yaw: index as f32 * 0.7,
-            can_fly: index == 2,
-        });
-    }
-    // Side-by-side comparison with the protagonist's downloaded mannequin.
-    let (compare_x, compare_z) = (65.6f32, 102.5f32);
-    spawn_list.push(CharacterSpawn {
-        id: 4,
-        name: "Ash",
-        protagonist: false,
-        model: CharacterModel::WoodenMannequin,
-        position: [compare_x, map.height_at(compare_x, compare_z), compare_z],
-        yaw: 0.25,
-        can_fly: false,
-    });
-    // Example animal built from the same data-driven spec generator.
-    let (deer_x, deer_z) = (63.0f32, 102.8f32);
-    spawn_list.push(CharacterSpawn {
-        id: 5,
-        name: "Doe",
-        protagonist: false,
-        model: CharacterModel::Deer,
-        position: [deer_x, map.height_at(deer_x, deer_z), deer_z],
-        yaw: 1.15,
-        can_fly: false,
-    });
+            model: CharacterModel::Skirted,
+            position: [
+                skirt_pos.0,
+                map.height_at(skirt_pos.0, skirt_pos.1),
+                skirt_pos.1,
+            ],
+            yaw: face_center(skirt_pos.0, skirt_pos.1),
+            can_fly: false,
+        },
+        CharacterSpawn {
+            id: 2,
+            name: "Doe",
+            protagonist: false,
+            model: CharacterModel::Deer,
+            position: [doe_pos.0, map.height_at(doe_pos.0, doe_pos.1), doe_pos.1],
+            yaw: 0.6,
+            can_fly: false,
+        },
+        CharacterSpawn {
+            id: 3,
+            name: "Buck",
+            protagonist: false,
+            model: CharacterModel::Deer,
+            position: [
+                buck_pos.0,
+                map.height_at(buck_pos.0, buck_pos.1),
+                buck_pos.1,
+            ],
+            yaw: 2.1,
+            can_fly: false,
+        },
+    ];
     world.0.set_heightmap(map);
 
     characters_resource.characters = spawn_list
@@ -309,6 +343,8 @@ fn setup_scene(
             ..default()
         })
     };
+    let fence_mat = mat(&mut materials, 0.36, 0.25, 0.15);
+    commands.spawn((Mesh3d(fence_handle), MeshMaterial3d(fence_mat)));
     let bark_mat = mat(&mut materials, 0.33, 0.23, 0.14);
     let stem_mat = mat(&mut materials, 0.23, 0.45, 0.20);
     let reed_mat = mat(&mut materials, 0.52, 0.64, 0.26);
@@ -421,6 +457,107 @@ fn register_parts(
         .collect()
 }
 
+/// Flattens a clearing around `center`: fully level inside `radius - 3`, then
+/// smoothly blends back into the surrounding hills up to `radius`.
+fn flatten_clearing(map: &mut HeightMap, center: [f32; 2], radius: f32) {
+    let nodes = map.cells + 1;
+    let flat = map.height_at(center[0], center[1]);
+    let inner = (radius - 3.0).max(0.0);
+    for j in 0..nodes {
+        for i in 0..nodes {
+            let x = i as f32 * map.cell_size;
+            let z = j as f32 * map.cell_size;
+            let dx = x - center[0];
+            let dz = z - center[1];
+            let dist = (dx * dx + dz * dz).sqrt();
+            if dist >= radius {
+                continue;
+            }
+            let blend = if dist <= inner {
+                0.0
+            } else {
+                let u = (dist - inner) / (radius - inner).max(1e-3);
+                u * u * (3.0 - 2.0 * u)
+            };
+            let index = j * nodes + i;
+            map.heights[index] = flat + (map.heights[index] - flat) * blend;
+        }
+    }
+    map.version += 1;
+}
+
+fn push_box(mesh: &mut lowpoly::FlatMesh, center: Vec3, half: Vec3, yaw: f32) {
+    let (sin, cos) = yaw.sin_cos();
+    let rot = |p: Vec3| Vec3::new(p.x * cos + p.z * sin, p.y, -p.x * sin + p.z * cos);
+    let local = [
+        Vec3::new(-half.x, -half.y, -half.z),
+        Vec3::new(half.x, -half.y, -half.z),
+        Vec3::new(half.x, -half.y, half.z),
+        Vec3::new(-half.x, -half.y, half.z),
+        Vec3::new(-half.x, half.y, -half.z),
+        Vec3::new(half.x, half.y, -half.z),
+        Vec3::new(half.x, half.y, half.z),
+        Vec3::new(-half.x, half.y, half.z),
+    ];
+    let p: Vec<Vec3> = local.iter().map(|corner| center + rot(*corner)).collect();
+    let faces: [([usize; 4], Vec3); 6] = [
+        ([0, 1, 5, 4], Vec3::new(0.0, 0.0, -1.0)),
+        ([2, 3, 7, 6], Vec3::new(0.0, 0.0, 1.0)),
+        ([3, 0, 4, 7], Vec3::new(-1.0, 0.0, 0.0)),
+        ([1, 2, 6, 5], Vec3::new(1.0, 0.0, 0.0)),
+        ([4, 5, 6, 7], Vec3::new(0.0, 1.0, 0.0)),
+        ([0, 3, 2, 1], Vec3::new(0.0, -1.0, 0.0)),
+    ];
+    for (quad, normal) in faces {
+        let hint = rot(normal);
+        let a = p[quad[0]];
+        let b = p[quad[1]];
+        let c = p[quad[2]];
+        let d = p[quad[3]];
+        mesh.triangle(a, b, c, hint);
+        mesh.triangle(a, c, d, hint);
+    }
+}
+
+/// Low-poly wooden fence ring: posts plus two rails, follow the terrain.
+fn build_fence_ring(map: &HeightMap, center: [f32; 2], radius: f32, posts: usize) -> BevyMesh {
+    let mut mesh = lowpoly::FlatMesh::default();
+    let point = |angle: f32| -> (f32, f32) {
+        (
+            center[0] + angle.cos() * radius,
+            center[1] + angle.sin() * radius,
+        )
+    };
+    let post_height = 1.3f32;
+    for index in 0..posts {
+        let angle = index as f32 / posts as f32 * std::f32::consts::TAU;
+        let (x, z) = point(angle);
+        let ground = map.height_at(x, z);
+        push_box(
+            &mut mesh,
+            Vec3::new(x, ground + post_height * 0.5, z),
+            Vec3::new(0.09, post_height * 0.5, 0.09),
+            angle,
+        );
+        let next_angle = (index + 1) as f32 / posts as f32 * std::f32::consts::TAU;
+        let (nx, nz) = point(next_angle);
+        let dx = nx - x;
+        let dz = nz - z;
+        let length = (dx * dx + dz * dz).sqrt();
+        let rail_yaw = (-dz).atan2(dx);
+        for rail_height in [0.42f32, 0.82] {
+            let mid_ground = map.height_at((x + nx) * 0.5, (z + nz) * 0.5);
+            push_box(
+                &mut mesh,
+                Vec3::new((x + nx) * 0.5, mid_ground + rail_height, (z + nz) * 0.5),
+                Vec3::new(length * 0.5, 0.06, 0.035),
+                rail_yaw,
+            );
+        }
+    }
+    mesh.into_bevy()
+}
+
 /// Thin selection ring projected on the ground (Blender/Tiny Glade style, not
 /// a filled disk).
 fn selection_ring_mesh() -> BevyMesh {
@@ -485,6 +622,15 @@ fn spawn_characters(
                 meshes,
                 materials,
                 wooden::generate_deer()
+                    .parts
+                    .into_iter()
+                    .map(|part| (part.mesh, part.color, part.roughness))
+                    .collect(),
+            ),
+            CharacterModel::Skirted => register_parts(
+                meshes,
+                materials,
+                humanoid::generate_skirted(spawn.id as u64, face_budget)
                     .parts
                     .into_iter()
                     .map(|part| (part.mesh, part.color, part.roughness))
