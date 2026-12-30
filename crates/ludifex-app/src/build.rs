@@ -6,9 +6,10 @@
 //! `Enter` confirms the current stage, `Esc`/right click deselects, deletion
 //! removes the latest stage (`Shift-Del` deletes all stages).
 //!
-//! - City wall: stage 1 draw the route curve on the ground; stage 2 drag
-//!   left/right for thickness and up/down for height, both locked to 1 寸
-//!   (human-scale game unit: 1 尺 = 12 寸 = 0.30 m, mannequin 1.80 m = 6 尺).
+//! - City wall: stage 1 draw the route curve on the ground; stage 2 scroll
+//!   the wheel up for thickness and move the mouse up/down for height, both
+//!   locked to 1 寸 (human-scale game unit: 1 尺 = 12 寸 = 0.30 m, mannequin
+//!   1.80 m = 6 尺).
 //! - House: stage 1 place square/circle/polygon foundations (move, squash,
 //!   rotate; adjacent foundations share an internal partition that can be
 //!   deleted with `X`); stage 2 drag up/down for the vertical space.
@@ -20,7 +21,7 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::camera::RenderTarget;
 use bevy::image::Image;
-use bevy::input::mouse::MouseMotion;
+use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::light::NotShadowCaster;
 use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
@@ -677,6 +678,7 @@ struct BuildDrag {
     ground_y: f32,
     accum_x: f32,
     accum_y: f32,
+    accum_wheel: f32,
 }
 
 impl BuildDrag {
@@ -686,12 +688,14 @@ impl BuildDrag {
         self.ground_y = 0.0;
         self.accum_x = 0.0;
         self.accum_y = 0.0;
+        self.accum_wheel = 0.0;
     }
 
     fn begin(&mut self, kind: DragKind) {
         self.kind = Some(kind);
         self.accum_x = 0.0;
         self.accum_y = 0.0;
+        self.accum_wheel = 0.0;
     }
 
     fn end(&mut self) {
@@ -701,6 +705,7 @@ impl BuildDrag {
     fn reset_accumulators(&mut self) {
         self.accum_x = 0.0;
         self.accum_y = 0.0;
+        self.accum_wheel = 0.0;
     }
 }
 
@@ -1152,6 +1157,7 @@ fn snap_to_vertex(map: &HeightMap, point: [f32; 2]) -> [f32; 2] {
 fn build_pointer(
     buttons: Res<ButtonInput<MouseButton>>,
     mut motion: MessageReader<MouseMotion>,
+    mut wheel: MessageReader<MouseWheel>,
     windows: Query<&Window, With<PrimaryWindow>>,
     frames: Res<ViewportFrame>,
     cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
@@ -1165,6 +1171,13 @@ fn build_pointer(
     for event in motion.read() {
         mdx += event.delta.x;
         mdy += event.delta.y;
+    }
+    let mut wheel_scroll = 0.0f32;
+    for event in wheel.read() {
+        wheel_scroll += match event.unit {
+            MouseScrollUnit::Line => event.y,
+            MouseScrollUnit::Pixel => event.y / 60.0,
+        };
     }
     if console.open || console.help_open || state.mode == BuildMode::Idle {
         drag.reset();
@@ -1379,14 +1392,14 @@ fn build_pointer(
                 .and_then(|index| state.walls.get(index))
                 .is_some_and(|wall| wall.stage == 1);
             if active && drag.kind.is_none() {
-                drag.accum_x += mdx;
                 drag.accum_y -= mdy;
-                let sx = (drag.accum_x / STEP_PIXELS).trunc() as i32;
+                drag.accum_wheel += wheel_scroll;
                 let sy = (drag.accum_y / STEP_PIXELS).trunc() as i32;
-                if sx != 0 || sy != 0 {
-                    state.step_wall_dimensions(sx, sy);
-                    drag.accum_x -= sx as f32 * STEP_PIXELS;
+                let sw = drag.accum_wheel.trunc() as i32;
+                if sw != 0 || sy != 0 {
+                    state.step_wall_dimensions(sw, sy);
                     drag.accum_y -= sy as f32 * STEP_PIXELS;
+                    drag.accum_wheel -= sw as f32;
                 }
             }
         }
@@ -1997,7 +2010,7 @@ fn prompt_text(state: &BuildState) -> String {
                 if wall.closed { "open" } else { "close" },
             ),
             Some(wall) if wall.stage == 1 => format!(
-                "City Wall stage 2 frame: mouse left/right thickness {}, up/down height {}  volume {:.1} m3  Enter confirm frame  Del undo  Esc deselect",
+                "City Wall stage 2 frame: wheel thickness {}, mouse up/down height {}  volume {:.1} m3  Enter confirm frame  Del undo  Esc deselect",
                 format_length(wall.thickness),
                 format_length(wall.height),
                 wall_volume(wall)
