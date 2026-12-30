@@ -18,6 +18,7 @@
 | [0020](0020-procedural-wooden-mannequin.zh-CN.md) | 算法生成木质人偶与模型来源调研 | Accepted 2026-12-29 |
 | [0021](0021-creature-spec-generator.zh-CN.md) | 数据驱动的生物规格生成器（人偶与动物共用） | Accepted 2026-12-29 |
 | [0022](0022-humanoid-spec-budget.zh-CN.md) | 普通人形并入生物规格生成器并支持三角形预算 | Accepted 2026-12-29 |
+| [0023](0023-parametric-generator-modeling.zh-CN.md) | 参数化生成器建模与分阶段结构化输入 | Accepted 2026-12-30 |
 | [0016](0016-terrain-normals-and-lowpoly-models.zh-CN.md) | 地形绕序修复与程序化低多边体模型 | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.zh-CN.md) | 可拖动、可缩放、可旋转的离屏渲染视口框 | Accepted 2026-12-29 |
 | [0014](0014-zoom-free-viewport-and-hud-polish.zh-CN.md) | 滚轮缩放、自由视口操作与紧凑准星 HUD | Accepted 2026-12-29 |
@@ -25,6 +26,6 @@
 | [0012](0012-rts-click-and-box-selection.zh-CN.md) | RTS 鼠标点选与框选 | Accepted 2026-12-29 |
 | [0011](0011-protagonist-and-camera-locks.zh-CN.md) | 主角模型、RPG/RTS 控制模式与可配置相机锁定 | Accepted 2026-12-29 |
 | [0010](0010-console-help-and-child-extensions.zh-CN.md) | 命令控制台、帮助浮层与 induction 形态子进程逻辑扩展 | Accepted 2026-12-29 |
-| [0009](0009-mesh-terrain-sculpt-and-roaming-camera.zh-CN.md) | 网格高度场地形、对象限定工具集与默认漫游视角 | Accepted 2026-12-28 |
+| [0009](0009-mesh-terrain-sculpt-and-roaming-camera.zh-CN.md) | 网格高度场地形、对象限定工具集与默认漫游视角 | Accepted 2026-12-28（2026-12-30 修订） |
 | [0008](0008-terrain-chunk-names.zh-CN.md) | 地形区块名称 | Accepted 2026-12-28 |
 | [0007](0007-performance-route-chunks-and-procedural-geometry.zh-CN.md) | 区块与程序化几何的性能路线 | Accepted 2026-12-28（Phase 10 已落地） |

@@ -15,6 +15,7 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0020](0020-procedural-wooden-mannequin.md) | Algorithm-generated wooden mannequin and model source findings | Accepted 2026-12-29 |
 | [0021](0021-creature-spec-generator.md) | Data-driven creature spec generator for mannequins and animals | Accepted 2026-12-29 |
 | [0022](0022-humanoid-spec-budget.md) | Humanoid on the creature spec generator with triangle budget | Accepted 2026-12-29 |
+| [0023](0023-parametric-generator-modeling.md) | Parametric generator modeling and staged structured input | Accepted 2026-12-30 |
 | [0017](0017-terrain-visibility.md) | Terrain visibility and triangle tiling: full-map visibility, paired diagonals, fog range | Accepted 2026-12-29 |
 | [0016](0016-terrain-normals-and-lowpoly-models.md) | Terrain winding fix and procedural low-poly models | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.md) | Movable, scalable, rotatable render-to-texture viewport frame | Accepted 2026-12-29 |
@@ -23,6 +24,6 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0012](0012-rts-click-and-box-selection.md) | RTS mouse click selection and box selection | Accepted 2026-12-29 |
 | [0011](0011-protagonist-and-camera-locks.md) | Protagonist model, RPG/RTS control modes and camera locks | Accepted 2026-12-29 |
 | [0010](0010-console-help-and-child-extensions.md) | Command console, help overlay and induction-shaped child logic extensions | Accepted 2026-12-29 |
-| [0009](0009-mesh-terrain-sculpt-and-roaming-camera.md) | Mesh heightfield terrain, object-scoped tools and roaming camera | Accepted 2026-12-28 |
+| [0009](0009-mesh-terrain-sculpt-and-roaming-camera.md) | Mesh heightfield terrain, object-scoped tools and roaming camera | Accepted 2026-12-28 (amended 2026-12-30) |
 | [0008](0008-terrain-chunk-names.md) | Terrain chunk names | Accepted 2026-12-28 |
 | [0007](0007-performance-route-chunks-and-procedural-geometry.md) | Performance route for chunks and procedural geometry | Accepted 2026-12-28 (Phase 10 landed) |

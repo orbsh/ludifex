@@ -2,7 +2,7 @@
 
 > **语言：** [英文（主）](0009-mesh-terrain-sculpt-and-roaming-camera.md) · 中文
 
-**状态：** Accepted（2026-12-28）。
+**状态：** Accepted（2026-12-28），2026-12-30 修订（拖拽雕刻与衰减阶段，ADR-0023）。
 **日期：** 2026-12-28
 
 ## 背景
@@ -14,7 +14,7 @@
 ## 决定
 
 1. **地形是网格高度场，不是体素方块。** `ludifex-world::HeightMap` 存共享网格（默认 `128×128` 格、1 单位/格，分成 8×8 个 16 单位区块），相邻区块网格共享边界高度，无缝拼接。`HeightMap::chunk_mesh` 输出网格三角形，并为每个河道格加一个水面四边形；`to_bevy_mesh_terrain` 补法线与逐顶点颜色。体素区块继续用于方块结构与挖/放测试，不再是默认地图的地形表示。
-2. **地形编辑只走雕刻笔刷。** `SculptMode { Raise, Lower, Smooth, Flatten }` 与 `Command::SculptTerrain { center, radius, strength, mode }` 把笔刷编辑写进 journal，递增 `HeightMap::version`，标记受影响区块为脏，由 bevy 流式与 collider 系统重建网格。`LudifexTool::Sculpt` 是玩法工具变体；`SetVoxel` 仍限定体素区块。bevy 输入映射用 1–4 键选择笔刷模式。
+2. **地形编辑只走雕刻笔刷。** `SculptMode { Raise, Lower, Smooth, Flatten }` 与 `Command::SculptTerrain { center, radius, strength, mode }` 把笔刷编辑写进 journal，递增 `HeightMap::version`，标记受影响区块为脏，由 bevy 流式与 collider 系统重建网格。`LudifexTool::Sculpt` 是玩法工具变体；`SetVoxel` 仍限定体素区块。bevy 输入映射用 1–4 键选择笔刷模式。雕刻交互是拖拽：表面与周围随指针移动连续调整，且是多阶段输入，其中一个阶段设影响的衰减范围（ADR-0023）；`Command::SculptTerrain` 仍是笔划之下的单点笔刷原语。
 3. **默认开发调试地图。** `HeightMap::dev(seed)` 生成起伏丘陵与山体，再推导：
    - **河流**：高度场上的 D8 汇流累积（最陡下坡接收点、累加上游面积、阈值成河）并冲刷河道格；河道水面低于两岸。河流路径依据高程梯度/等高线流动。
    - **湿度**：到河道格的多源 BFS 距离（`1 - 距离/26`）。

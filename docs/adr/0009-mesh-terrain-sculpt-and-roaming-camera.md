@@ -2,7 +2,7 @@
 
 > **Languages:** English (primary) · [中文](0009-mesh-terrain-sculpt-and-roaming-camera.zh-CN.md)
 
-**Status:** Accepted (2026-12-28).
+**Status:** Accepted (2026-12-28), amended 2026-12-30 (drag sculpt with a falloff stage, ADR-0023).
 **Date:** 2026-12-28
 
 ## Context
@@ -14,7 +14,7 @@ The modelling principle requested alongside this change: **different object type
 ## Decision
 
 1. **Terrain is a mesh heightfield, not voxel cubes.** `ludifex-world::HeightMap` stores a shared grid (default `128×128` cells at `1.0` unit, split into `8×8` chunks of `16` units) so neighbouring chunk meshes share boundary heights and meet without cracks. `HeightMap::chunk_mesh` emits grid triangles plus one water quad per river cell; `to_bevy_mesh_terrain` gives them normals and per-vertex vertex colours. Voxel chunks remain for block structures and dig/place tests; they are not the terrain representation of the default map.
-2. **Terrain editing is sculpt-only.** `SculptMode { Raise, Lower, Smooth, Flatten }` and `Command::SculptTerrain { center, radius, strength, mode }` journal brush edits, bump `HeightMap::version`, mark touched chunks dirty and let the bevy streaming/collider systems rebuild their grid meshes. `LudifexTool::Sculpt` is the gameplay tool variant; `SetVoxel` stays scoped to voxel chunks. The bevy input map selects brush modes with keys 1–4.
+2. **Terrain editing is sculpt-only.** `SculptMode { Raise, Lower, Smooth, Flatten }` and `Command::SculptTerrain { center, radius, strength, mode }` journal brush edits, bump `HeightMap::version`, mark touched chunks dirty and let the bevy streaming/collider systems rebuild their grid meshes. `LudifexTool::Sculpt` is the gameplay tool variant; `SetVoxel` stays scoped to voxel chunks. The bevy input map selects brush modes with keys 1–4. The sculpt interaction is a drag: the surface and its neighbourhood follow continuously as the pointer moves, and it is multi-staged with one stage setting the influence falloff range (ADR-0023); `Command::SculptTerrain` remains the single-point brush primitive underneath the stroke.
 3. **Default showcase development map.** `HeightMap::dev(seed)` builds rolling hills and mountain masses, then derives:
    - **Rivers** by D8 flow accumulation on the heightfield (steepest downhill receiver, accumulated upstream area, threshold channel) and carving channel cells; water level per river cell sits below its banks. River paths follow elevation contours/gradients.
    - **Moisture** by multi-source BFS distance to river cells (`1 - distance / 26`).
