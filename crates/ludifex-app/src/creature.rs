@@ -122,10 +122,7 @@ fn sample_radius(radii: &[f32], t: f32) -> f32 {
 
 /// Builds a closed, flat-shaded tube with a data-driven radius curve.
 fn build_tube(bone: &BoneSpec, sides: usize, bands: usize) -> FlatMesh {
-    let mut sides = sides.max(4);
-    if sides % 2 == 1 {
-        sides += 1;
-    }
+    let sides = sides_for(sides as f32, sides);
     let bands = bands.max(1);
     let length = bone.length.max(0.001);
     let mut rings: Vec<(Vec<Vec3>, Vec3)> = Vec::with_capacity(bands + 1);
@@ -241,16 +238,38 @@ fn placement(
     (start, direction.normalize_or_zero())
 }
 
-fn even_sides(value: f32, minimum: usize) -> usize {
-    let mut sides = (value.round() as usize).max(minimum).max(4);
-    if sides % 2 == 1 {
-        sides += 1;
+/// Allowed primitive side counts: powers of two from 4 to 64.
+pub(crate) const SIDE_LADDER: [usize; 5] = [4, 8, 16, 32, 64];
+
+/// Nearest allowed side count on the power-of-two ladder.
+pub(crate) fn ladder_sides(value: f32) -> usize {
+    let value = value.max(SIDE_LADDER[0] as f32);
+    let mut best = SIDE_LADDER[0];
+    let mut best_distance = f32::MAX;
+    for choice in SIDE_LADDER {
+        let distance = (choice as f32 - value).abs();
+        // Ties round up the ladder (6 -> 8, 12 -> 16, 24 -> 32).
+        if distance <= best_distance + 1e-6 {
+            best = choice;
+            best_distance = distance;
+        }
     }
-    sides
+    best
+}
+
+/// Snaps to the side ladder and never drops below `minimum` (invalid base
+/// counts round up to the next allowed side count).
+pub(crate) fn sides_for(value: f32, minimum: usize) -> usize {
+    let floor = SIDE_LADDER
+        .iter()
+        .copied()
+        .find(|choice| *choice >= minimum)
+        .unwrap_or(SIDE_LADDER[SIDE_LADDER.len() - 1]);
+    ladder_sides(value.max(floor as f32)).max(floor)
 }
 
 fn divisions(bone: &BoneSpec, detail: f32) -> (usize, usize) {
-    let sides = even_sides(bone.sides as f32 * detail, bone.sides);
+    let sides = sides_for(bone.sides as f32 * detail, bone.sides);
     let bands = ((bone.bands as f32 * detail).round() as usize).max(bone.bands.max(1));
     (sides, bands)
 }
@@ -436,4 +455,27 @@ pub(crate) fn generate_with_budget(spec: &CreatureSpec, budget: Option<usize>) -
 
 fn add_blob(mesh: &mut FlatMesh, center: Vec3, scale: Vec3) {
     lowpoly::add_blob(mesh, center, scale, 0, 0, 0.0, 0.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn side_ladder_only_allows_powers_of_two_from_four_to_sixty_four() {
+        for value in 1..=80 {
+            for minimum in [4usize, 6, 8, 10, 16, 32, 64] {
+                let sides = sides_for(value as f32, minimum);
+                assert!(
+                    SIDE_LADDER.contains(&sides),
+                    "value {value} minimum {minimum} produced {sides}"
+                );
+                assert!(sides >= minimum);
+            }
+        }
+        assert_eq!(sides_for(6.0, 4), 8);
+        assert_eq!(sides_for(10.0, 8), 8);
+        assert_eq!(sides_for(12.5, 8), 16);
+        assert_eq!(sides_for(200.0, 64), 64);
+    }
 }

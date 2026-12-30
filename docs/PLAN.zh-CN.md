@@ -533,7 +533,7 @@ Commit: `feat(app): algorithm-generated wooden mannequin comparison model`。
 ## Phase 29 —— 数据驱动生物规格生成器（人偶 + 鹿）— 已落地 2026-12-29
 
 - [x] 29.1 新增 `creature.rs`：通用 `CreatureSpec` -> 平面着色对称网格；骨骼携带 parent/attach/offset/direction/length/Catmull-Rom radii/sides/bands/缩放/材质/可选 joint/side Both；成对肢体精确 X 镜像。
-- [x] 29.2 `wooden.rs` 改为数据：改进的人偶（蛋形头、腰/颈/肩/肘/腕/髋/膝/踝关节可见、8 边 4 段肢体、1,376 三角形）；新增 DEER 规格（躯干/颈/头/耳/尾/四条两段腿/蹄，808 三角形）作为 id 5 `Doe` 生成；Ash 对比角色与 GLB Hero 不变。
+- [x] 29.2 `wooden.rs` 改为数据：改进的人偶（蛋形头、腰/颈/肩/肘/腕/髋/膝/踝关节可见、8 边 4 段肢体、1,368 三角形）；新增 DEER 规格（躯干/颈/头/耳/尾/四条两段腿/蹄，832 三角形）作为 id 5 `Doe` 生成；Ash 对比角色与 GLB Hero 不变。
 - [x] 29.3 Gate 全绿（app 13 个测试；人偶/鹿对称、单位平面法线、900–1400 / 650–1000 三角形预算、鹿长度/高度）。
 Gate: `nu scripts/gate.nu` 全绿。
 Commit: `feat(app): data-driven creature spec generator for mannequin and deer`。
