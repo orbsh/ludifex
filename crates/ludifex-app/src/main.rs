@@ -244,7 +244,7 @@ fn setup_scene(
     let spawn_list = vec![
         CharacterSpawn {
             id: 0,
-            name: "Hero 268k",
+            name: "Hero 26.8k",
             protagonist: true,
             model: CharacterModel::MannequinGlb,
             position: [spawn_x, map.height_at(spawn_x, spawn_z), spawn_z],
