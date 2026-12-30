@@ -61,8 +61,8 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             direction: Vec3::Y,
             length: 0.38,
             radii: &[0.082, 0.105, 0.158, 0.165, 0.120],
-            sides: 8,
-            bands: 3,
+            sides: 16,
+            bands: 4,
             width_scale: 1.18,
             depth_scale: 0.72,
             material: 0,
@@ -82,7 +82,7 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             length: 0.06,
             radii: &[0.043, 0.040],
             sides: 8,
-            bands: 1,
+            bands: 2,
             width_scale: 1.0,
             depth_scale: 1.0,
             material: 0,
@@ -102,8 +102,8 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             direction: Vec3::Y,
             length: 0.28,
             radii: &[0.045, 0.080, 0.105, 0.098, 0.060],
-            sides: 8,
-            bands: 2,
+            sides: 16,
+            bands: 4,
             width_scale: 1.0,
             depth_scale: 0.95,
             material: 0,
@@ -120,8 +120,8 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             direction: Vec3::new(0.07, -1.0, 0.0),
             length: 0.27,
             radii: &[0.052, 0.062, 0.060, 0.052],
-            sides: 8,
-            bands: 1,
+            sides: 16,
+            bands: 2,
             width_scale: 1.0,
             depth_scale: 1.0,
             material: 0,
@@ -140,8 +140,8 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             direction: Vec3::new(0.05, -1.0, 0.0),
             length: 0.24,
             radii: &[0.038, 0.048, 0.046, 0.040],
-            sides: 8,
-            bands: 1,
+            sides: 16,
+            bands: 2,
             width_scale: 1.0,
             depth_scale: 1.0,
             material: 0,
@@ -161,7 +161,7 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             length: 0.115,
             radii: &[0.026, 0.038, 0.044, 0.028],
             sides: 8,
-            bands: 1,
+            bands: 2,
             width_scale: 1.0,
             depth_scale: 0.55,
             material: 0,
@@ -181,8 +181,8 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             direction: Vec3::new(0.02, -1.0, 0.0),
             length: 0.39,
             radii: &[0.065, 0.080, 0.078, 0.062],
-            sides: 8,
-            bands: 2,
+            sides: 16,
+            bands: 3,
             width_scale: 1.0,
             depth_scale: 1.0,
             material: 0,
@@ -201,8 +201,8 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             direction: Vec3::new(0.0, -1.0, 0.0),
             length: 0.37,
             radii: &[0.040, 0.056, 0.064, 0.050],
-            sides: 8,
-            bands: 2,
+            sides: 16,
+            bands: 3,
             width_scale: 1.0,
             depth_scale: 1.0,
             material: 0,
@@ -222,7 +222,7 @@ const WOODEN_MANNEQUIN: CreatureSpec = CreatureSpec {
             length: 0.18,
             radii: &[0.040, 0.052, 0.048, 0.030],
             sides: 8,
-            bands: 1,
+            bands: 2,
             width_scale: 1.05,
             depth_scale: 0.90,
             material: 0,
@@ -509,8 +509,19 @@ mod tests {
     #[test]
     fn wooden_mannequin_is_data_driven_symmetric_lowpoly() {
         let model = generate_wooden_mannequin();
+        let tris: usize = model
+            .parts
+            .iter()
+            .map(
+                |part| match part.mesh.attribute(BevyMesh::ATTRIBUTE_POSITION) {
+                    Some(VertexAttributeValues::Float32x3(v)) => v.len() / 3,
+                    _ => 0,
+                },
+            )
+            .sum();
+        eprintln!("WOODEN_TRIS={tris}");
         assert_eq!(model.parts.len(), 2, "wood and walnut parts");
-        let (min, max) = check_model(&model, 900, 1_000);
+        let (min, max) = check_model(&model, 1_600, 2_000);
         assert!((1.75..=1.85).contains(&max.y), "height: {}", max.y);
         assert!(min.y.abs() < 0.03, "feet at ground: {}", min.y);
     }

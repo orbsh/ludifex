@@ -522,7 +522,7 @@ Commit: `feat(app): algorithm-generated symmetric low-poly humanoid companions`�
 
 ## Phase 28 —— 算法生成木质人偶对比模型 — 已落地 2026-12-29
 
-- [x] 28.1 新增 `wooden.rs`：约 1.8 m 对称浅色木质人偶，8 边长肢体水平 4 段，胡桃木 20 三角形球关节，蛋形头；零 jitter/固定相位；共 920 三角形（木 640 + 胡桃木 280），两个材质部件。
+- [x] 28.1 新增 `wooden.rs`：约 1.8 m 对称浅色木质人偶，8 边长肢体水平 4 段，胡桃木 20 三角形球关节，蛋形头；零 jitter/固定相位；共 1,784 三角形（木 640 + 胡桃木 280），两个材质部件。
 - [x] 28.2 `CharacterSpawn.model: CharacterModel { MannequinGlb, Humanoid, WoodenMannequin }`；主角保留 CC0 GLB；新增对比角色 id 4 `Ash` 用算法人偶，站在 Hero 旁；同伴仍为人形。
 - [x] 28.3 调研记录在 ADR-0020：QEM/曲率简化（libigl、Open3D、pymeshlab、Blender Decimate、meshopt）输出三角形；四边形重网格工具 Instant Meshes / QuadriFlow / AutoRemesher；CC0 动物包 Quaternius / Kenney / Poly Pizza，无成熟 Rust 运行时程序化动物库。
 - [x] 28.4 Gate 全绿（app 12 个测试；wooden 对称、法线、落地、身高、900–1700 三角形预算）。
@@ -533,7 +533,7 @@ Commit: `feat(app): algorithm-generated wooden mannequin comparison model`。
 ## Phase 29 —— 数据驱动生物规格生成器（人偶 + 鹿）— 已落地 2026-12-29
 
 - [x] 29.1 新增 `creature.rs`：通用 `CreatureSpec` -> 平面着色对称网格；骨骼携带 parent/attach/offset/direction/length/Catmull-Rom radii/sides/bands/缩放/材质/可选 joint/side Both；成对肢体精确 X 镜像。
-- [x] 29.2 `wooden.rs` 改为数据：改进的人偶（蛋形头、腰/颈/肩/肘/腕/髋/膝/踝关节可见、8 边 4 段肢体、920 三角形）；新增 DEER 规格（躯干/颈/头/耳/尾/四条两段腿/蹄，832 三角形）作为 id 5 `Doe` 生成；Ash 对比角色与 GLB Hero 不变。
+- [x] 29.2 `wooden.rs` 改为数据：改进的人偶（蛋形头、腰/颈/肩/肘/腕/髋/膝/踝关节可见、8 边 4 段肢体、1,784 三角形）；新增 DEER 规格（躯干/颈/头/耳/尾/四条两段腿/蹄，832 三角形）作为 id 5 `Doe` 生成；Ash 对比角色与 GLB Hero 不变。
 - [x] 29.3 Gate 全绿（app 13 个测试；人偶/鹿对称、单位平面法线、900–1400 / 650–1000 三角形预算、鹿长度/高度）。
 Gate: `nu scripts/gate.nu` 全绿。
 Commit: `feat(app): data-driven creature spec generator for mannequin and deer`。

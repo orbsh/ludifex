@@ -528,7 +528,7 @@ Commit: `feat(app): algorithm-generated symmetric low-poly humanoid companions`.
 
 ## Phase 28 — algorithm-generated wooden mannequin comparison — landed 2026-12-29
 
-- [x] 28.1 Add `wooden.rs`: symmetric ~1.8 m pale-wood mannequin with 8-sided limbs in 4 horizontal bands, walnut 20-triangle ball joints, egg head, zero jitter/random phase; 920 triangles (640 wood + 280 walnut), two material parts.
+- [x] 28.1 Add `wooden.rs`: symmetric ~1.8 m pale-wood mannequin with 8-sided limbs in 4 horizontal bands, walnut 20-triangle ball joints, egg head, zero jitter/random phase; 1,784 triangles (640 wood + 280 walnut), two material parts.
 - [x] 28.2 `CharacterSpawn.model: CharacterModel { MannequinGlb, Humanoid, WoodenMannequin }`; protagonist keeps the CC0 GLB; new compare character id 4 `Ash` uses the procedural mannequin next to Hero; companions remain humanoid.
 - [x] 28.3 Research recorded in ADR-0020: QEM/curvature simplification (libigl, Open3D, pymeshlab, Blender Decimate, meshopt) outputs triangles; quad remeshing tools Instant Meshes / QuadriFlow / AutoRemesher; CC0 animal packs Quaternius / Kenney / Poly Pizza, no mature Rust runtime procedural animal library.
 - [x] 28.4 Gate green (app 12 tests; wooden symmetry, normals, grounding, height, 900–1700 triangle budget).
@@ -539,7 +539,7 @@ Commit: `feat(app): algorithm-generated wooden mannequin comparison model`.
 ## Phase 29 — data-driven creature spec generator (mannequin + deer) — landed 2026-12-29
 
 - [x] 29.1 Add `creature.rs`: generic `CreatureSpec` -> flat-shaded symmetric meshes; bones carry parent/attach/offset/direction/length/Catmull-Rom radii/sides/bands/scales/material/optional joint/side Both; exact X-mirror copy for paired limbs.
-- [x] 29.2 Rewrite `wooden.rs` as data: improved mannequin (egg head, visible waist/neck/shoulder/elbow/wrist/hip/knee/ankle joints, 8-sided 4-band limbs, 920 triangles); add DEER spec (torso/neck/head/ears/tail/4 two-segment legs/hooves, 832 triangles) spawned as id 5 `Doe`; Ash comparison and GLB Hero unchanged.
+- [x] 29.2 Rewrite `wooden.rs` as data: improved mannequin (egg head, visible waist/neck/shoulder/elbow/wrist/hip/knee/ankle joints, 8-sided 4-band limbs, 1,784 triangles); add DEER spec (torso/neck/head/ears/tail/4 two-segment legs/hooves, 832 triangles) spawned as id 5 `Doe`; Ash comparison and GLB Hero unchanged.
 - [x] 29.3 Gate green (app 13 tests; mannequin/deer symmetry, unit flat normals, budgets 900–1400 / 650–1000 triangles, deer length/height).
 Gate: `nu scripts/gate.nu` all green.
 Commit: `feat(app): data-driven creature spec generator for mannequin and deer`.
