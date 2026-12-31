@@ -20,8 +20,8 @@ checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
 name = "acc"
-version = "0.11.0"
-source = "git+https://github.com/orbsh/acc?branch=main#aa1594bc5848ba26ba78ea82175d304237a7b5f9"
+version = "0.12.2"
+source = "git+https://github.com/orbsh/acc?branch=main#c494ecb627642eb378a40e6a83b18dc19391356f"
 dependencies = [
  "ryu",
  "thiserror 2.0.27",
@@ -2799,7 +2799,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3495,7 +3495,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4137,7 +4137,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4526,8 +4526,8 @@ dependencies = [
 
 [[package]]
 name = "okm-core"
-version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#0694ccc8f26f93b9786b93267214c453f07b579a"
+version = "0.6.6"
+source = "git+https://github.com/orbsh/okm?branch=main#c715c5710a1a58234aef079bd71c53a2bd894644"
 dependencies = [
  "acc",
  "fjall",
@@ -4546,8 +4546,8 @@ dependencies = [
 
 [[package]]
 name = "okm-derive"
-version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#0694ccc8f26f93b9786b93267214c453f07b579a"
+version = "0.6.6"
+source = "git+https://github.com/orbsh/okm?branch=main#c715c5710a1a58234aef079bd71c53a2bd894644"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -4557,8 +4557,8 @@ dependencies = [
 
 [[package]]
 name = "okm-value"
-version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#0694ccc8f26f93b9786b93267214c453f07b579a"
+version = "0.6.6"
+source = "git+https://github.com/orbsh/okm?branch=main#c715c5710a1a58234aef079bd71c53a2bd894644"
 dependencies = [
  "acc",
  "indexmap",
@@ -4566,8 +4566,8 @@ dependencies = [
 
 [[package]]
 name = "okm-wire"
-version = "0.6.5"
-source = "git+https://github.com/orbsh/okm?branch=main#0694ccc8f26f93b9786b93267214c453f07b579a"
+version = "0.6.6"
+source = "git+https://github.com/orbsh/okm?branch=main#c715c5710a1a58234aef079bd71c53a2bd894644"
 
 [[package]]
 name = "once_cell"
@@ -5284,7 +5284,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5706,7 +5706,7 @@ dependencies = [
  "getrandom",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6821,7 +6821,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
