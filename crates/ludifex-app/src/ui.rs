@@ -135,6 +135,8 @@ fn handle_ui_keys(
     mut pointer: ResMut<LudifexPointerMode>,
     mut modes: ResMut<LudifexModes>,
     mut season: ResMut<crate::canopy::CanopySeason>,
+    mut trees: ResMut<crate::tree_lifecycle::TreeRequests>,
+    anchor: Res<crate::ProtagonistAnchor>,
 ) {
     for event in keyboard.read() {
         if event.state != ButtonState::Pressed {
@@ -150,6 +152,9 @@ fn handle_ui_keys(
                 KeyCode::Enter | KeyCode::NumpadEnter => {
                     let line = std::mem::take(&mut console.input);
                     if handle_set_season(&line, &mut season, &mut console) {
+                        continue;
+                    }
+                    if handle_tree_command(&line, &mut trees, anchor.0, &mut console) {
                         continue;
                     }
                     let mut ctx = ConsoleContext {
@@ -559,9 +564,14 @@ fn run_command(
     pointer: &mut LudifexPointerMode,
     modes: &mut LudifexModes,
     season: &mut crate::canopy::CanopySeason,
+    trees: &mut crate::tree_lifecycle::TreeRequests,
+    anchor: Vec3,
     line: &str,
 ) {
     if handle_set_season(line, season, console) {
+        return;
+    }
+    if handle_tree_command(line, trees, anchor, console) {
         return;
     }
     let mut ctx = ConsoleContext {
@@ -575,6 +585,48 @@ fn run_command(
         modes,
     };
     execute_console_line(&mut ctx, line);
+}
+
+fn handle_tree_command(
+    line: &str,
+    requests: &mut crate::tree_lifecycle::TreeRequests,
+    anchor: Vec3,
+    console: &mut LudifexConsole,
+) -> bool {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.first() != Some(&"tree") {
+        return false;
+    }
+    let origin = [anchor.x, anchor.z];
+    let reply = match parts.get(1).copied() {
+        Some("chop") => {
+            let range = parts
+                .get(2)
+                .and_then(|value| value.parse::<f32>().ok())
+                .unwrap_or(4.0)
+                .clamp(0.5, 30.0);
+            requests.chop(origin, [0.0, 0.0], range);
+            format!("chop queued: nearest tree within {range:.1} m")
+        }
+        Some("shockwave") => {
+            let radius = parts
+                .get(2)
+                .and_then(|value| value.parse::<f32>().ok())
+                .unwrap_or(8.0)
+                .clamp(0.5, 60.0);
+            requests.shockwave(origin, radius);
+            format!("shockwave queued: radius {radius:.1} m")
+        }
+        _ => "usage: tree chop [range] | tree shockwave [radius]".to_string(),
+    };
+    console.output.push(format!("> {}", line.trim()));
+    console.output.push(reply);
+    if console.output.len() > 120 {
+        let drop = console.output.len() - 120;
+        console.output.drain(0..drop);
+    }
+    console.revision = console.revision.wrapping_add(1);
+    true
 }
 
 fn handle_set_season(
@@ -646,7 +698,9 @@ fn spawn_command_button(
                   mut console: ResMut<LudifexConsole>,
                   mut pointer: ResMut<LudifexPointerMode>,
                   mut modes: ResMut<LudifexModes>,
-                  mut season: ResMut<crate::canopy::CanopySeason>| {
+                  mut season: ResMut<crate::canopy::CanopySeason>,
+                  mut trees: ResMut<crate::tree_lifecycle::TreeRequests>,
+                  anchor: Res<crate::ProtagonistAnchor>| {
                 run_command(
                     &mut world,
                     &mut camera,
@@ -657,6 +711,8 @@ fn spawn_command_button(
                     &mut pointer,
                     &mut modes,
                     &mut season,
+                    &mut trees,
+                    anchor.0,
                     command,
                 );
             },

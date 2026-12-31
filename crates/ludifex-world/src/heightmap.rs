@@ -39,6 +39,7 @@ pub enum VegetationKind {
     Fern,
     Flower,
     GrassTuft,
+    TallGrass,
 }
 
 /// One vegetation placement in world space.
@@ -493,43 +494,67 @@ impl HeightMap {
                 let hash = cell_hash(self.seed, i as i64, j as i64, 0x51ed);
                 let roll = (hash & 0xffff) as f32 / 65535.0;
                 let kind = if moisture > 0.78 {
-                    if roll < 0.55 {
+                    if roll < 0.50 {
                         Some(VegetationKind::Reed)
-                    } else if roll < 0.78 {
+                    } else if roll < 0.68 {
                         Some(VegetationKind::Willow)
                     } else {
                         Some(VegetationKind::Broadleaf)
                     }
                 } else if moisture > 0.52 {
-                    if sunlight > 0.58 && roll < 0.38 {
+                    if sunlight > 0.58 && roll < 0.26 {
                         Some(VegetationKind::Broadleaf)
-                    } else if sunlight < 0.34 && roll < 0.35 {
+                    } else if sunlight < 0.34 && roll < 0.30 {
                         Some(VegetationKind::Fern)
-                    } else if roll < 0.28 {
+                    } else if roll < 0.46 {
                         Some(VegetationKind::Flower)
+                    } else if roll < 0.66 {
+                        Some(VegetationKind::TallGrass)
                     } else {
                         Some(VegetationKind::GrassTuft)
                     }
                 } else if moisture > 0.30 {
-                    if sunlight > 0.55 && roll < 0.32 {
+                    if sunlight > 0.55 && roll < 0.18 {
                         Some(VegetationKind::Conifer)
-                    } else if roll < 0.25 {
+                    } else if roll < 0.42 {
                         Some(VegetationKind::Flower)
+                    } else if roll < 0.60 {
+                        Some(VegetationKind::TallGrass)
                     } else {
                         Some(VegetationKind::GrassTuft)
                     }
+                } else if sunlight > 0.60 && roll < 0.12 {
+                    Some(VegetationKind::Conifer)
+                } else if roll < 0.34 {
+                    Some(VegetationKind::TallGrass)
+                } else if roll < 0.58 {
+                    Some(VegetationKind::GrassTuft)
                 } else {
-                    if sunlight > 0.60 && roll < 0.20 {
-                        Some(VegetationKind::Conifer)
-                    } else if roll < 0.24 {
-                        Some(VegetationKind::GrassTuft)
-                    } else {
-                        None
-                    }
+                    None
                 };
                 let Some(kind) = kind else { continue };
+                // Trees are thinned independently of the understory; the
+                // separate density roll stops low `roll` (tree-heavy) bands
+                // from also being the densest cells.
+                if matches!(
+                    kind,
+                    VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
+                ) {
+                    let gate = cell_hash(self.seed, i as i64, j as i64, 0x7ee5) & 0xff;
+                    if gate > 160 {
+                        continue;
+                    }
+                } else if kind == VegetationKind::TallGrass {
+                    // Tall clumps are larger meshes: keep them occasional on
+                    // the map (the clearing adds a few guaranteed ones).
+                    let gate = cell_hash(self.seed, i as i64, j as i64, 0x7a11) & 0xff;
+                    if gate > 24 {
+                        continue;
+                    }
+                }
+                let density_roll = cell_hash(self.seed, i as i64, j as i64, 0xd3a5) & 0xffff;
                 let density = 0.07 + 0.25 * moisture;
-                if roll > density {
+                if (density_roll as f32 / 65535.0) > density {
                     continue;
                 }
                 let jx = ((hash >> 16) & 0xff) as f32 / 255.0;

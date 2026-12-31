@@ -5,8 +5,6 @@
 //!
 //! Run with `cargo run -p ludifex-app -- [seed]`.
 
-use std::collections::HashMap;
-
 mod animals;
 mod asset_mode;
 mod build;
@@ -27,6 +25,7 @@ mod nameplate;
 mod occlusion;
 mod screen_lines;
 mod selection;
+mod tree_lifecycle;
 mod ui;
 mod viewport_frame;
 mod wooden;
@@ -83,12 +82,6 @@ pub(crate) struct ProtagonistAnchor(pub(crate) Vec3);
 struct CharacterRingVisual {
     entity: Entity,
     handle: Option<Handle<BevyMesh>>,
-}
-
-struct PlantAsset {
-    trunk: Option<(Handle<BevyMesh>, Handle<StandardMaterial>)>,
-    crown: Handle<BevyMesh>,
-    crown_material: Handle<StandardMaterial>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -174,6 +167,7 @@ fn main() {
             hud_keys::LudifexKeyHintPlugin,
             asset_mode::LudifexAssetModePlugin,
             canopy::LudifexCanopyPlugin,
+            tree_lifecycle::LudifexTreeLifecyclePlugin,
             lock_hud::LudifexLockHudPlugin,
             viewport_frame::LudifexViewportFramePlugin,
             cursor::LudifexCursorPlugin,
@@ -289,6 +283,21 @@ fn setup_scene(
             rotation: lowpoly::rand_unit(seed.0, index, 14) * std::f32::consts::TAU,
         });
     }
+    // Tall concealment grass near the clearing: dense clumps taller than a
+    // standing person so someone can step inside and hide.
+    for index in 0..5u64 {
+        let angle = std::f32::consts::TAU * (index as f32 + 0.28) / 5.0
+            + (lowpoly::rand_unit(seed.0, index, 21) - 0.5) * 0.5;
+        let radius = 4.6 + 3.2 * lowpoly::rand_unit(seed.0, index, 22);
+        let x = spawn_x + angle.cos() * radius;
+        let z = spawn_z + angle.sin() * radius;
+        vegetation.push(VegetationInstance {
+            kind: VegetationKind::TallGrass,
+            position: [x, map.height_at(x, z), z],
+            scale: 0.95 + 0.18 * lowpoly::rand_unit(seed.0, index, 23),
+            rotation: lowpoly::rand_unit(seed.0, index, 24) * std::f32::consts::TAU,
+        });
+    }
     let face_center = |x: f32, z: f32| -> f32 {
         let dx = center_x - x;
         let dz = center_z - z;
@@ -382,7 +391,8 @@ fn setup_scene(
     let mut obstacles = LudifexObstacles::default();
     let mut canopy_layouts: Vec<Option<canopy::CanopyLayout>> =
         Vec::with_capacity(vegetation.len());
-    let mut grass_layouts: Vec<Option<grass::GrassCluster>> = Vec::with_capacity(vegetation.len());
+    let mut tree_indices: Vec<Option<usize>> = Vec::with_capacity(vegetation.len());
+    let mut tree_collisions = tree_lifecycle::TreeCollisions::default();
     // Fence ring blocks crossing outside/inside while below its top.
     obstacles.rings.push(CollisionRing {
         center: [center_x, center_z],
@@ -407,43 +417,39 @@ fn setup_scene(
             top: spawn.position[1] + height,
         });
     }
-    // Grass tufts: 1-inch square pillars randomly clustered; top supports,
-    // sides pass through; dark outline rendered separately at spawn.
+    // Grass and tall hiding grass: 1-inch square pillars randomly clustered;
+    // top supports, sides pass through; dark outline rendered separately.
     for instance in &vegetation {
-        if instance.kind == VegetationKind::GrassTuft {
-            let cluster = grass::GrassCluster::generate(canopy::seed_for(
-                instance.position,
-                seed.0 ^ 0x6772_6173_7300,
-            ));
+        if matches!(
+            instance.kind,
+            VegetationKind::GrassTuft | VegetationKind::TallGrass
+        ) {
+            let cluster_seed = canopy::seed_for(instance.position, seed.0 ^ 0x6772_6173_7300);
+            let cluster = if instance.kind == VegetationKind::TallGrass {
+                grass::GrassCluster::generate_tall(cluster_seed)
+            } else {
+                grass::GrassCluster::generate(cluster_seed)
+            };
             let origin_y = instance.position[1] + 0.02;
+            let [half_x, half_z] = cluster.top_half_extents();
             obstacles.grass_platforms.push(CanopyPlatform {
                 center: [instance.position[0], instance.position[2]],
-                half: cluster.top_half_extents(),
-                top: origin_y + cluster.max_height(),
+                half: [half_x * instance.scale, half_z * instance.scale],
+                top: origin_y + cluster.max_height() * instance.scale,
                 thickness: 0.04,
             });
-            grass_layouts.push(Some(cluster));
-        } else {
-            grass_layouts.push(None);
         }
     }
-    // Trees: square trunks extending into the canopy (full collision). The
-    // detailed plank shell is a LOD for trees near the clearing; distant trees
-    // keep a cheap shared crown so 1700+ trees do not build millions of planks.
+    // All vegetation is generated in block mode through the canopy layout
+    // system. Trees get square trunks (full collision) and detailed canopy
+    // platforms; understory plants are visual block clusters. LOD: detailed
+    // near, zero-thickness single-face planks at middle distance, and only
+    // the first silhouette layer far away.
     for instance in &vegetation {
-        if instance.kind == VegetationKind::GrassTuft {
-            canopy_layouts.push(None);
-            continue;
-        }
-        let base_radius = match instance.kind {
-            VegetationKind::Willow => 0.22f32,
-            VegetationKind::Broadleaf => 0.26,
-            VegetationKind::Conifer => 0.20,
-            _ => {
-                canopy_layouts.push(None);
-                continue;
-            }
-        };
+        let is_tree = matches!(
+            instance.kind,
+            VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
+        );
         let origin = Vec3::new(
             instance.position[0],
             instance.position[1] + 0.02,
@@ -451,35 +457,67 @@ fn setup_scene(
         );
         let dx = instance.position[0] - center_x;
         let dz = instance.position[2] - center_z;
-        let detailed = dx * dx + dz * dz <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS;
-        let layout = if detailed {
-            canopy::generate_layout(
-                canopy::seed_for(instance.position, seed.0),
-                instance.kind,
-                instance.scale,
-            )
+        let distance_sq = dx * dx + dz * dz;
+        let lod = if distance_sq <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS {
+            canopy::CanopyLod::Detailed
+        } else if distance_sq <= DISTANT_CANOPY_RADIUS * DISTANT_CANOPY_RADIUS {
+            canopy::CanopyLod::Simple
         } else {
-            canopy::generate_simple_layout(
-                canopy::seed_for(instance.position, seed.0),
+            canopy::CanopyLod::Distant
+        };
+        let tree_seed = canopy::seed_for(instance.position, seed.0);
+        let layout = match lod {
+            canopy::CanopyLod::Detailed => {
+                canopy::generate_layout(tree_seed, instance.kind, instance.scale)
+            }
+            canopy::CanopyLod::Simple => {
+                canopy::generate_simple_layout(tree_seed, instance.kind, instance.scale)
+            }
+            canopy::CanopyLod::Distant => canopy::generate_lod_layout(
+                tree_seed,
                 instance.kind,
                 instance.scale,
-            )
+                canopy::CanopyLod::Distant,
+            ),
         };
-        if detailed {
-            obstacles.canopy_platforms.extend(layout.platforms(origin));
-            obstacles.canopy_boards.extend(layout.boards(origin));
+        if is_tree {
+            let base_radius = match instance.kind {
+                VegetationKind::Willow => 0.22f32,
+                VegetationKind::Broadleaf => 0.26,
+                VegetationKind::Conifer => 0.20,
+                _ => 0.24,
+            };
+            let platforms = if lod == canopy::CanopyLod::Detailed {
+                obstacles.canopy_boards.extend(layout.boards(origin));
+                layout.platforms(origin)
+            } else {
+                Vec::new()
+            };
+            let trunk_top = layout.trunk_top;
+            let trunk_width = (base_radius * 2.0 * instance.scale).max(0.28);
+            let trunk_box = CollisionBox {
+                center: [instance.position[0], instance.position[2]],
+                half: [trunk_width * 0.5, trunk_width * 0.5],
+                rotation: 0.0,
+                bottom: instance.position[1],
+                top: origin.y + trunk_top,
+            };
+            let tree_index = tree_collisions.entries.len();
+            tree_collisions
+                .entries
+                .push(tree_lifecycle::TreeCollisionEntry {
+                    trunk: trunk_box,
+                    platforms,
+                    alive: true,
+                });
+            tree_indices.push(Some(tree_index));
+        } else {
+            tree_indices.push(None);
         }
-        let trunk_top = layout.trunk_top;
-        let trunk_width = (base_radius * 2.0 * instance.scale).max(0.28);
-        obstacles.static_boxes.push(CollisionBox {
-            center: [instance.position[0], instance.position[2]],
-            half: [trunk_width * 0.5, trunk_width * 0.5],
-            rotation: 0.0,
-            bottom: instance.position[1],
-            top: origin.y + trunk_top,
-        });
         canopy_layouts.push(Some(layout));
     }
+    tree_collisions.apply(&mut obstacles);
+    commands.insert_resource(tree_collisions);
     commands.insert_resource(obstacles);
 
     world.0.set_heightmap(map);
@@ -585,102 +623,26 @@ fn setup_scene(
         reflectance: 0.0,
         ..default()
     });
-    let stem_mat = mat(&mut materials, 0.23, 0.45, 0.20);
-    let reed_mat = mat(&mut materials, 0.52, 0.64, 0.26);
-    let willow_mat = mat(&mut materials, 0.42, 0.63, 0.32);
-    let broadleaf_mat = mat(&mut materials, 0.22, 0.52, 0.22);
-    let conifer_mat = mat(&mut materials, 0.12, 0.36, 0.21);
     let canopy_materials = canopy::make_canopy_materials(&mut materials);
     commands.insert_resource(canopy_materials.clone());
-    let fern_mat = mat(&mut materials, 0.19, 0.47, 0.25);
-    let flower_mat = mat(&mut materials, 0.86, 0.72, 0.30);
-    let grass_mat = mat(&mut materials, 0.34, 0.60, 0.25);
-    commands.insert_resource(SeasonGroundMaterials {
-        grass: grass_mat.clone(),
-    });
-    let kinds = [
-        VegetationKind::Reed,
-        VegetationKind::Willow,
-        VegetationKind::Broadleaf,
-        VegetationKind::Conifer,
-        VegetationKind::Fern,
-        VegetationKind::Flower,
-        VegetationKind::GrassTuft,
-    ];
-    let mut plant_assets: HashMap<VegetationKind, Vec<PlantAsset>> = HashMap::new();
-    for kind in kinds {
-        let crown_material = match kind {
-            VegetationKind::Reed => reed_mat.clone(),
-            VegetationKind::Willow => willow_mat.clone(),
-            VegetationKind::Broadleaf => broadleaf_mat.clone(),
-            VegetationKind::Conifer => conifer_mat.clone(),
-            VegetationKind::Fern => fern_mat.clone(),
-            VegetationKind::Flower => flower_mat.clone(),
-            VegetationKind::GrassTuft => grass_mat.clone(),
-        };
-        let trunk_material = if kind == VegetationKind::Flower {
-            stem_mat.clone()
-        } else {
-            bark_mat.clone()
-        };
-        let variants = lowpoly::plant_variants(kind)
-            .into_iter()
-            .map(|model| PlantAsset {
-                trunk: model
-                    .trunk
-                    .map(|mesh| (meshes.add(mesh), trunk_material.clone())),
-                crown: meshes.add(model.crown),
-                crown_material: crown_material.clone(),
-            })
-            .collect();
-        plant_assets.insert(kind, variants);
-    }
 
     let unit_trunk_mesh = meshes.add(canopy::square_trunk_mesh(1.0, 1.0));
+    let unit_cube_mesh = meshes.add(canopy::unit_cube_mesh());
+    commands.insert_resource(tree_lifecycle::TreeLiveAssets {
+        cube_mesh: unit_cube_mesh,
+        bark: bark_mat.clone(),
+    });
     for (index, instance) in vegetation.into_iter().enumerate() {
-        let Some(variants) = plant_assets.get(&instance.kind) else {
+        let Some(layout) = canopy_layouts.get(index).cloned().flatten() else {
             continue;
         };
-        let hash = instance.position[0].to_bits()
-            ^ instance.position[2].to_bits().rotate_left(11)
-            ^ instance.rotation.to_bits().rotate_right(7);
-        let asset = &variants[hash as usize % variants.len()];
-        let transform = Transform::from_xyz(
+        let origin = Vec3::new(
             instance.position[0],
             instance.position[1] + 0.02,
             instance.position[2],
-        )
-        .with_rotation(Quat::from_rotation_y(instance.rotation))
-        .with_scale(Vec3::splat(instance.scale));
-        if let Some(Some(cluster)) = grass_layouts.get(index).cloned() {
-            let (crown, outline) = cluster.build_meshes();
-            let crown_mesh = meshes.add(crown);
-            let outline_mesh = meshes.add(outline);
-            commands.spawn((
-                Mesh3d(crown_mesh),
-                MeshMaterial3d(grass_mat.clone()),
-                transform,
-            ));
-            commands.spawn((
-                Mesh3d(outline_mesh),
-                MeshMaterial3d(canopy_materials.outline.clone()),
-                transform,
-            ));
-            continue;
-        }
-        let is_tree = matches!(
-            instance.kind,
-            VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
         );
-        if is_tree {
-            let Some(layout) = canopy_layouts.get(index).cloned().flatten() else {
-                continue;
-            };
-            let origin = Vec3::new(
-                instance.position[0],
-                instance.position[1] + 0.02,
-                instance.position[2],
-            );
+        let tree_index = tree_indices.get(index).copied().flatten();
+        if let Some(tree_index) = tree_index {
             let trunk_width = match instance.kind {
                 VegetationKind::Willow => 0.22,
                 VegetationKind::Broadleaf => 0.26,
@@ -704,29 +666,22 @@ fn setup_scene(
                     normal: bark_mat.clone(),
                     faded: faded_bark.clone(),
                 },
-            ));
-            canopy::spawn_canopy(
-                &mut commands,
-                &mut meshes,
-                &canopy_materials,
-                layout,
-                origin,
-                *season,
-            );
-            continue;
-        }
-        if let Some((trunk_mesh, trunk_material)) = &asset.trunk {
-            commands.spawn((
-                Mesh3d(trunk_mesh.clone()),
-                MeshMaterial3d(trunk_material.clone()),
-                transform,
+                tree_lifecycle::TreeTrunkRoot { index: tree_index },
             ));
         }
-        commands.spawn((
-            Mesh3d(asset.crown.clone()),
-            MeshMaterial3d(asset.crown_material.clone()),
-            transform,
-        ));
+        let canopy_root = canopy::spawn_canopy(
+            &mut commands,
+            &mut meshes,
+            &canopy_materials,
+            layout,
+            origin,
+            *season,
+        );
+        if let Some(tree_index) = tree_index {
+            commands
+                .entity(canopy_root)
+                .insert(tree_lifecycle::TreeCanopyRoot { index: tree_index });
+        }
     }
 
     let mannequin_assets = mannequin::MannequinAssets::load(&asset_server, &mut animation_graphs);
@@ -968,28 +923,23 @@ fn build_fence_ring(map: &HeightMap, center: [f32; 2], radius: f32, posts: usize
     mesh.into_bevy()
 }
 
-const DETAILED_CANOPY_RADIUS: f32 = 20.0;
-
-#[derive(Resource)]
-struct SeasonGroundMaterials {
-    grass: Handle<StandardMaterial>,
-}
+const DETAILED_CANOPY_RADIUS: f32 = 48.0;
+const DISTANT_CANOPY_RADIUS: f32 = 90.0;
 
 #[derive(Resource, Default)]
 struct AppliedSeasonGround(Option<canopy::CanopySeason>);
 
-fn season_ground_palette(season: canopy::CanopySeason) -> ([f32; 3], [f32; 3]) {
+fn season_ground_palette(season: canopy::CanopySeason) -> [f32; 3] {
     match season {
-        canopy::CanopySeason::Spring => ([0.90, 0.98, 0.86], [0.40, 0.68, 0.28]),
-        canopy::CanopySeason::Summer => ([1.0, 1.0, 1.0], [0.34, 0.60, 0.25]),
-        canopy::CanopySeason::Autumn => ([0.94, 0.82, 0.62], [0.66, 0.54, 0.24]),
-        canopy::CanopySeason::Winter => ([0.88, 0.93, 1.0], [0.55, 0.52, 0.40]),
+        canopy::CanopySeason::Spring => [0.90, 0.98, 0.86],
+        canopy::CanopySeason::Summer => [1.0, 1.0, 1.0],
+        canopy::CanopySeason::Autumn => [0.94, 0.82, 0.62],
+        canopy::CanopySeason::Winter => [0.88, 0.93, 1.0],
     }
 }
 
 fn apply_season_ground(
     season: Res<canopy::CanopySeason>,
-    ground: Option<Res<SeasonGroundMaterials>>,
     mut applied: ResMut<AppliedSeasonGround>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     terrain: Query<&MeshMaterial3d<StandardMaterial>, With<StreamedTerrainChunk>>,
@@ -999,16 +949,11 @@ fn apply_season_ground(
     if !season_changed && has_terrain {
         return;
     }
-    let (ground_tint, grass_color) = season_ground_palette(*season);
+    let ground_tint = season_ground_palette(*season);
     for material in &terrain {
         if let Some(mut material) = materials.get_mut(&material.0) {
             material.base_color = Color::srgb(ground_tint[0], ground_tint[1], ground_tint[2]);
         }
-    }
-    if let Some(ground) = ground
-        && let Some(mut material) = materials.get_mut(&ground.grass)
-    {
-        material.base_color = Color::srgb(grass_color[0], grass_color[1], grass_color[2]);
     }
     if has_terrain {
         applied.0 = Some(*season);

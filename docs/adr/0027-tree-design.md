@@ -52,23 +52,28 @@ and large random holes can drop a walker to a lower tier.
    solid from above, passable upward from below. Vertical panels and conifer
    sticks are passable in all directions and only occlude sight. Trunks are
    square prisms reaching from the ground into the canopy interior and are
-   fully collidable. Detailed trees (within 20 m of the clearing) carry the
-   collision platforms; far LOD trees are visual only.
+   fully collidable. Detailed trees (within 48 m of the clearing) carry the
+   collision platforms; LOD trees are visual only.
 5. **Sun, light and seasons.** The sun is fixed at a 45° elevation and only
    classifies faces into lit/shadow; passability and collision never depend on
    the sun. Canopy materials are unlit and the shadow palette is only slightly
    darker than the lit palette (about 86–88%) instead of going black. Spring is
-   lighter green, summer green, autumn yellow; winter renders only plank/stick
-   edges (LineList, no surfaces or outline hull). Ground and grass materials
-   receive the same seasonal tint. Console `set season 1|2|3|4` switches it.
+   lighter green, summer green, autumn yellow. In winter non-conifer plants are
+   leafless: their outline hull keeps the normal thickness, while the faces
+   switch to a very transparent white material (more transparent than the
+   camera-occlusion fade) so many overlapping layers accumulate into a white
+   haze; pines stay evergreen green all year. The same winter rule applies to
+   all understory plants because every map plant now uses the block layout and
+   the same material system. Ground receives the same seasonal tint. Console
+   `set season 1|2|3|4` switches it.
 6. **Overlap is not resolved.** Canopies are drawn as generated and may
    interpenetrate; there is no cross-tree carving, global ordering or
    consistency requirement.
-7. **LOD keeps each species idiom without cube silhouettes.** Near trees use
-   detailed leaf geometry and floor boards; far trees use one narrow vertical
-   plank per exposed vertical face (broadleaf), 0.9 m coarse vertical sticks
-   per ring cell (conifer), and one narrow horizontal plank per floor cell;
-   no blob-crown fallback.
+7. **LOD keeps each species idiom without cube silhouettes.** Near trees
+   (within 48 m) use detailed leaf geometry and floor boards. Middle-distance
+   trees reduce every leaf plank to a single zero-thickness face (both-sided
+   material, no outline hull). Trees beyond 90 m show only the first random
+   silhouette layer with single-face planks. There is no blob-crown fallback.
 8. **Camera line-of-sight transparency.** When a tree canopy, trunk, built
    structure or non-protagonist animal lies between the camera and the
    protagonist, it switches to a translucent material (shared for canopy parts,

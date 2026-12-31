@@ -1,13 +1,9 @@
 //! Grass tufts as random clusters of 1-inch square pillars with dark outlines
 //! and a top-collidable footprint.
 
-use bevy::mesh::Mesh as BevyMesh;
-use bevy::prelude::*;
-
-use crate::lowpoly::{FlatMesh, rand_signed, rand_unit};
+use crate::lowpoly::{rand_signed, rand_unit};
 
 const PILLAR_WIDTH: f32 = 0.025; // 1 inch
-const OUTLINE_MARGIN: f32 = 0.006;
 
 #[derive(Debug, Clone, Copy)]
 struct Pillar {
@@ -62,6 +58,64 @@ impl GrassCluster {
         Self { pillars }
     }
 
+    /// Tall concealment clump: the same 1-inch pillars, but a wider dense
+    /// cluster with stems taller than a standing person so someone can hide
+    /// inside it. Sides remain pass-through; the top stays a one-way support.
+    pub(crate) fn generate_tall(seed: u64) -> Self {
+        let mut pillars = Vec::new();
+        let spacing = 0.050f32;
+        let grid = 22i32;
+        let span = (grid - 1) as f32 * spacing * 0.5;
+        for gx in 0..grid {
+            for gz in 0..grid {
+                let x0 = (gx as f32 - (grid - 1) as f32 * 0.5) * spacing;
+                let z0 = (gz as f32 - (grid - 1) as f32 * 0.5) * spacing;
+                let radius = (x0 * x0 + z0 * z0).sqrt();
+                if radius > span {
+                    continue;
+                }
+                let edge = 1.0 - (radius / span).clamp(0.0, 1.0);
+                let cell = (gx * grid + gz) as u64;
+                let keep = 0.50 + 0.35 * edge;
+                if rand_unit(seed, cell * 11 + 1, 1) > keep {
+                    continue;
+                }
+                let jitter_x = rand_signed(seed, cell * 11 + 2, 1) * 0.008;
+                let jitter_z = rand_signed(seed, cell * 11 + 3, 1) * 0.008;
+                let height = 1.95 + 0.55 * rand_unit(seed, cell * 11 + 4, 1);
+                pillars.push(Pillar {
+                    center_x: x0 + jitter_x,
+                    center_z: z0 + jitter_z,
+                    half: PILLAR_WIDTH * 0.5,
+                    height,
+                });
+            }
+        }
+        if pillars.is_empty() {
+            pillars.push(Pillar {
+                center_x: 0.0,
+                center_z: 0.0,
+                half: PILLAR_WIDTH * 0.5,
+                height: 2.2,
+            });
+        }
+        Self { pillars }
+    }
+
+    /// Block pieces for the shared canopy/plant material system: centres and
+    /// half extents of every 1-inch pillar.
+    pub(crate) fn pieces(&self) -> Vec<([f32; 3], [f32; 3])> {
+        self.pillars
+            .iter()
+            .map(|pillar| {
+                (
+                    [pillar.center_x, pillar.height * 0.5, pillar.center_z],
+                    [pillar.half, pillar.height * 0.5, pillar.half],
+                )
+            })
+            .collect()
+    }
+
     pub(crate) fn max_height(&self) -> f32 {
         self.pillars
             .iter()
@@ -78,74 +132,34 @@ impl GrassCluster {
         }
         [hx.max(0.03), hz.max(0.03)]
     }
-
-    /// Returns (lit surface mesh, dark outline hull mesh).
-    pub(crate) fn build_meshes(&self) -> (BevyMesh, BevyMesh) {
-        let mut crown = FlatMesh::default();
-        let mut outline = FlatMesh::default();
-        for pillar in &self.pillars {
-            let center = Vec3::new(pillar.center_x, pillar.height * 0.5, pillar.center_z);
-            let half = Vec3::new(pillar.half, pillar.height * 0.5, pillar.half);
-            push_box(&mut crown, center, half);
-            push_box(&mut outline, center, half + Vec3::splat(OUTLINE_MARGIN));
-        }
-        (crown.into_bevy(), outline.into_bevy())
-    }
 }
 
-fn push_box(mesh: &mut FlatMesh, center: Vec3, half: Vec3) {
-    let x0 = center.x - half.x;
-    let x1 = center.x + half.x;
-    let y0 = center.y - half.y;
-    let y1 = center.y + half.y;
-    let z0 = center.z - half.z;
-    let z1 = center.z + half.z;
-    let faces = [
-        (
-            Vec3::X,
-            Vec3::new(x1, y0, z0),
-            Vec3::new(x1, y0, z1),
-            Vec3::new(x1, y1, z1),
-            Vec3::new(x1, y1, z0),
-        ),
-        (
-            Vec3::NEG_X,
-            Vec3::new(x0, y0, z1),
-            Vec3::new(x0, y0, z0),
-            Vec3::new(x0, y1, z0),
-            Vec3::new(x0, y1, z1),
-        ),
-        (
-            Vec3::Y,
-            Vec3::new(x0, y1, z0),
-            Vec3::new(x1, y1, z0),
-            Vec3::new(x1, y1, z1),
-            Vec3::new(x0, y1, z1),
-        ),
-        (
-            Vec3::NEG_Y,
-            Vec3::new(x0, y0, z1),
-            Vec3::new(x1, y0, z1),
-            Vec3::new(x1, y0, z0),
-            Vec3::new(x0, y0, z0),
-        ),
-        (
-            Vec3::Z,
-            Vec3::new(x1, y0, z1),
-            Vec3::new(x0, y0, z1),
-            Vec3::new(x0, y1, z1),
-            Vec3::new(x1, y1, z1),
-        ),
-        (
-            Vec3::NEG_Z,
-            Vec3::new(x0, y0, z0),
-            Vec3::new(x1, y0, z0),
-            Vec3::new(x1, y1, z0),
-            Vec3::new(x0, y1, z0),
-        ),
-    ];
-    for (normal, a, b, c, d) in faces {
-        mesh.triangle(a, b, c, normal);
-        mesh.triangle(a, c, d, normal);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tall_grass_clump_is_dense_and_taller_than_a_person() {
+        let cluster = GrassCluster::generate_tall(0x7a11_0001);
+        assert!(
+            cluster.max_height() >= 1.85,
+            "tall grass hides a 1.75 m character: {}",
+            cluster.max_height()
+        );
+        assert!(
+            cluster.pillars.len() >= 150,
+            "dense enough to conceal: {} pillars",
+            cluster.pillars.len()
+        );
+        let [hx, hz] = cluster.top_half_extents();
+        assert!(hx >= 0.45 && hz >= 0.45, "wide enough: {hx} {hz}");
+        let other = GrassCluster::generate_tall(0x7a11_0001);
+        assert_eq!(
+            cluster.pillars.len(),
+            other.pillars.len(),
+            "deterministic by seed"
+        );
+        let normal = GrassCluster::generate(0x7a11_0001);
+        assert!(normal.max_height() < 0.6);
     }
 }

@@ -22,6 +22,7 @@ use ludifex_bevy::{CanopyBoard, CanopyPlatform};
 use ludifex_world::VegetationKind;
 use std::collections::{BTreeSet, HashMap};
 
+use crate::grass::GrassCluster;
 use crate::lowpoly::{FlatMesh, rand_signed, rand_unit};
 
 type CellSet = BTreeSet<(i32, i32)>;
@@ -83,10 +84,6 @@ impl CanopySeason {
             _ => Self::Summer,
         }
     }
-
-    pub(crate) fn is_winter(self) -> bool {
-        matches!(self, Self::Winter)
-    }
 }
 
 /// Periodic sunlight check bookkeeping (once per ten game minutes).
@@ -119,6 +116,16 @@ pub(crate) fn default_sun_direction() -> Vec3 {
 pub(crate) enum PieceKind {
     Horizontal,
     Vertical,
+}
+
+/// Visual level of detail: detailed carries full thickness and collision;
+/// simple keeps every layer but turns leaf planks into zero-thickness single
+/// faces; distant additionally keeps only the first random silhouette layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CanopyLod {
+    Detailed,
+    Simple,
+    Distant,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -206,10 +213,23 @@ pub(crate) struct CanopyMaterials {
 
 pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) -> CanopyMaterials {
     use bevy::material::AlphaMode;
-    let mat = |materials: &mut Assets<StandardMaterial>, rgb: [f32; 3]| {
+    let opaque_mat = |materials: &mut Assets<StandardMaterial>, rgb: [f32; 3]| {
         materials.add(StandardMaterial {
             base_color: Color::srgb(rgb[0], rgb[1], rgb[2]),
             unlit: true,
+            cull_mode: None,
+            metallic: 0.0,
+            perceptual_roughness: 1.0,
+            reflectance: 0.0,
+            ..default()
+        })
+    };
+    let translucent_mat = |materials: &mut Assets<StandardMaterial>, rgb: [f32; 3], alpha: f32| {
+        materials.add(StandardMaterial {
+            base_color: Color::srgba(rgb[0], rgb[1], rgb[2], alpha),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            cull_mode: None,
             metallic: 0.0,
             perceptual_roughness: 1.0,
             reflectance: 0.0,
@@ -217,15 +237,7 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
         })
     };
     let faded_mat = |materials: &mut Assets<StandardMaterial>, rgb: [f32; 3], alpha: f32| {
-        materials.add(StandardMaterial {
-            base_color: Color::srgba(rgb[0], rgb[1], rgb[2], alpha),
-            alpha_mode: AlphaMode::Blend,
-            unlit: true,
-            metallic: 0.0,
-            perceptual_roughness: 1.0,
-            reflectance: 0.0,
-            ..default()
-        })
+        translucent_mat(materials, rgb, alpha)
     };
     let outline = materials.add(StandardMaterial {
         base_color: Color::srgb(0.055, 0.045, 0.035),
@@ -264,15 +276,38 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
         CanopySeason::Winter,
     ] {
         for kind in [
+            VegetationKind::Reed,
             VegetationKind::Willow,
             VegetationKind::Broadleaf,
             VegetationKind::Conifer,
+            VegetationKind::Fern,
+            VegetationKind::Flower,
+            VegetationKind::GrassTuft,
+            VegetationKind::TallGrass,
         ] {
             let (lit_color, shadow_color) = palette(season, kind);
-            lit.insert((season, kind), mat(materials, lit_color));
-            shadow.insert((season, kind), mat(materials, shadow_color));
-            faded_lit.insert((season, kind), faded_mat(materials, lit_color, 0.30));
-            faded_shadow.insert((season, kind), faded_mat(materials, shadow_color, 0.24));
+            let winter_leafless = season == CanopySeason::Winter && kind != VegetationKind::Conifer;
+            if winter_leafless {
+                // Very transparent faces (more transparent than the view
+                // occlusion fade at 0.30): a single layer stays almost clear
+                // and many overlapping layers accumulate into a white winter
+                // haze. The normal opaque outline hull keeps full thickness.
+                lit.insert((season, kind), translucent_mat(materials, lit_color, 0.12));
+                shadow.insert(
+                    (season, kind),
+                    translucent_mat(materials, shadow_color, 0.10),
+                );
+                faded_lit.insert((season, kind), translucent_mat(materials, lit_color, 0.06));
+                faded_shadow.insert(
+                    (season, kind),
+                    translucent_mat(materials, shadow_color, 0.05),
+                );
+            } else {
+                lit.insert((season, kind), opaque_mat(materials, lit_color));
+                shadow.insert((season, kind), opaque_mat(materials, shadow_color));
+                faded_lit.insert((season, kind), faded_mat(materials, lit_color, 0.30));
+                faded_shadow.insert((season, kind), faded_mat(materials, shadow_color, 0.24));
+            }
         }
     }
     CanopyMaterials {
@@ -288,16 +323,42 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
 }
 
 pub(crate) fn palette(season: CanopySeason, kind: VegetationKind) -> ([f32; 3], [f32; 3]) {
+    if kind == VegetationKind::Conifer {
+        // Pines are evergreen: same green in all four seasons.
+        let lit = [0.40, 0.58, 0.36];
+        return (lit, [lit[0] * 0.86, lit[1] * 0.88, lit[2] * 0.86]);
+    }
+    if season == CanopySeason::Winter {
+        // Leafless: faces are clear-white translucent planes; overlapping
+        // layers accumulate into a white haze while the normal dark outline
+        // hull keeps its usual thickness.
+        let lit = [0.98, 0.99, 1.0];
+        let shadow = [0.86, 0.90, 0.96];
+        return (lit, shadow);
+    }
     let lit = match (season, kind) {
         (CanopySeason::Spring, VegetationKind::Willow) => [0.84, 0.88, 0.52],
         (CanopySeason::Spring, VegetationKind::Broadleaf) => [0.72, 0.82, 0.46],
-        (CanopySeason::Spring, _) => [0.48, 0.66, 0.40],
+        (CanopySeason::Spring, VegetationKind::Reed) => [0.62, 0.72, 0.38],
+        (CanopySeason::Spring, VegetationKind::Fern) => [0.42, 0.68, 0.38],
+        (CanopySeason::Spring, VegetationKind::Flower) => [0.90, 0.78, 0.44],
+        (CanopySeason::Spring, VegetationKind::GrassTuft) => [0.46, 0.70, 0.32],
+        (CanopySeason::Spring, VegetationKind::TallGrass) => [0.42, 0.66, 0.30],
         (CanopySeason::Autumn, VegetationKind::Willow) => [0.86, 0.72, 0.30],
         (CanopySeason::Autumn, VegetationKind::Broadleaf) => [0.84, 0.66, 0.20],
-        (CanopySeason::Autumn, _) => [0.62, 0.48, 0.20],
+        (CanopySeason::Autumn, VegetationKind::Reed) => [0.72, 0.58, 0.26],
+        (CanopySeason::Autumn, VegetationKind::Fern) => [0.62, 0.52, 0.24],
+        (CanopySeason::Autumn, VegetationKind::Flower) => [0.78, 0.56, 0.22],
+        (CanopySeason::Autumn, VegetationKind::GrassTuft) => [0.64, 0.56, 0.26],
+        (CanopySeason::Autumn, VegetationKind::TallGrass) => [0.58, 0.50, 0.22],
         (_, VegetationKind::Willow) => [0.78, 0.80, 0.48],
         (_, VegetationKind::Broadleaf) => [0.64, 0.74, 0.42],
-        (_, _) => [0.42, 0.58, 0.38],
+        (_, VegetationKind::Reed) => [0.52, 0.64, 0.30],
+        (_, VegetationKind::Fern) => [0.29, 0.54, 0.30],
+        (_, VegetationKind::Flower) => [0.86, 0.72, 0.30],
+        (_, VegetationKind::GrassTuft) => [0.34, 0.60, 0.25],
+        (_, VegetationKind::TallGrass) => [0.30, 0.56, 0.24],
+        _ => [0.42, 0.58, 0.38],
     };
     let shadow = [lit[0] * 0.86, lit[1] * 0.88, lit[2] * 0.86];
     (lit, shadow)
@@ -330,21 +391,58 @@ fn horizontal(rect: Rect, top: f32) -> CanopyPiece {
 }
 
 pub(crate) fn generate_layout(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
+    generate_lod_layout(seed, kind, scale, CanopyLod::Detailed)
+}
+
+/// LOD keeps all layers but reduces leaf planks to one zero-thickness face.
+pub(crate) fn generate_simple_layout(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
+    generate_lod_layout(seed, kind, scale, CanopyLod::Simple)
+}
+
+pub(crate) fn generate_lod_layout(
+    seed: u64,
+    kind: VegetationKind,
+    scale: f32,
+    lod: CanopyLod,
+) -> CanopyLayout {
     match kind {
-        VegetationKind::Willow => generate_palm(seed, kind, scale),
-        VegetationKind::Conifer => generate_conifer(seed, kind, scale, true),
-        _ => generate_broadleaf(seed, kind, scale, true),
+        VegetationKind::Willow => generate_palm(seed, kind, scale, lod),
+        VegetationKind::Conifer => generate_conifer(seed, kind, scale, lod),
+        VegetationKind::Broadleaf => generate_broadleaf(seed, kind, scale, lod),
+        VegetationKind::Reed => generate_reeds_block(seed, kind, scale, lod),
+        VegetationKind::Fern => generate_fern_block(seed, kind, scale, lod),
+        VegetationKind::Flower => generate_flower_block(seed, kind, scale, lod),
+        VegetationKind::GrassTuft | VegetationKind::TallGrass => {
+            generate_grass_block(seed, kind, scale, lod)
+        }
     }
 }
 
-/// Coarse far-tree LOD in the same species idiom: broadleaf keeps one random
-/// panel per exposed face; conifer uses one coarse bar per ring cell.
-pub(crate) fn generate_simple_layout(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
-    match kind {
-        VegetationKind::Willow => generate_palm(seed, kind, scale),
-        VegetationKind::Conifer => generate_conifer(seed, kind, scale, false),
-        _ => generate_broadleaf(seed, kind, scale, false),
+fn to_single_face(mut piece: CanopyPiece) -> CanopyPiece {
+    match piece.kind {
+        PieceKind::Horizontal => {
+            // Move the plane to the board's top surface before zeroing
+            // thickness, matching the visible top of a solid board.
+            piece.center[1] += piece.half[1];
+            piece.half[1] = 0.0;
+        }
+        PieceKind::Vertical => {
+            if piece.half[0].abs() <= piece.half[2].abs() {
+                piece.half[0] = 0.0;
+            } else {
+                piece.half[2] = 0.0;
+            }
+        }
     }
+    piece
+}
+
+fn simplify_layout(mut layout: CanopyLayout, lod: CanopyLod) -> CanopyLayout {
+    if lod == CanopyLod::Detailed {
+        return layout;
+    }
+    layout.pieces = layout.pieces.into_iter().map(to_single_face).collect();
+    layout
 }
 
 fn grow_layer(seed: u64, layer: usize, previous: Option<&CellSet>) -> CellSet {
@@ -596,8 +694,14 @@ fn make_big_hole(seed: u64, layer_index: usize, cells: &CellSet) -> CellSet {
 
 /// Broadleaf leaf layer: the previous random panel scheme on the outer surface
 /// of the cotton-ball canopy layer (4/9 sub-panels with gaps and stagger).
-fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, detailed: bool) -> CanopyLayout {
+fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod) -> CanopyLayout {
+    let detailed = lod == CanopyLod::Detailed;
     let layers = broadleaf_layers(seed);
+    let layer_count = if lod == CanopyLod::Distant {
+        1.min(layers.len())
+    } else {
+        layers.len()
+    };
     let base_y = snap((2.10 + 0.15 * (scale - 1.0)).clamp(1.80, 2.40));
     let normals = [
         (Vec3::X, 0usize),
@@ -608,7 +712,7 @@ fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, detailed: boo
         (Vec3::NEG_Z, 5),
     ];
     let mut pieces: Vec<CanopyPiece> = Vec::new();
-    for (layer_index, cells) in layers.iter().enumerate() {
+    for (layer_index, cells) in layers.iter().enumerate().take(layer_count) {
         let center_y = base_y + layer_index as f32 * CUBE;
         let layer_top = center_y + CUBE * 0.5;
         let hole = make_big_hole(seed, layer_index, cells);
@@ -762,18 +866,27 @@ fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, detailed: boo
         })
         .collect();
     let trunk_top = base_y + (layers.len() as f32 - 0.75) * CUBE;
-    CanopyLayout {
-        kind,
-        pieces,
-        supports,
-        trunk_top,
-    }
+    simplify_layout(
+        CanopyLayout {
+            kind,
+            pieces,
+            supports,
+            trunk_top,
+        },
+        lod,
+    )
 }
 
 /// Conifer leaf layer: 1/2-foot square vertical sticks with random density and
 /// stagger, no horizontal top/bottom panels; layer tops supply support.
-fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, detailed: bool) -> CanopyLayout {
+fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod) -> CanopyLayout {
+    let detailed = lod == CanopyLod::Detailed;
     let layers = conifer_layers();
+    let layer_count = if lod == CanopyLod::Distant {
+        1.min(layers.len())
+    } else {
+        layers.len()
+    };
     let base_y = snap((2.10 + 0.15 * (scale - 1.0)).clamp(1.80, 2.40));
     let bar_size = if detailed { BAR_SIZE } else { HALF_CUBE };
     let density = if detailed { 0.20 } else { 1.0 };
@@ -783,7 +896,7 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, detailed: bool)
         1
     };
     let mut pieces: Vec<CanopyPiece> = Vec::new();
-    for (layer_index, cells) in layers.iter().enumerate() {
+    for (layer_index, cells) in layers.iter().enumerate().take(layer_count) {
         let center_y = base_y + layer_index as f32 * CUBE;
         let layer_bottom = center_y - CUBE * 0.5;
         let layer_top = center_y + CUBE * 0.5;
@@ -879,26 +992,34 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, detailed: bool)
         })
         .collect();
     let trunk_top = base_y + (layers.len() as f32 - 0.75) * CUBE;
-    CanopyLayout {
-        kind,
-        pieces,
-        supports,
-        trunk_top,
-    }
+    simplify_layout(
+        CanopyLayout {
+            kind,
+            pieces,
+            supports,
+            trunk_top,
+        },
+        lod,
+    )
 }
 
 /// Palm leaf layer: horizontal narrow strips only, stacked in multiple tiers;
 /// never any vertical panels.
-fn generate_palm(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
+fn generate_palm(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod) -> CanopyLayout {
     let base_top = snap((2.25 + 0.15 * (scale - 1.0)).clamp(2.0, 2.6));
     let tiers = 2 + (rand_unit(seed, 77, 1) * 2.0).floor() as usize; // 2 or 3
+    let tier_count = if lod == CanopyLod::Distant {
+        1.min(tiers)
+    } else {
+        tiers
+    };
     let tier_gap = 1.05;
     let length = ARM_LENGTH * 2.0;
     let width = ARM_LENGTH * 0.5;
     let hole = snap((0.22 * scale.clamp(0.85, 1.25) + 0.15).max(0.30));
     let mut pieces = Vec::new();
     let mut supports = Vec::new();
-    for tier in 0..tiers {
+    for tier in 0..tier_count {
         let top = snap(base_top + tier as f32 * tier_gap);
         let phase = if rand_unit(seed, 80 + tier as u64, 1) > 0.5 {
             0usize
@@ -942,12 +1063,235 @@ fn generate_palm(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
         .map(|piece| piece.center[1] + piece.half[1])
         .fold(2.0, f32::max)
         + 0.45;
-    CanopyLayout {
-        kind,
-        pieces,
-        supports,
-        trunk_top,
+    simplify_layout(
+        CanopyLayout {
+            kind,
+            pieces,
+            supports,
+            trunk_top,
+        },
+        lod,
+    )
+}
+
+/// Reed block mode: a cluster of thin square stalks with small block seed
+/// heads and a few horizontal leaf planks; no collision.
+fn generate_reeds_block(
+    seed: u64,
+    kind: VegetationKind,
+    scale: f32,
+    lod: CanopyLod,
+) -> CanopyLayout {
+    let mut pieces = Vec::new();
+    let stalks = 6 + (rand_unit(seed, 1, 1) * 4.0).floor() as usize;
+    let mut max_y = 0.4f32;
+    for index in 0..stalks {
+        let i = index as u64;
+        let angle = std::f32::consts::TAU * index as f32 / stalks as f32
+            + rand_signed(seed, 10 + i, 1) * 0.55;
+        let radius = (0.04 + 0.16 * rand_unit(seed, 20 + i, 1)) * scale;
+        let x = angle.cos() * radius;
+        let z = angle.sin() * radius;
+        let height = (0.95 + 0.75 * rand_unit(seed, 30 + i, 1)) * scale;
+        let width = (0.025 + 0.02 * rand_unit(seed, 40 + i, 1)) * scale;
+        pieces.push(CanopyPiece {
+            kind: PieceKind::Vertical,
+            center: [x, height * 0.5, z],
+            half: [width * 0.5, height * 0.5, width * 0.5],
+        });
+        let head_height = (0.10 + 0.08 * rand_unit(seed, 50 + i, 1)) * scale;
+        pieces.push(CanopyPiece {
+            kind: PieceKind::Vertical,
+            center: [x, height + head_height * 0.5, z],
+            half: [width * 0.62, head_height * 0.5, width * 0.62],
+        });
+        if rand_unit(seed, 60 + i, 1) > 0.35 {
+            let (dx, dz) = cardinal((index + (rand_unit(seed, 70 + i, 1) * 4.0) as usize) % 4);
+            let length = (0.18 + 0.16 * rand_unit(seed, 80 + i, 1)) * scale;
+            let leaf_y = (height * 0.58).max(0.2 * scale);
+            pieces.push(CanopyPiece {
+                kind: PieceKind::Horizontal,
+                center: [x + dx * length * 0.5, leaf_y, z + dz * length * 0.5],
+                half: [
+                    if dx != 0.0 {
+                        length * 0.5
+                    } else {
+                        0.04 * scale
+                    },
+                    0.02 * scale,
+                    if dz != 0.0 {
+                        length * 0.5
+                    } else {
+                        0.04 * scale
+                    },
+                ],
+            });
+        }
+        max_y = max_y.max(height + head_height);
     }
+    simplify_layout(
+        CanopyLayout {
+            kind,
+            pieces,
+            supports: Vec::new(),
+            trunk_top: max_y,
+        },
+        lod,
+    )
+}
+
+/// Fern block mode: low radial fronds made of stepped flat planks.
+fn generate_fern_block(
+    seed: u64,
+    kind: VegetationKind,
+    scale: f32,
+    lod: CanopyLod,
+) -> CanopyLayout {
+    let mut pieces = Vec::new();
+    let fronds = 5 + (rand_unit(seed, 101, 1) * 4.0).floor() as usize;
+    let mut max_y = 0.2f32;
+    let stem = (0.16 + 0.08 * rand_unit(seed, 102, 1)) * scale;
+    pieces.push(CanopyPiece {
+        kind: PieceKind::Vertical,
+        center: [0.0, stem * 0.5, 0.0],
+        half: [0.035 * scale, stem * 0.5, 0.035 * scale],
+    });
+    for frond in 0..fronds {
+        let i = frond as u64;
+        let (dx, dz) = cardinal(frond + (rand_unit(seed, 110 + i, 1) * 4.0) as usize);
+        let base_y = (0.18 + 0.10 * rand_unit(seed, 120 + i, 1)) * scale;
+        let length = (0.20 + 0.14 * rand_unit(seed, 130 + i, 1)) * scale;
+        let width = 0.085 * scale;
+        for segment in 0..2 {
+            let s = segment as f32;
+            let seg_len = length * if segment == 0 { 0.55 } else { 0.45 };
+            let center_dist = length * if segment == 0 { 0.28 } else { 0.78 };
+            let y = (base_y + 0.06 * scale) - s * 0.10 * scale;
+            pieces.push(CanopyPiece {
+                kind: PieceKind::Horizontal,
+                center: [
+                    dx * (center_dist + seg_len * 0.5),
+                    y.max(0.03 * scale),
+                    dz * (center_dist + seg_len * 0.5),
+                ],
+                half: [
+                    if dx != 0.0 {
+                        seg_len * 0.5
+                    } else {
+                        width * 0.5
+                    },
+                    0.025 * scale,
+                    if dz != 0.0 {
+                        seg_len * 0.5
+                    } else {
+                        width * 0.5
+                    },
+                ],
+            });
+            max_y = max_y.max(y + 0.05 * scale);
+        }
+    }
+    simplify_layout(
+        CanopyLayout {
+            kind,
+            pieces,
+            supports: Vec::new(),
+            trunk_top: max_y.max(0.3 * scale),
+        },
+        lod,
+    )
+}
+
+/// Flower block mode: square stem blocks plus a small cube head and block
+/// petals around it.
+fn generate_flower_block(
+    seed: u64,
+    kind: VegetationKind,
+    scale: f32,
+    lod: CanopyLod,
+) -> CanopyLayout {
+    let mut pieces = Vec::new();
+    let height = (0.52 + 0.28 * rand_unit(seed, 201, 1)) * scale;
+    let stem_w = (0.035 + 0.015 * rand_unit(seed, 202, 1)) * scale;
+    let segments = if lod == CanopyLod::Detailed { 2 } else { 1 };
+    for segment in 0..segments {
+        let seg_h = height / segments as f32;
+        pieces.push(CanopyPiece {
+            kind: PieceKind::Vertical,
+            center: [
+                rand_signed(seed, 210 + segment as u64, 1) * 0.015 * scale,
+                seg_h * (segment as f32 + 0.5),
+                rand_signed(seed, 220 + segment as u64, 1) * 0.015 * scale,
+            ],
+            half: [stem_w * 0.5, seg_h * 0.5, stem_w * 0.5],
+        });
+    }
+    let head_y = height;
+    let head = 0.085 * scale;
+    pieces.push(CanopyPiece {
+        kind: PieceKind::Vertical,
+        center: [0.0, head_y, 0.0],
+        half: [head * 0.5, head * 0.5, head * 0.5],
+    });
+    let petals = if lod == CanopyLod::Detailed { 6 } else { 4 };
+    let petal_size = 0.07 * scale;
+    let reach = 0.10 * scale;
+    for petal in 0..petals {
+        let (dx, dz) = if petals == 4 {
+            cardinal(petal)
+        } else {
+            let angle = std::f32::consts::TAU * petal as f32 / petals as f32;
+            (angle.cos(), angle.sin())
+        };
+        pieces.push(CanopyPiece {
+            kind: PieceKind::Horizontal,
+            center: [dx * reach, head_y + 0.01 * scale, dz * reach],
+            half: [petal_size * 0.5, petal_size * 0.35, petal_size * 0.5],
+        });
+    }
+    simplify_layout(
+        CanopyLayout {
+            kind,
+            pieces,
+            supports: Vec::new(),
+            trunk_top: head_y + head,
+        },
+        lod,
+    )
+}
+
+/// Grass/tall grass block mode: convert the 1-inch pillar cluster into shared
+/// canopy pieces so seasonal and winter materials apply uniformly.
+fn generate_grass_block(
+    seed: u64,
+    kind: VegetationKind,
+    scale: f32,
+    lod: CanopyLod,
+) -> CanopyLayout {
+    let cluster_seed = seed ^ 0x6772_6173_7300;
+    let cluster = if kind == VegetationKind::TallGrass {
+        GrassCluster::generate_tall(cluster_seed)
+    } else {
+        GrassCluster::generate(cluster_seed)
+    };
+    let pieces: Vec<CanopyPiece> = cluster
+        .pieces()
+        .into_iter()
+        .map(|(center, half)| CanopyPiece {
+            kind: PieceKind::Vertical,
+            center: [center[0] * scale, center[1] * scale, center[2] * scale],
+            half: [half[0] * scale, half[1] * scale, half[2] * scale],
+        })
+        .collect();
+    simplify_layout(
+        CanopyLayout {
+            kind,
+            pieces,
+            supports: Vec::new(),
+            trunk_top: cluster.max_height() * scale,
+        },
+        lod,
+    )
 }
 
 impl CanopyLayout {
@@ -960,12 +1304,17 @@ impl CanopyLayout {
         for piece in &self.pieces {
             let center = Vec3::from_array(piece.center);
             let half = Vec3::from_array(piece.half);
+            if half.x.abs() < 1e-4 || half.y.abs() < 1e-4 || half.z.abs() < 1e-4 {
+                push_single_face(&mut lit, &mut shadow, center, half, sun);
+                continue;
+            }
             push_box_faces(&mut lit, &mut shadow, center, half, sun);
+            let margin = OUTLINE_MARGIN.min(half.min_element() * 0.5);
             push_box_faces(
                 &mut FlatMesh::default(),
                 &mut outline,
                 center,
-                half + Vec3::splat(OUTLINE_MARGIN),
+                half + Vec3::splat(margin),
                 Vec3::ZERO,
             );
             push_box_edge_lines(&mut edge_lines, center, half);
@@ -1058,6 +1407,54 @@ fn push_box_faces(lit: &mut FlatMesh, shadow: &mut FlatMesh, center: Vec3, half:
     }
 }
 
+/// Zero-thickness leaf plane: one quad on the plane whose half extent is zero.
+fn push_single_face(
+    lit: &mut FlatMesh,
+    shadow: &mut FlatMesh,
+    center: Vec3,
+    half: Vec3,
+    sun: Vec3,
+) {
+    let x0 = center.x - half.x;
+    let x1 = center.x + half.x;
+    let y0 = center.y - half.y;
+    let y1 = center.y + half.y;
+    let z0 = center.z - half.z;
+    let z1 = center.z + half.z;
+    let (normal, a, b, c, d) = if half.y.abs() < 1e-4 {
+        (
+            Vec3::Y,
+            Vec3::new(x0, center.y, z0),
+            Vec3::new(x1, center.y, z0),
+            Vec3::new(x1, center.y, z1),
+            Vec3::new(x0, center.y, z1),
+        )
+    } else if half.x.abs() < 1e-4 {
+        (
+            Vec3::X,
+            Vec3::new(center.x, y0, z0),
+            Vec3::new(center.x, y0, z1),
+            Vec3::new(center.x, y1, z1),
+            Vec3::new(center.x, y1, z0),
+        )
+    } else {
+        (
+            Vec3::Z,
+            Vec3::new(x0, y0, center.z),
+            Vec3::new(x1, y0, center.z),
+            Vec3::new(x1, y1, center.z),
+            Vec3::new(x0, y1, center.z),
+        )
+    };
+    let target = if sun != Vec3::ZERO && normal.dot(sun) > 0.0 {
+        &mut *lit
+    } else {
+        &mut *shadow
+    };
+    target.triangle(a, b, c, normal);
+    target.triangle(a, c, d, normal);
+}
+
 /// Twelve thin line pairs along a box's edges, used for leafless winter trees.
 fn push_box_edge_lines(lines: &mut Vec<[f32; 3]>, center: Vec3, half: Vec3) {
     let x0 = center.x - half.x;
@@ -1111,6 +1508,68 @@ impl Plugin for LudifexCanopyPlugin {
     }
 }
 
+/// Centred unit cube (edge length 1 at the origin), shared by flying trunks
+/// and canopy debris cubes.
+pub(crate) fn unit_cube_mesh() -> BevyMesh {
+    let mut mesh = FlatMesh::default();
+    let h = 0.5f32;
+    let x0 = -h;
+    let x1 = h;
+    let y0 = -h;
+    let y1 = h;
+    let z0 = -h;
+    let z1 = h;
+    let faces = [
+        (
+            Vec3::X,
+            Vec3::new(x1, y0, z0),
+            Vec3::new(x1, y0, z1),
+            Vec3::new(x1, y1, z1),
+            Vec3::new(x1, y1, z0),
+        ),
+        (
+            Vec3::NEG_X,
+            Vec3::new(x0, y0, z1),
+            Vec3::new(x0, y0, z0),
+            Vec3::new(x0, y1, z0),
+            Vec3::new(x0, y1, z1),
+        ),
+        (
+            Vec3::Y,
+            Vec3::new(x0, y1, z0),
+            Vec3::new(x1, y1, z0),
+            Vec3::new(x1, y1, z1),
+            Vec3::new(x0, y1, z1),
+        ),
+        (
+            Vec3::NEG_Y,
+            Vec3::new(x0, y0, z1),
+            Vec3::new(x1, y0, z1),
+            Vec3::new(x1, y0, z0),
+            Vec3::new(x0, y0, z0),
+        ),
+        (
+            Vec3::Z,
+            Vec3::new(x1, y0, z1),
+            Vec3::new(x0, y0, z1),
+            Vec3::new(x0, y1, z1),
+            Vec3::new(x1, y1, z1),
+        ),
+        (
+            Vec3::NEG_Z,
+            Vec3::new(x0, y0, z0),
+            Vec3::new(x1, y0, z0),
+            Vec3::new(x1, y1, z0),
+            Vec3::new(x0, y1, z0),
+        ),
+    ];
+    for (normal, a, b, c, d) in faces {
+        mesh.triangle(a, b, c, normal);
+        mesh.triangle(a, c, d, normal);
+    }
+    mesh.into_bevy()
+}
+
 /// Square timber trunk prism reaching from the ground into the canopy.
 pub(crate) fn square_trunk_mesh(width: f32, height: f32) -> BevyMesh {
     let mut mesh = FlatMesh::default();
@@ -1150,10 +1609,31 @@ pub(crate) fn spawn_canopy(
             (Vec3::ZERO, Vec3::ZERO)
         }
     };
-    let lit_mesh = meshes.add(built.lit);
-    let shadow_mesh = meshes.add(built.shadow);
-    let outline_mesh = meshes.add(built.outline);
-    let edges_mesh = meshes.add(built.edges);
+    let empty = |mesh: &BevyMesh| mesh.attribute(BevyMesh::ATTRIBUTE_POSITION).is_none();
+    let lit_empty = empty(&built.lit);
+    let shadow_empty = empty(&built.shadow);
+    let outline_empty = empty(&built.outline);
+    let edges_empty = empty(&built.edges);
+    let lit_mesh = if lit_empty {
+        Handle::default()
+    } else {
+        meshes.add(built.lit)
+    };
+    let shadow_mesh = if shadow_empty {
+        Handle::default()
+    } else {
+        meshes.add(built.shadow)
+    };
+    let outline_mesh = if outline_empty {
+        Handle::default()
+    } else {
+        meshes.add(built.outline)
+    };
+    let edges_mesh = if edges_empty {
+        Handle::default()
+    } else {
+        meshes.add(built.edges)
+    };
     let lit_material = materials
         .lit
         .get(&(season, layout.kind))
@@ -1164,17 +1644,10 @@ pub(crate) fn spawn_canopy(
         .get(&(season, layout.kind))
         .cloned()
         .unwrap_or_else(|| materials.outline.clone());
-    let winter = season.is_winter();
-    let hide_surface = if winter {
-        Visibility::Hidden
-    } else {
-        Visibility::Inherited
-    };
-    let show_edges = if winter {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
+    // Winter faces are translucent materials on the same surface meshes; the
+    // opaque outline hull stays visible so borders keep their normal weight.
+    let hide_surface = Visibility::Inherited;
+    let show_edges = Visibility::Hidden;
     let root = commands
         .spawn((
             Transform::from_translation(origin),
@@ -1185,34 +1658,48 @@ pub(crate) fn spawn_canopy(
             },
         ))
         .id();
-    let outline_child = commands
-        .spawn((
-            Mesh3d(outline_mesh),
-            MeshMaterial3d(materials.outline.clone()),
-            hide_surface,
-        ))
-        .id();
-    let shadow_child = commands
-        .spawn((
-            Mesh3d(shadow_mesh.clone()),
-            MeshMaterial3d(shadow_material),
-            hide_surface,
-        ))
-        .id();
-    let lit_child = commands
-        .spawn((
-            Mesh3d(lit_mesh.clone()),
-            MeshMaterial3d(lit_material),
-            hide_surface,
-        ))
-        .id();
-    let edges_child = commands
-        .spawn((
-            Mesh3d(edges_mesh),
-            MeshMaterial3d(materials.edges.clone()),
-            show_edges,
-        ))
-        .id();
+    let spawn_child = |commands: &mut Commands,
+                       handle: Handle<BevyMesh>,
+                       is_empty: bool,
+                       material: Handle<StandardMaterial>,
+                       visibility: Visibility|
+     -> Entity {
+        if is_empty {
+            commands.spawn((visibility,)).id()
+        } else {
+            commands
+                .spawn((Mesh3d(handle), MeshMaterial3d(material), visibility))
+                .id()
+        }
+    };
+    let outline_child = spawn_child(
+        commands,
+        outline_mesh,
+        outline_empty,
+        materials.outline.clone(),
+        hide_surface,
+    );
+    let shadow_child = spawn_child(
+        commands,
+        shadow_mesh.clone(),
+        shadow_empty,
+        shadow_material,
+        hide_surface,
+    );
+    let lit_child = spawn_child(
+        commands,
+        lit_mesh.clone(),
+        lit_empty,
+        lit_material,
+        hide_surface,
+    );
+    let edges_child = spawn_child(
+        commands,
+        edges_mesh,
+        edges_empty,
+        materials.edges.clone(),
+        show_edges,
+    );
     commands
         .entity(root)
         .add_children(&[outline_child, shadow_child, lit_child, edges_child]);
@@ -1240,17 +1727,8 @@ fn apply_canopy_season(
     let Some(materials) = materials else {
         return;
     };
-    let winter = season.is_winter();
-    let surface_visibility = if winter {
-        Visibility::Hidden
-    } else {
-        Visibility::Inherited
-    };
-    let edges_visibility = if winter {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
+    let surface_visibility = Visibility::Inherited;
+    let edges_visibility = Visibility::Hidden;
     for visual in &visuals {
         if let Ok((mut visibility, _)) = nodes.get_mut(visual.edges_child) {
             *visibility = edges_visibility;
@@ -1260,17 +1738,15 @@ fn apply_canopy_season(
                 *visibility = surface_visibility;
             }
         }
-        if !winter {
-            if let Some(material) = materials.lit.get(&(*season, visual.layout.kind))
-                && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.lit_child)
-            {
-                mesh_material.0 = material.clone();
-            }
-            if let Some(material) = materials.shadow.get(&(*season, visual.layout.kind))
-                && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.shadow_child)
-            {
-                mesh_material.0 = material.clone();
-            }
+        if let Some(material) = materials.lit.get(&(*season, visual.layout.kind))
+            && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.lit_child)
+        {
+            mesh_material.0 = material.clone();
+        }
+        if let Some(material) = materials.shadow.get(&(*season, visual.layout.kind))
+            && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.shadow_child)
+        {
+            mesh_material.0 = material.clone();
         }
     }
 }
@@ -1394,12 +1870,21 @@ mod tests {
         assert!(conifer_sticks > 20);
         let coarse = generate_simple_layout(19, VegetationKind::Conifer, 1.0);
         assert!(!coarse.pieces.is_empty());
+        for piece in &coarse.pieces {
+            assert!(
+                piece.half[0].abs() < 1e-5
+                    || piece.half[1].abs() < 1e-5
+                    || piece.half[2].abs() < 1e-5,
+                "LOD leaf planks are zero-thickness single faces"
+            );
+        }
         for bar in coarse
             .pieces
             .iter()
             .filter(|piece| piece.kind == PieceKind::Vertical)
         {
-            assert!((bar.half[0] * 2.0 - HALF_CUBE).abs() < 1e-4);
+            assert!(bar.half[0].abs() < 1e-5);
+            assert!((bar.half[2] * 2.0 - HALF_CUBE).abs() < 1e-4);
         }
         // Palm: only horizontal narrow strips across multiple tiers.
         let palm = generate_layout(11, VegetationKind::Willow, 1.0);
@@ -1442,8 +1927,66 @@ mod tests {
         let (lit, shadow) = palette(CanopySeason::Autumn, VegetationKind::Broadleaf);
         assert!(lit[0] > lit[2] && lit[0] > 0.7 && shadow[0] > shadow[2]);
         assert!(shadow[0] / lit[0] > 0.7 && shadow[0] / lit[0] < 0.95);
-        assert!(CanopySeason::Winter.is_winter());
-        assert!(!CanopySeason::Autumn.is_winter());
+        assert_ne!(CanopySeason::Winter, CanopySeason::Autumn);
+    }
+
+    #[test]
+    fn winter_is_translucent_leafless_but_pines_stay_green() {
+        let (winter_lit, _) = palette(CanopySeason::Winter, VegetationKind::Broadleaf);
+        assert!(winter_lit[0] > 0.9 && winter_lit[1] > 0.9 && winter_lit[2] > 0.9);
+        let conifer_summer = palette(CanopySeason::Summer, VegetationKind::Conifer);
+        for season in [
+            CanopySeason::Spring,
+            CanopySeason::Summer,
+            CanopySeason::Autumn,
+            CanopySeason::Winter,
+        ] {
+            assert_eq!(palette(season, VegetationKind::Conifer), conifer_summer);
+        }
+        let (autumn, _) = palette(CanopySeason::Autumn, VegetationKind::Conifer);
+        assert!(autumn[1] > autumn[0], "pine autumn stays green, not yellow");
+    }
+
+    #[test]
+    fn distant_lod_keeps_only_the_first_silhouette_layer() {
+        let detailed = generate_layout(21, VegetationKind::Broadleaf, 1.0);
+        let simple = generate_simple_layout(21, VegetationKind::Broadleaf, 1.0);
+        let distant = generate_lod_layout(21, VegetationKind::Broadleaf, 1.0, CanopyLod::Distant);
+        assert!(!detailed.pieces.is_empty());
+        assert!(!simple.pieces.is_empty());
+        assert!(!distant.pieces.is_empty());
+        assert!(distant.pieces.len() < simple.pieces.len());
+        let max_y = |layout: &CanopyLayout| {
+            layout
+                .pieces
+                .iter()
+                .map(|piece| piece.center[1] + piece.half[1])
+                .fold(f32::MIN, f32::max)
+        };
+        assert!(max_y(&distant) < max_y(&simple) - CUBE);
+        for kind in [
+            VegetationKind::Reed,
+            VegetationKind::Willow,
+            VegetationKind::Broadleaf,
+            VegetationKind::Conifer,
+            VegetationKind::Fern,
+            VegetationKind::Flower,
+            VegetationKind::GrassTuft,
+            VegetationKind::TallGrass,
+        ] {
+            let layout = generate_layout(7, kind, 1.0);
+            assert!(!layout.pieces.is_empty(), "block layout for {kind:?}");
+            let lod = generate_lod_layout(7, kind, 1.0, CanopyLod::Simple);
+            assert!(!lod.pieces.is_empty());
+            for piece in &lod.pieces {
+                assert!(
+                    piece.half[0].abs() < 1e-5
+                        || piece.half[1].abs() < 1e-5
+                        || piece.half[2].abs() < 1e-5,
+                    "{kind:?} LOD piece is a single zero-thickness face"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1474,10 +2017,17 @@ mod tests {
                     .collect();
                 assert!(!horizontal.is_empty());
                 for piece in &horizontal {
-                    assert!(
-                        (piece.half[1] * 2.0 - CANOPY_PLANK_THICKNESS).abs() < 1e-4,
-                        "horizontal floor boards are thin and flat"
-                    );
+                    if detailed {
+                        assert!(
+                            (piece.half[1] * 2.0 - CANOPY_PLANK_THICKNESS).abs() < 1e-4,
+                            "detailed horizontal floor boards are thin and solid"
+                        );
+                    } else {
+                        assert!(
+                            piece.half[1].abs() < 1e-5,
+                            "LOD floor boards are zero-thickness single faces"
+                        );
+                    }
                 }
                 let mut levels: Vec<i32> = horizontal
                     .iter()
