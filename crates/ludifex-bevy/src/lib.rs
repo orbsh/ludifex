@@ -567,7 +567,11 @@ pub struct LudifexObstacles {
     pub built_cylinders: Vec<CollisionCylinder>,
     pub built_segments: Vec<CollisionSegment>,
     pub built_boxes: Vec<CollisionBox>,
+    /// Static full-collision boxes: square tree trunks extending into canopies.
+    pub static_boxes: Vec<CollisionBox>,
     pub canopy_platforms: Vec<CanopyPlatform>,
+    /// Top-collidable grass pillar clusters (horizontal pass-through below top).
+    pub grass_platforms: Vec<CanopyPlatform>,
     pub canopy_boards: Vec<CanopyBoard>,
 }
 
@@ -663,7 +667,7 @@ impl LudifexObstacles {
                     p = closest + normal * min_distance;
                 }
             }
-            for box_collider in &self.built_boxes {
+            for box_collider in self.built_boxes.iter().chain(self.static_boxes.iter()) {
                 if feet_y >= box_collider.top || feet_y + body_height <= box_collider.bottom {
                     continue;
                 }
@@ -753,7 +757,11 @@ impl LudifexObstacles {
                 support = box_collider.top;
             }
         }
-        for platform in &self.canopy_platforms {
+        for platform in self
+            .canopy_platforms
+            .iter()
+            .chain(self.grass_platforms.iter())
+        {
             if platform.top > ceiling || platform.top <= support {
                 continue;
             }

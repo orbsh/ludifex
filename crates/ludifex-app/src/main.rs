@@ -13,6 +13,7 @@ mod build;
 mod canopy;
 mod creature;
 mod cursor;
+mod grass;
 mod hud_keys;
 mod humanoid;
 mod lock_hud;
@@ -38,9 +39,9 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::Msaa;
 use bevy::window::WindowPlugin;
 use ludifex_bevy::{
-    CharacterInfo, ChunkVisibility, CollisionCylinder, CollisionRing, LudifexCharacters,
-    LudifexConsole, LudifexModes, LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld,
-    MainMode, MoveAction, PlayerLocomotion,
+    CanopyPlatform, CharacterInfo, ChunkVisibility, CollisionBox, CollisionCylinder, CollisionRing,
+    LudifexCharacters, LudifexConsole, LudifexModes, LudifexObstacles, LudifexPlayer,
+    LudifexPlugin, LudifexWorld, MainMode, MoveAction, PlayerLocomotion,
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
@@ -359,6 +360,7 @@ fn setup_scene(
     let mut obstacles = LudifexObstacles::default();
     let mut canopy_layouts: Vec<Option<canopy::CanopyLayout>> =
         Vec::with_capacity(vegetation.len());
+    let mut grass_layouts: Vec<Option<grass::GrassCluster>> = Vec::with_capacity(vegetation.len());
     let mut claimed_canopy: Vec<canopy::WorldPiece> = Vec::new();
     // Fence ring blocks crossing outside/inside while below its top.
     obstacles.rings.push(CollisionRing {
@@ -384,9 +386,33 @@ fn setup_scene(
             top: spawn.position[1] + height,
         });
     }
-    // Trees collide through their trunks (branches will also collide once they
-    // exist); leaves/crowns deliberately have no collision volume.
+    // Grass tufts: 1-inch square pillars randomly clustered; top supports,
+    // sides pass through; dark outline rendered separately at spawn.
     for instance in &vegetation {
+        if instance.kind == VegetationKind::GrassTuft {
+            let cluster = grass::GrassCluster::generate(canopy::seed_for(
+                instance.position,
+                seed.0 ^ 0x6772_6173_7300,
+            ));
+            let origin_y = instance.position[1] + 0.02;
+            obstacles.grass_platforms.push(CanopyPlatform {
+                center: [instance.position[0], instance.position[2]],
+                half: cluster.top_half_extents(),
+                top: origin_y + cluster.max_height(),
+                thickness: 0.04,
+            });
+            grass_layouts.push(Some(cluster));
+        } else {
+            grass_layouts.push(None);
+        }
+    }
+    // Trees: square trunks extending into the canopy (full collision); canopy
+    // planks are generated in vegetation order and later ones lose overlaps.
+    for instance in &vegetation {
+        if instance.kind == VegetationKind::GrassTuft {
+            canopy_layouts.push(None);
+            continue;
+        }
         let base_radius = match instance.kind {
             VegetationKind::Willow => 0.22f32,
             VegetationKind::Broadleaf => 0.26,
@@ -396,13 +422,6 @@ fn setup_scene(
                 continue;
             }
         };
-        let radius = (base_radius * instance.scale).max(0.14);
-        obstacles.cylinders.push(CollisionCylinder {
-            center: [instance.position[0], instance.position[2]],
-            radius,
-            bottom: instance.position[1],
-            top: instance.position[1] + 3.5 * instance.scale,
-        });
         let mut layout = canopy::generate_layout(
             canopy::seed_for(instance.position, seed.0),
             instance.kind,
@@ -416,6 +435,14 @@ fn setup_scene(
         canopy::carve_overlaps(&mut layout, origin, &mut claimed_canopy);
         obstacles.canopy_platforms.extend(layout.platforms(origin));
         obstacles.canopy_boards.extend(layout.boards(origin));
+        let trunk_width = (base_radius * 2.0 * instance.scale).max(0.28);
+        obstacles.static_boxes.push(CollisionBox {
+            center: [instance.position[0], instance.position[2]],
+            half: [trunk_width * 0.5, trunk_width * 0.5],
+            rotation: 0.0,
+            bottom: instance.position[1],
+            top: origin.y + layout.trunk_top,
+        });
         canopy_layouts.push(Some(layout));
     }
     commands.insert_resource(obstacles);
@@ -520,7 +547,8 @@ fn setup_scene(
     let willow_mat = mat(&mut materials, 0.42, 0.63, 0.32);
     let broadleaf_mat = mat(&mut materials, 0.22, 0.52, 0.22);
     let conifer_mat = mat(&mut materials, 0.12, 0.36, 0.21);
-    let canopy_materials = canopy::make_canopy_materials(&mut materials, *season);
+    let canopy_materials = canopy::make_canopy_materials(&mut materials);
+    commands.insert_resource(canopy_materials.clone());
     let fern_mat = mat(&mut materials, 0.19, 0.47, 0.25);
     let flower_mat = mat(&mut materials, 0.86, 0.72, 0.30);
     let grass_mat = mat(&mut materials, 0.34, 0.60, 0.25);
@@ -577,12 +605,21 @@ fn setup_scene(
         )
         .with_rotation(Quat::from_rotation_y(instance.rotation))
         .with_scale(Vec3::splat(instance.scale));
-        if let Some((trunk_mesh, trunk_material)) = &asset.trunk {
+        if let Some(Some(cluster)) = grass_layouts.get(index).cloned() {
+            let (crown, outline) = cluster.build_meshes();
+            let crown_mesh = meshes.add(crown);
+            let outline_mesh = meshes.add(outline);
             commands.spawn((
-                Mesh3d(trunk_mesh.clone()),
-                MeshMaterial3d(trunk_material.clone()),
+                Mesh3d(crown_mesh),
+                MeshMaterial3d(grass_mat.clone()),
                 transform,
             ));
+            commands.spawn((
+                Mesh3d(outline_mesh),
+                MeshMaterial3d(canopy_materials.outline.clone()),
+                transform,
+            ));
+            continue;
         }
         if let Some(Some(layout)) = canopy_layouts.get(index).cloned() {
             let origin = Vec3::new(
@@ -590,6 +627,22 @@ fn setup_scene(
                 instance.position[1] + 0.02,
                 instance.position[2],
             );
+            let trunk_width = match instance.kind {
+                VegetationKind::Willow => 0.22,
+                VegetationKind::Broadleaf => 0.26,
+                VegetationKind::Conifer => 0.20,
+                _ => 0.24,
+            } * 2.0
+                * instance.scale;
+            let trunk_mesh = meshes.add(canopy::square_trunk_mesh(
+                trunk_width.max(0.28),
+                layout.trunk_top,
+            ));
+            commands.spawn((
+                Mesh3d(trunk_mesh),
+                MeshMaterial3d(bark_mat.clone()),
+                Transform::from_xyz(origin.x, origin.y, origin.z),
+            ));
             canopy::spawn_canopy(
                 &mut commands,
                 &mut meshes,
@@ -599,6 +652,13 @@ fn setup_scene(
                 *season,
             );
         } else {
+            if let Some((trunk_mesh, trunk_material)) = &asset.trunk {
+                commands.spawn((
+                    Mesh3d(trunk_mesh.clone()),
+                    MeshMaterial3d(trunk_material.clone()),
+                    transform,
+                ));
+            }
             commands.spawn((
                 Mesh3d(asset.crown.clone()),
                 MeshMaterial3d(asset.crown_material.clone()),

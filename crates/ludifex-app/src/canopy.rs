@@ -56,7 +56,7 @@ impl CanopySun {
     }
 }
 
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) enum CanopySeason {
     Spring,
     #[default]
@@ -174,6 +174,8 @@ impl Rect {
 pub(crate) struct CanopyLayout {
     pub kind: VegetationKind,
     pub pieces: Vec<CanopyPiece>,
+    /// Square trunk top height (tree-local): reaches inside the canopy shell.
+    pub trunk_top: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -189,19 +191,21 @@ pub(crate) struct CanopyVisual {
     pub layout: CanopyLayout,
     pub lit_mesh: Handle<BevyMesh>,
     pub shadow_mesh: Handle<BevyMesh>,
+    pub outline_child: Entity,
+    pub shadow_child: Entity,
+    pub lit_child: Entity,
+    pub edges_child: Entity,
 }
 
+#[derive(Resource, Clone)]
 pub(crate) struct CanopyMaterials {
     pub outline: Handle<StandardMaterial>,
     pub edges: Handle<StandardMaterial>,
-    pub lit: HashMap<VegetationKind, Handle<StandardMaterial>>,
-    pub shadow: HashMap<VegetationKind, Handle<StandardMaterial>>,
+    pub lit: HashMap<(CanopySeason, VegetationKind), Handle<StandardMaterial>>,
+    pub shadow: HashMap<(CanopySeason, VegetationKind), Handle<StandardMaterial>>,
 }
 
-pub(crate) fn make_canopy_materials(
-    materials: &mut Assets<StandardMaterial>,
-    season: CanopySeason,
-) -> CanopyMaterials {
+pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) -> CanopyMaterials {
     let mat = |materials: &mut Assets<StandardMaterial>, rgb: [f32; 3]| {
         materials.add(StandardMaterial {
             base_color: Color::srgb(rgb[0], rgb[1], rgb[2]),
@@ -225,14 +229,21 @@ pub(crate) fn make_canopy_materials(
     });
     let mut lit = HashMap::new();
     let mut shadow = HashMap::new();
-    for kind in [
-        VegetationKind::Willow,
-        VegetationKind::Broadleaf,
-        VegetationKind::Conifer,
+    for season in [
+        CanopySeason::Spring,
+        CanopySeason::Summer,
+        CanopySeason::Autumn,
+        CanopySeason::Winter,
     ] {
-        let (lit_color, shadow_color) = palette(season, kind);
-        lit.insert(kind, mat(materials, lit_color));
-        shadow.insert(kind, mat(materials, shadow_color));
+        for kind in [
+            VegetationKind::Willow,
+            VegetationKind::Broadleaf,
+            VegetationKind::Conifer,
+        ] {
+            let (lit_color, shadow_color) = palette(season, kind);
+            lit.insert((season, kind), mat(materials, lit_color));
+            shadow.insert((season, kind), mat(materials, shadow_color));
+        }
     }
     CanopyMaterials {
         outline,
@@ -380,7 +391,16 @@ fn generate_sparse(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout 
             break;
         }
     }
-    CanopyLayout { kind, pieces }
+    let trunk_top = pieces
+        .iter()
+        .map(|piece| piece.center[1] + piece.half[1])
+        .fold(2.0, f32::max)
+        + 0.45;
+    CanopyLayout {
+        kind,
+        pieces,
+        trunk_top,
+    }
 }
 
 fn grow_layer(seed: u64, layer: usize, previous: Option<&CellSet>) -> CellSet {
@@ -614,7 +634,12 @@ fn generate_voxel_shell(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLa
             }
         }
     }
-    CanopyLayout { kind, pieces }
+    let trunk_top = base_y + (layers.len() as f32 - 0.75) * CUBE;
+    CanopyLayout {
+        kind,
+        pieces,
+        trunk_top,
+    }
 }
 
 /// Later canopy loses pieces overlapping any earlier canopy (time order; no
@@ -827,8 +852,22 @@ impl Plugin for LudifexCanopyPlugin {
         app.init_resource::<CanopySun>()
             .init_resource::<CanopyRuntime>()
             .insert_resource(CanopySeason::from_env())
-            .add_systems(Update, check_canopy_sunlight);
+            .add_systems(Update, (check_canopy_sunlight, apply_canopy_season));
     }
+}
+
+/// Square timber trunk prism reaching from the ground into the canopy.
+pub(crate) fn square_trunk_mesh(width: f32, height: f32) -> BevyMesh {
+    let mut mesh = FlatMesh::default();
+    let mut unused = FlatMesh::default();
+    push_box_faces(
+        &mut unused,
+        &mut mesh,
+        Vec3::new(0.0, height * 0.5, 0.0),
+        Vec3::new(width * 0.5, height * 0.5, width * 0.5),
+        Vec3::ZERO,
+    );
+    mesh.into_bevy()
 }
 
 pub(crate) fn spawn_canopy(
@@ -847,37 +886,116 @@ pub(crate) fn spawn_canopy(
     let edges_mesh = meshes.add(built.edges);
     let lit_material = materials
         .lit
-        .get(&layout.kind)
+        .get(&(season, layout.kind))
         .cloned()
         .unwrap_or_else(|| materials.outline.clone());
     let shadow_material = materials
         .shadow
-        .get(&layout.kind)
+        .get(&(season, layout.kind))
         .cloned()
         .unwrap_or_else(|| materials.outline.clone());
-    let mut root = commands.spawn((
-        CanopyVisual {
-            layout,
-            lit_mesh: lit_mesh.clone(),
-            shadow_mesh: shadow_mesh.clone(),
-        },
-        Transform::from_translation(origin),
-    ));
-    if season.is_winter() {
-        root.with_children(|parent| {
-            parent.spawn((Mesh3d(edges_mesh), MeshMaterial3d(materials.edges.clone())));
-        });
+    let winter = season.is_winter();
+    let hide_surface = if winter {
+        Visibility::Hidden
     } else {
-        root.with_children(|parent| {
-            parent.spawn((
-                Mesh3d(outline_mesh),
-                MeshMaterial3d(materials.outline.clone()),
-            ));
-            parent.spawn((Mesh3d(shadow_mesh), MeshMaterial3d(shadow_material)));
-            parent.spawn((Mesh3d(lit_mesh), MeshMaterial3d(lit_material)));
-        });
+        Visibility::Inherited
+    };
+    let show_edges = if winter {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    let root = commands
+        .spawn((Transform::from_translation(origin), Visibility::Inherited))
+        .id();
+    let outline_child = commands
+        .spawn((
+            Mesh3d(outline_mesh),
+            MeshMaterial3d(materials.outline.clone()),
+            hide_surface,
+        ))
+        .id();
+    let shadow_child = commands
+        .spawn((
+            Mesh3d(shadow_mesh.clone()),
+            MeshMaterial3d(shadow_material),
+            hide_surface,
+        ))
+        .id();
+    let lit_child = commands
+        .spawn((
+            Mesh3d(lit_mesh.clone()),
+            MeshMaterial3d(lit_material),
+            hide_surface,
+        ))
+        .id();
+    let edges_child = commands
+        .spawn((
+            Mesh3d(edges_mesh),
+            MeshMaterial3d(materials.edges.clone()),
+            show_edges,
+        ))
+        .id();
+    commands
+        .entity(root)
+        .add_children(&[outline_child, shadow_child, lit_child, edges_child]);
+    commands.entity(root).insert(CanopyVisual {
+        layout,
+        lit_mesh,
+        shadow_mesh,
+        outline_child,
+        shadow_child,
+        lit_child,
+        edges_child,
+    });
+    root
+}
+
+fn apply_canopy_season(
+    season: Res<CanopySeason>,
+    materials: Option<Res<CanopyMaterials>>,
+    visuals: Query<&CanopyVisual>,
+    mut nodes: Query<(&mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
+) {
+    if !season.is_changed() {
+        return;
     }
-    root.id()
+    let Some(materials) = materials else {
+        return;
+    };
+    let winter = season.is_winter();
+    let surface_visibility = if winter {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    let edges_visibility = if winter {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for visual in &visuals {
+        if let Ok((mut visibility, _)) = nodes.get_mut(visual.edges_child) {
+            *visibility = edges_visibility;
+        }
+        for child in [visual.outline_child, visual.shadow_child, visual.lit_child] {
+            if let Ok((mut visibility, _)) = nodes.get_mut(child) {
+                *visibility = surface_visibility;
+            }
+        }
+        if !winter {
+            if let Some(material) = materials.lit.get(&(*season, visual.layout.kind))
+                && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.lit_child)
+            {
+                mesh_material.0 = material.clone();
+            }
+            if let Some(material) = materials.shadow.get(&(*season, visual.layout.kind))
+                && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.shadow_child)
+            {
+                mesh_material.0 = material.clone();
+            }
+        }
+    }
 }
 
 fn check_canopy_sunlight(

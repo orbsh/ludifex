@@ -134,6 +134,7 @@ fn handle_ui_keys(
     mut world: ResMut<LudifexWorld>,
     mut pointer: ResMut<LudifexPointerMode>,
     mut modes: ResMut<LudifexModes>,
+    mut season: ResMut<crate::canopy::CanopySeason>,
 ) {
     for event in keyboard.read() {
         if event.state != ButtonState::Pressed {
@@ -148,6 +149,9 @@ fn handle_ui_keys(
                 }
                 KeyCode::Enter | KeyCode::NumpadEnter => {
                     let line = std::mem::take(&mut console.input);
+                    if handle_set_season(&line, &mut season, &mut console) {
+                        continue;
+                    }
                     let mut ctx = ConsoleContext {
                         world: &mut world.0,
                         camera: &mut camera,
@@ -554,8 +558,12 @@ fn run_command(
     console: &mut LudifexConsole,
     pointer: &mut LudifexPointerMode,
     modes: &mut LudifexModes,
+    season: &mut crate::canopy::CanopySeason,
     line: &str,
 ) {
+    if handle_set_season(line, season, console) {
+        return;
+    }
     let mut ctx = ConsoleContext {
         world: &mut world.0,
         camera,
@@ -567,6 +575,39 @@ fn run_command(
         modes,
     };
     execute_console_line(&mut ctx, line);
+}
+
+fn handle_set_season(
+    line: &str,
+    season: &mut crate::canopy::CanopySeason,
+    console: &mut LudifexConsole,
+) -> bool {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.first() != Some(&"set") || parts.get(1) != Some(&"season") {
+        return false;
+    }
+    let choice = parts.get(2).and_then(|value| value.parse::<u8>().ok());
+    let mapped = match choice {
+        Some(1) => Some((crate::canopy::CanopySeason::Spring, "spring")),
+        Some(2) => Some((crate::canopy::CanopySeason::Summer, "summer")),
+        Some(3) => Some((crate::canopy::CanopySeason::Autumn, "autumn")),
+        Some(4) => Some((crate::canopy::CanopySeason::Winter, "winter")),
+        _ => None,
+    };
+    let reply = if let Some((value, name)) = mapped {
+        *season = value;
+        format!("season = {} ({name})", choice.unwrap_or_default())
+    } else {
+        "usage: set season 1|2|3|4 (1 spring, 2 summer, 3 autumn, 4 winter)".to_string()
+    };
+    console.output.push(format!("> {}", line.trim()));
+    console.output.push(reply);
+    if console.output.len() > 120 {
+        let drop = console.output.len() - 120;
+        console.output.drain(0..drop);
+    }
+    console.revision = console.revision.wrapping_add(1);
+    true
 }
 
 fn spawn_command_button(
@@ -604,7 +645,8 @@ fn spawn_command_button(
                   characters: Res<LudifexCharacters>,
                   mut console: ResMut<LudifexConsole>,
                   mut pointer: ResMut<LudifexPointerMode>,
-                  mut modes: ResMut<LudifexModes>| {
+                  mut modes: ResMut<LudifexModes>,
+                  mut season: ResMut<crate::canopy::CanopySeason>| {
                 run_command(
                     &mut world,
                     &mut camera,
@@ -614,6 +656,7 @@ fn spawn_command_button(
                     &mut console,
                     &mut pointer,
                     &mut modes,
+                    &mut season,
                     command,
                 );
             },
