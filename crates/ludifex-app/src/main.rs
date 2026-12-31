@@ -458,7 +458,7 @@ fn setup_scene(
         }
     }
     // All vegetation is generated in block mode through the canopy layout
-    // system. Trees get square trunks (full collision) and detailed canopy
+    // system. Trees get octagonal trunks (full collision) and detailed canopy
     // platforms; understory plants are visual block clusters. LOD: detailed
     // near, zero-thickness single-face planks at middle distance, and only
     // the first silhouette layer far away. Most broadleaf canopies sit high;
@@ -511,11 +511,13 @@ fn setup_scene(
             ),
         };
         if is_tree {
+            // Realistic trunk proportions: ~0.20-0.34 m diameter at scale 1
+            // instead of the old 0.52-0.72 m columns.
             let base_radius = match instance.kind {
-                VegetationKind::Willow => 0.22f32,
-                VegetationKind::Broadleaf => 0.26,
-                VegetationKind::Conifer => 0.20,
-                _ => 0.24,
+                VegetationKind::Willow => 0.115f32,
+                VegetationKind::Broadleaf => 0.13,
+                VegetationKind::Conifer => 0.10,
+                _ => 0.12,
             };
             let platforms = if lod == canopy::CanopyLod::Detailed {
                 obstacles.canopy_boards.extend(layout.boards(origin));
@@ -524,7 +526,7 @@ fn setup_scene(
                 Vec::new()
             };
             let trunk_top = layout.trunk_top;
-            let trunk_width = (base_radius * 2.0 * instance.scale).max(0.28);
+            let trunk_width = (base_radius * 2.0 * instance.scale).max(0.16);
             let trunk_box = CollisionBox {
                 center: [instance.position[0], instance.position[2]],
                 half: [trunk_width * 0.5, trunk_width * 0.5],
@@ -656,7 +658,7 @@ fn setup_scene(
     let canopy_materials = canopy::make_canopy_materials(&mut materials, &mut leaf_materials);
     commands.insert_resource(canopy_materials.clone());
 
-    let unit_trunk_mesh = meshes.add(canopy::square_trunk_mesh(1.0, 1.0));
+    let unit_trunk_mesh = meshes.add(canopy::octagonal_trunk_mesh(1.0, 1.0));
     let unit_cube_mesh = meshes.add(canopy::unit_cube_mesh());
     commands.insert_resource(tree_lifecycle::TreeLiveAssets {
         cube_mesh: unit_cube_mesh,
@@ -674,13 +676,13 @@ fn setup_scene(
         let tree_index = tree_indices.get(index).copied().flatten();
         if let Some(tree_index) = tree_index {
             let trunk_width = match instance.kind {
-                VegetationKind::Willow => 0.22,
-                VegetationKind::Broadleaf => 0.26,
-                VegetationKind::Conifer => 0.20,
-                _ => 0.24,
+                VegetationKind::Willow => 0.115,
+                VegetationKind::Broadleaf => 0.13,
+                VegetationKind::Conifer => 0.10,
+                _ => 0.12,
             } * 2.0
                 * instance.scale;
-            let trunk_width = trunk_width.max(0.28);
+            let trunk_width = trunk_width.max(0.16);
             let trunk_top = layout.trunk_top;
             commands.spawn((
                 Mesh3d(unit_trunk_mesh.clone()),

@@ -17,9 +17,12 @@ and large random holes can drop a walker to a lower tier.
 1. **Two layers: canopy silhouette and leaf layer.**
    - *Canopy layer* (树冠层) is the multi-layer silhouette. Broadleaf is a
      cotton-ball shape: 3–5 connected random layers of 6-foot cube cells.
-     Conifer is a tower: regular square rings in half-cube coordinates whose
-     radius shrinks by half a cube per layer (constant `CONIFER_SLOPE_HALF`,
-     default 0.5 cube), ending in a single-cell top. Palm has no voxel
+     Conifer is a tall, slim tower: 21 short-stick tiers (7 six-foot layers,
+     each holding 3 two-foot sub-tiers), square footprint half-side shrinking
+     linearly from 2.10 m at the bottom to 0.15 m at the top; every upper tier
+     sits inside the previous tier's footprint. Total height is about 3× the
+     bottom width (the old 5 six-foot layers with ~3.6 m bottom radius were
+     squat). Palm has no voxel
      silhouette; its leaf layer itself forms the tiers.
    - *Leaf layer* (树叶层) is generated on that surface and is species-specific:
      broadleaf uses asymmetric BSP cuts instead of a regular grid — each cut
@@ -35,10 +38,11 @@ and large random holes can drop a walker to a lower tier.
      0.20 m (twice the old 0.10 m) via `DEFAULT_LEAF_GAP`, tunable through
      `LUDIFEX_CANOPY_LEAF_GAP`. Adjacent same-plane cells merge with 20%
      probability into a width-doubled region before cutting, producing large
-     colour blocks crossing voxel boundaries. Conifer fills its ring cells with
-     randomly staggered 1/2-foot square vertical sticks at random density (at
-     least one per cell in detailed mode); palm uses only horizontal narrow
-     strips (1.2 × 0.3 m) in 2–3 stacked tiers and never vertical panels.
+     colour blocks crossing voxel boundaries. Conifer places 0.15-foot-square short vertical sticks around each tier's
+     square perimeter at ~0.30 m spacing (keep chance 0.78, at least one per
+     tier); sticks are 0.40 m tall — one third of the old ~1.2 m sticks —
+     centred between tier floors; palm uses only horizontal narrow strips
+     (1.2 × 0.3 m) in 2–3 stacked tiers and never vertical panels.
 2. **Every multi-layer tier is a floor layer.** Horizontal separations are
    mandatory and may not be omitted, including those hidden inside the canopy
    between stacked layers. Every layer cell gets discrete horizontal boards on
@@ -46,9 +50,10 @@ and large random holes can drop a walker to a lower tier.
    merge with 20% probability before cutting, at most 12 pieces per region,
    varied large/small boards under the same visible bounds: min side 0.22 m,
    max side 1.05 m, aspect ratio ≤ 1.60, random omissions/gaps, at least one
-   board per cell; no regular 2×2 or 3×3 grid). Conifer tier floors span the
-   whole square tier footprint (including cells inside the stick ring), not
-   just the ring; broadleaf floors span every occupied cell of the layer.
+   board per cell; no regular 2×2 or 3×3 grid). Conifer has an independent floor for
+   every 2-foot sub-tier, with board edges strictly inside the stick ring
+   (board half-extent = tier radius − `BAR_SIZE`); broadleaf floors span every
+   occupied cell of the layer.
 3. **Tier floors are deliberately uneven and can have big holes.**
    - Board tops are staggered in 0.15 m steps over −0.30..+0.30 m, so adjacent
      boards differ by up to 0.60 m and some steps require a jump. Boards are
@@ -64,18 +69,19 @@ and large random holes can drop a walker to a lower tier.
      a defect to smooth away.
 4. **Passability and collision.** Tier floor boards are one-way platforms:
    solid from above, passable upward from below. Vertical panels and conifer
-   sticks are passable in all directions and only occlude sight. Trunks are
-   square prisms reaching from the ground into the canopy interior and are
-   fully collidable. Detailed trees (within 48 m of the clearing) carry the
+   sticks are passable in all directions and only occlude sight. Trunks are octagonal prisms by default, thinned to realistic proportions
+   (~0.20–0.34 m diameter at scale 1; the old 0.52–0.72 m square columns were
+   too thick), reaching from the ground into the canopy interior and are fully
+   collidable. Detailed trees (within 48 m of the clearing) carry the
    collision platforms; LOD trees are visual only. Vertical leaf boards and
    horizontal floor boards keep at least one foot (1 尺, default
    `DEFAULT_TIER_CLEARANCE = 0.30 m`, tunable via
    `LUDIFEX_CANOPY_TIER_CLEARANCE`) of vertical empty space above and below:
    the vertical board region is inset so visible boards sit about one foot
-   from both the upper and lower tier planes; conifer sticks are likewise
-   inset by `tier_clearance` at top and bottom. From below, an observer can
-   see the feet of someone standing near a tier edge through the open band,
-   and the tree reads as separate layers from outside.
+   from both the upper and lower tier planes; conifer short-stick tiers use 2-foot (0.60 m) spacing with 0.40 m sticks,
+   leaving 0.10 m clearance top and bottom. From below, an observer can see the
+   feet of someone standing near a tier edge through the open band, and the
+   tree reads as separate layers from outside.
 5. **Sun, light and seasons.** The sun is fixed at a 45° elevation and only
    classifies faces into lit/shadow; passability and collision never depend on
    the sun. Canopy materials are unlit and the shadow palette is only slightly
@@ -109,13 +115,13 @@ and large random holes can drop a walker to a lower tier.
    cached clones for character/animal materials). This affects presentation
    only, never collision or world state, and restores opacity when the sight
    line clears.
-10. **Horizontal floor boards are opaque.** Canopy horizontal floor boards
-    live in separate mesh/material child entities; whenever their surface is
-    rendered it uses opaque material (`AlphaMode::Opaque`, alpha 1) and is
-    unaffected by camera line-of-sight fade. In winter snow (default) they keep
-    their white opaque surface; in winter clear/rain they are rendered as a
-    separate outline hull instead (no opaque surface), so a clear winter has no
-    snow-covered white boards. A player deep inside a tree cannot look down
+10. **Horizontal floor boards and season opacity.** Canopy horizontal floor
+    boards live in separate meshes and are unaffected by camera line-of-sight
+    fade. Outside winter they use opaque material (`AlphaMode::Opaque`, alpha
+    1). In winter snow (default) snow boards use near-opaque white (alpha 0.90);
+    in winter clear/rain they render as a near-transparent white haze
+    (`winter_floor` + `WinterLeafMaterial`) with the normal silhouette outline
+    (`outline_winter`). A player deep inside a tree cannot look down
     through the floor at players below, avoiding a one-sided fight where the
     lower player is only hit without a way to strike back; from inside, the
     sequence of opaque platforms reads clearly.
@@ -124,7 +130,8 @@ and large random holes can drop a walker to a lower tier.
     `weather clear|rain|snow` (also `set weather ...`, with `晴`/`雨`/`雪`
     aliases) switches it. Weather combines with season for winter appearance:
     winter snow keeps near-opaque white horizontal boards (alpha 0.90); winter
-    clear or rain renders horizontal boards as hollow contour shells; vertical
+    clear or rain renders horizontal boards with the near-transparent white
+    haze and normal outline silhouette; vertical
     leaves of non-conifers render normally (outline hull) with near-transparent
     white faces (alpha 0.01) in winter regardless of weather. Season and weather are
     closed enums, not extension traits: external extension is not needed, only
@@ -159,8 +166,9 @@ and large random holes can drop a walker to a lower tier.
 - *Making every floor a single flat plane:* simple, but contradicts the intent
   that boards are discrete, uneven and occasionally missing; some gaps should
   require a jump or a fall.
-- *Making conifer tier floors only the outer ring:* a ring with a hollow centre
-  is not a floor; the interior hidden inside the tower needs boards too.
+- *Letting conifer floor boards extend past the stick ring:* boards now stay
+  strictly inside the stick ring; overhanging platforms looked too wide from
+  below.
 - *Using PBR lighting for the fake lit/shadow split:* double shading turns
   shadow faces black; deterministic unlit palettes give the desired slight
   difference.
@@ -183,7 +191,7 @@ and large random holes can drop a walker to a lower tier.
   horizontal floors on both detailed and far layouts, clustered big holes that
   always leave part of the layer solid, BSP size/aspect bounds, one-foot
   vertical edge clearance, doubled default gap and opaque floor materials
-  (app 51 tests, bevy plugin 35).
+  (app 52 tests, bevy plugin 35).
 - ADR-0026 remains the platform-mechanics ruling (one-way support,
   non-colliding vertical boards); this ADR is the consolidated tree-design
   ruling and takes precedence where they overlap.

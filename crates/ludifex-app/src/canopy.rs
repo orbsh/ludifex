@@ -41,10 +41,17 @@ const CUBE: f32 = 1.80;
 const HALF_CUBE: f32 = CUBE * 0.5;
 /// Half-foot square cross-section for detailed canopy bars.
 const BAR_SIZE: f32 = 0.15;
-const BAR_STAGGER: f32 = 0.15;
-/// Regular conifer rings: bottom radius in half-cubes and per-layer shrink.
-const CONIFER_BOTTOM_RADIUS_HALF: i32 = 4;
-const CONIFER_SLOPE_HALF: i32 = 1;
+/// Conifer tiers: 21 short-stick tiers = 7 six-foot layers, each holding
+/// three 2-foot sub-tiers. The square footprint shrinks every tier so the
+/// silhouette is tall and slim instead of squat.
+const CONIFER_TIERS: usize = 21;
+const CONIFER_TIER_SPACING: f32 = CUBE / 3.0;
+const CONIFER_BASE_RADIUS: f32 = 2.10;
+const CONIFER_TOP_RADIUS: f32 = 0.15;
+/// Short conifer sticks: one third of the old 1.2 m sticks.
+const CONIFER_STICK_HEIGHT: f32 = 0.40;
+const CONIFER_STICK_SPACING: f32 = BAR_SIZE * 2.0;
+const CONIFER_STICK_KEEP_CHANCE: f32 = 0.78;
 /// Approximate human arm length; plank dimensions are 1-2 arm lengths.
 const ARM_LENGTH: f32 = 0.60;
 const OUTLINE_MARGIN: f32 = 0.022;
@@ -774,33 +781,37 @@ fn broadleaf_layers(seed: u64) -> Vec<CellSet> {
     layers
 }
 
-/// Conifer canopy layer: regular square rings in half-cube coordinates, each
-/// layer's radius shrinking by CONIFER_SLOPE_HALF half-cubes; ends at one cell.
-fn conifer_layers() -> Vec<CellSet> {
-    let mut layers = Vec::new();
-    let mut radius = CONIFER_BOTTOM_RADIUS_HALF;
-    loop {
-        let mut cells = CellSet::new();
-        if radius == 0 {
-            cells.insert((0, 0));
-        } else {
-            for i in (-radius..=radius).step_by(2) {
-                cells.insert((i, radius));
-                cells.insert((i, -radius));
-            }
-            for j in (-radius + 2..=radius - 2).step_by(2) {
-                cells.insert((radius, j));
-                cells.insert((-radius, j));
-            }
-        }
-        layers.push(cells);
-        if radius == 0 {
-            break;
-        }
-        let next = radius - CONIFER_SLOPE_HALF.max(1);
-        radius = if next <= 0 { 0 } else { next };
+/// Conifer tier footprint radius (square half-side, meters): linearly
+/// contracts from the wide bottom to a narrow top; every upper tier sits
+/// inside the previous tier's footprint.
+fn conifer_radius(tier: usize, tier_count: usize) -> f32 {
+    if tier_count <= 1 {
+        return CONIFER_BASE_RADIUS;
     }
-    layers
+    let t = tier as f32 / (tier_count - 1) as f32;
+    CONIFER_BASE_RADIUS + (CONIFER_TOP_RADIUS - CONIFER_BASE_RADIUS) * t
+}
+
+/// Point on a square perimeter of half-side `radius`; `distance` runs from
+/// (-r, -r) along +x, then +z, -x, -z.
+fn conifer_perimeter_point(radius: f32, distance: f32) -> (f32, f32) {
+    let side = 2.0 * radius;
+    let total = 4.0 * side;
+    let mut d = distance.rem_euclid(total);
+    let r = radius;
+    if d < side {
+        return (-r + d, -r);
+    }
+    d -= side;
+    if d < side {
+        return (r, -r + d);
+    }
+    d -= side;
+    if d < side {
+        return (r - d, r);
+    }
+    d -= side;
+    (-r, r - d)
 }
 
 /// Default edge-to-edge gap between leaf boards (meters). The previous gap
@@ -1125,10 +1136,12 @@ fn push_floor_panels(
 ) {
     if !detailed {
         let far_wide_x = rand_unit(seed, key, 77) > 0.5;
+        let max_u = (width_u * 0.5 - leaf_gap_half()).max(0.02);
+        let max_v = (width_v * 0.5 - leaf_gap_half()).max(0.02);
         let (half_u, half_v) = if far_wide_x {
-            (CUBE * 0.42, CUBE * 0.18)
+            ((CUBE * 0.42).min(max_u), (CUBE * 0.18).min(max_v))
         } else {
-            (CUBE * 0.18, CUBE * 0.42)
+            ((CUBE * 0.18).min(max_u), (CUBE * 0.42).min(max_v))
         };
         pieces.push(CanopyPiece {
             kind: PieceKind::Horizontal,
@@ -1439,106 +1452,76 @@ fn generate_broadleaf(
 /// stagger, no horizontal top/bottom panels; layer tops supply support.
 fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod) -> CanopyLayout {
     let detailed = lod == CanopyLod::Detailed;
-    let layers = conifer_layers();
-    let layer_count = if lod == CanopyLod::Distant {
-        1.min(layers.len())
+    let tier_count = if lod == CanopyLod::Distant {
+        1
     } else {
-        layers.len()
+        CONIFER_TIERS
     };
     let base_y = snap((2.10 + 0.15 * (scale - 1.0)).clamp(1.80, 2.40));
-    let bar_size = if detailed { BAR_SIZE } else { HALF_CUBE };
-    let density = if detailed { 0.20 } else { 1.0 };
-    let per_cell = if detailed {
-        (CUBE / bar_size).round().max(1.0) as usize
-    } else {
-        1
-    };
+    let spacing = CONIFER_TIER_SPACING;
     let mut pieces: Vec<CanopyPiece> = Vec::new();
-    for (layer_index, cells) in layers.iter().enumerate().take(layer_count) {
-        let center_y = base_y + layer_index as f32 * CUBE;
-        let layer_bottom = center_y - CUBE * 0.5;
-        let layer_top = center_y + CUBE * 0.5;
-        for &(ix, iz) in cells {
-            let cell_x = ix as f32 * HALF_CUBE;
-            let cell_z = iz as f32 * HALF_CUBE;
-            let cell_key = 700u64
-                .wrapping_add(layer_index as u64 * 7919)
-                .wrapping_add((ix as u64).wrapping_mul(131))
-                .wrapping_add((iz as u64).wrapping_mul(977));
-            let (far_jitter_x, far_jitter_z) = if detailed {
-                (0.0, 0.0)
-            } else {
-                let room = CUBE - bar_size;
-                (
-                    rand_signed(seed, cell_key, 301) * room * 0.5,
-                    rand_signed(seed, cell_key, 302) * room * 0.5,
-                )
-            };
-            let start_x = cell_x - CUBE * 0.5 + bar_size * 0.5 + far_jitter_x;
-            let start_z = cell_z - CUBE * 0.5 + bar_size * 0.5 + far_jitter_z;
-            for bx in 0..per_cell {
-                for bz in 0..per_cell {
-                    let a = (bx * per_cell + bz) as u64 + 1;
-                    let keep = (detailed && a == 1) || rand_unit(seed, cell_key, a) <= density;
-                    if !keep {
-                        continue;
-                    }
-                    let x = start_x + bx as f32 * bar_size;
-                    let z = start_z + bz as f32 * bar_size;
-                    let stagger = if detailed {
-                        let step = (rand_unit(seed, cell_key, 5000 + a) * 2.0).floor();
-                        if step >= 1.0 { BAR_STAGGER } else { 0.0 }
-                    } else {
-                        0.0
-                    };
-                    let clearance = tier_clearance();
-                    let height = (CUBE - 2.0 * clearance + stagger).max(BAR_SIZE * 2.0);
-                    let half_y = height * 0.5;
-                    pieces.push(CanopyPiece {
-                        kind: PieceKind::Vertical,
-                        center: [x, layer_bottom + clearance + half_y, z],
-                        half: [bar_size * 0.5, half_y, bar_size * 0.5],
-                    });
-                }
-            }
-        }
-        // Each conifer tier is a flat level: discrete horizontal floor
-        // boards span the whole square footprint (including the interior
-        // hidden inside the outer stick ring).
-        let radius = cells
-            .iter()
-            .map(|(x, z)| x.abs().max(z.abs()))
-            .max()
-            .unwrap_or(0);
-        let mut floor_cells = CellSet::new();
-        for ix in (-radius..=radius).step_by(2) {
-            for iz in (-radius..=radius).step_by(2) {
-                floor_cells.insert((ix, iz));
-            }
-        }
-        let hole = make_big_hole(seed, 100 + layer_index, &floor_cells);
-        let floor_top = layer_top + if detailed { BAR_STAGGER } else { 0.0 };
-        for &(ix, iz) in &floor_cells {
-            if hole.contains(&(ix, iz)) {
+    for tier in 0..tier_count {
+        let radius = conifer_radius(tier, CONIFER_TIERS);
+        let floor_top = base_y + tier as f32 * spacing;
+        let tier_key = 9000u64.wrapping_add(tier as u64 * 7919);
+
+        // Short vertical sticks around the square perimeter; they sit in the
+        // 2-foot gap below the tier floor with equal clearance top/bottom.
+        let perimeter = 8.0 * radius;
+        let slots = (perimeter / CONIFER_STICK_SPACING).round().max(4.0) as usize;
+        let stick_center_y = floor_top - spacing * 0.5;
+        let stick_half_y = CONIFER_STICK_HEIGHT * 0.5;
+        for slot in 0..slots {
+            let keep = slot == 0
+                || rand_unit(seed, tier_key, 1000 + slot as u64) <= CONIFER_STICK_KEEP_CHANCE;
+            if !keep {
                 continue;
             }
-            let cell_x = ix as f32 * HALF_CUBE;
-            let cell_z = iz as f32 * HALF_CUBE;
-            let floor_key = 985u64
-                .wrapping_add(layer_index as u64 * 3001)
-                .wrapping_add((ix as u64).wrapping_mul(41))
-                .wrapping_add((iz as u64).wrapping_mul(181));
-            push_floor_panels(
-                seed,
-                floor_key,
-                cell_x,
-                cell_z,
-                CUBE,
-                CUBE,
-                floor_top,
-                detailed,
-                &mut pieces,
-            );
+            let distance = (slot as f32 + 0.5) / slots as f32 * perimeter;
+            let (x, z) = conifer_perimeter_point(radius, distance);
+            pieces.push(CanopyPiece {
+                kind: PieceKind::Vertical,
+                center: [x, stick_center_y, z],
+                half: [BAR_SIZE * 0.5, stick_half_y, BAR_SIZE * 0.5],
+            });
+        }
+
+        // Horizontal floor boards stay strictly inside the stick ring (their
+        // outer edge is inset from the stick centreline).
+        let board_half = radius - BAR_SIZE;
+        if board_half > MIN_VISIBLE_DIM * 0.5 {
+            let width = board_half * 2.0;
+            let n = (width / CUBE).ceil().max(1.0) as i32;
+            let cell = width / n as f32;
+            let mut cells = CellSet::new();
+            for ix in 0..n {
+                for iz in 0..n {
+                    cells.insert((ix, iz));
+                }
+            }
+            let hole = make_big_hole(seed, 100 + tier, &cells);
+            for &(ix, iz) in &cells {
+                if hole.contains(&(ix, iz)) {
+                    continue;
+                }
+                let cx = -board_half + (ix as f32 + 0.5) * cell;
+                let cz = -board_half + (iz as f32 + 0.5) * cell;
+                let floor_key = 985u64
+                    .wrapping_add(tier as u64 * 3001)
+                    .wrapping_add((ix as u64).wrapping_mul(41))
+                    .wrapping_add((iz as u64).wrapping_mul(181));
+                push_floor_panels(
+                    seed,
+                    floor_key,
+                    cx,
+                    cz,
+                    cell,
+                    cell,
+                    floor_top,
+                    detailed,
+                    &mut pieces,
+                );
+            }
         }
     }
     let supports = pieces
@@ -1552,7 +1535,7 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod)
             top: piece.center[1] + piece.half[1],
         })
         .collect();
-    let trunk_top = base_y + (layers.len() as f32 - 0.75) * CUBE;
+    let trunk_top = base_y + (CONIFER_TIERS as f32 - 1.0) * spacing;
     simplify_layout(
         CanopyLayout {
             kind,
@@ -1564,8 +1547,6 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod)
     )
 }
 
-/// Palm leaf layer: horizontal narrow strips only, stacked in multiple tiers;
-/// never any vertical panels.
 fn generate_palm(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod) -> CanopyLayout {
     let base_top = snap((2.25 + 0.15 * (scale - 1.0)).clamp(2.0, 2.6));
     let tiers = 2 + (rand_unit(seed, 77, 1) * 2.0).floor() as usize; // 2 or 3
@@ -2205,17 +2186,47 @@ pub(crate) fn unit_cube_mesh() -> BevyMesh {
     mesh.into_bevy()
 }
 
-/// Square timber trunk prism reaching from the ground into the canopy.
-pub(crate) fn square_trunk_mesh(width: f32, height: f32) -> BevyMesh {
+/// Octagonal timber trunk prism reaching from the ground into the canopy.
+/// `width` is the across-vertices diameter and matches the square collision
+/// box's width closely.
+pub(crate) fn octagonal_trunk_mesh(width: f32, height: f32) -> BevyMesh {
     let mut mesh = FlatMesh::default();
-    let mut unused = FlatMesh::default();
-    push_box_faces(
-        &mut unused,
-        &mut mesh,
-        Vec3::new(0.0, height * 0.5, 0.0),
-        Vec3::new(width * 0.5, height * 0.5, width * 0.5),
-        Vec3::ZERO,
-    );
+    let radius = width * 0.5;
+    let sides = 8usize;
+    let ring_point = |index: usize, y: f32| {
+        let angle = index as f32 / sides as f32 * std::f32::consts::TAU;
+        Vec3::new(angle.cos() * radius, y, angle.sin() * radius)
+    };
+    for side in 0..sides {
+        let next = (side + 1) % sides;
+        let a = ring_point(side, 0.0);
+        let b = ring_point(next, 0.0);
+        let c = ring_point(next, height);
+        let d = ring_point(side, height);
+        let normal = (a + b).normalize_or_zero();
+        mesh.triangle(a, b, c, normal);
+        mesh.triangle(a, c, d, normal);
+    }
+    let top_center = Vec3::new(0.0, height, 0.0);
+    for side in 0..sides {
+        let next = (side + 1) % sides;
+        mesh.triangle(
+            top_center,
+            ring_point(side, height),
+            ring_point(next, height),
+            Vec3::Y,
+        );
+    }
+    let bottom_center = Vec3::ZERO;
+    for side in 0..sides {
+        let next = (side + 1) % sides;
+        mesh.triangle(
+            bottom_center,
+            ring_point(next, 0.0),
+            ring_point(side, 0.0),
+            Vec3::NEG_Y,
+        );
+    }
     mesh.into_bevy()
 }
 
@@ -2693,14 +2704,18 @@ mod tests {
 
     #[test]
     fn canopy_silhouettes_are_connected_and_stacked() {
+        assert_eq!(CONIFER_TIERS, 21, "three short tiers per six-foot layer");
+        for tier in 0..CONIFER_TIERS - 1 {
+            assert!(
+                conifer_radius(tier + 1, CONIFER_TIERS) < conifer_radius(tier, CONIFER_TIERS),
+                "every upper conifer tier contracts inward"
+            );
+        }
+        assert!(
+            CONIFER_TIERS as f32 * CONIFER_TIER_SPACING > 2.5 * CONIFER_BASE_RADIUS * 2.0,
+            "new conifer is tall and slim"
+        );
         for seed in [1u64, 7, 42, 2026] {
-            let conifer = conifer_layers();
-            assert_eq!(conifer.len(), 5);
-            assert_eq!(conifer.last().unwrap().len(), 1);
-            assert!(conifer.last().unwrap().contains(&(0, 0)));
-            for layer in &conifer {
-                assert!(connected(layer, 2));
-            }
             let broadleaf = broadleaf_layers(seed);
             assert!((3..=5).contains(&broadleaf.len()));
             for cells in &broadleaf {
@@ -2888,7 +2903,10 @@ mod tests {
                     conifer_sticks += 1;
                     assert!((piece.half[0] * 2.0 - BAR_SIZE).abs() < 1e-4);
                     assert!((piece.half[2] * 2.0 - BAR_SIZE).abs() < 1e-4);
-                    assert!(piece.half[1] > piece.half[0]);
+                    assert!(
+                        (piece.half[1] * 2.0 - CONIFER_STICK_HEIGHT).abs() < 1e-4,
+                        "conifer sticks are the short one-third length"
+                    );
                 }
                 PieceKind::Horizontal => {
                     assert!((piece.half[1] * 2.0 - CANOPY_PLANK_THICKNESS).abs() < 1e-4);
@@ -2896,6 +2914,25 @@ mod tests {
             }
         }
         assert!(conifer_sticks > 20);
+        // Horizontal conifer boards stay inside the tier's stick ring.
+        let base_y = snap(2.10f32);
+        for piece in conifer
+            .pieces
+            .iter()
+            .filter(|piece| piece.kind == PieceKind::Horizontal)
+        {
+            let tier = ((piece.center[1] - base_y) / CONIFER_TIER_SPACING)
+                .round()
+                .clamp(0.0, (CONIFER_TIERS - 1) as f32) as usize;
+            let radius = conifer_radius(tier, CONIFER_TIERS);
+            let extent_x = piece.center[0].abs() + piece.half[0];
+            let extent_z = piece.center[2].abs() + piece.half[2];
+            let board_extent = extent_x.max(extent_z);
+            assert!(
+                board_extent <= radius - BAR_SIZE + 1e-3,
+                "conifer board extent {board_extent} must stay inside stick ring {radius}"
+            );
+        }
         let coarse = generate_simple_layout(19, VegetationKind::Conifer, 1.0);
         assert!(!coarse.pieces.is_empty());
         for piece in &coarse.pieces {
@@ -2912,7 +2949,7 @@ mod tests {
             .filter(|piece| piece.kind == PieceKind::Vertical)
         {
             assert!(bar.half[0].abs() < 1e-5);
-            assert!((bar.half[2] * 2.0 - HALF_CUBE).abs() < 1e-4);
+            assert!((bar.half[2] * 2.0 - BAR_SIZE).abs() < 1e-4);
         }
         // Palm: only horizontal narrow strips across multiple tiers.
         let palm = generate_layout(11, VegetationKind::Willow, 1.0);
@@ -3216,5 +3253,31 @@ mod tests {
             assert!(hole.len() < cells.len(), "a layer still keeps floor boards");
         }
         assert!(found, "the random rule must be able to produce big holes");
+    }
+    #[test]
+    fn octagonal_trunk_has_eight_flat_sides_and_fits_its_width() {
+        let mesh = octagonal_trunk_mesh(1.0, 2.0);
+        let positions = match mesh.attribute(BevyMesh::ATTRIBUTE_POSITION).unwrap() {
+            VertexAttributeValues::Float32x3(values) => values,
+            _ => panic!("expected float positions"),
+        };
+        assert_eq!(positions.len(), 32 * 3, "8 sides + 2 caps triangulated");
+        let max_radius = positions
+            .iter()
+            .map(|p| (p[0] * p[0] + p[2] * p[2]).sqrt())
+            .fold(0.0f32, f32::max);
+        assert!(max_radius <= 0.5 + 1e-4);
+        let side_normals: BTreeSet<(i32, i32)> = mesh
+            .attribute(BevyMesh::ATTRIBUTE_NORMAL)
+            .map(|normals| match normals {
+                VertexAttributeValues::Float32x3(values) => values
+                    .iter()
+                    .take(8 * 2 * 3)
+                    .map(|n| ((n[0] * 100.0).round() as i32, (n[2] * 100.0).round() as i32))
+                    .collect(),
+                _ => BTreeSet::new(),
+            })
+            .unwrap_or_default();
+        assert_eq!(side_normals.len(), 8, "eight distinct trunk side normals");
     }
 }
