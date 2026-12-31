@@ -30,6 +30,13 @@ const SNAP: f32 = 0.15;
 pub(crate) const CANOPY_PLANK_THICKNESS: f32 = 0.15;
 /// 6 feet (1 尺 = 0.30 m): coarse silhouette cube edge.
 const CUBE: f32 = 1.80;
+const HALF_CUBE: f32 = CUBE * 0.5;
+/// Half-foot square cross-section for detailed canopy bars.
+const BAR_SIZE: f32 = 0.15;
+const BAR_STAGGER: f32 = 0.15;
+/// Regular conifer rings: bottom radius in half-cubes and per-layer shrink.
+const CONIFER_BOTTOM_RADIUS_HALF: i32 = 4;
+const CONIFER_SLOPE_HALF: i32 = 1;
 /// Approximate human arm length; plank dimensions are 1-2 arm lengths.
 const ARM_LENGTH: f32 = 0.60;
 const OUTLINE_MARGIN: f32 = 0.022;
@@ -117,6 +124,7 @@ pub(crate) enum PieceKind {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CanopyPiece {
+    #[allow(dead_code)]
     pub kind: PieceKind,
     /// Tree-local centre; y is measured from the tree ground.
     pub center: [f32; 3],
@@ -163,10 +171,20 @@ impl Rect {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CanopySupport {
+    pub x: f32,
+    pub z: f32,
+    pub hx: f32,
+    pub hz: f32,
+    pub top: f32,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct CanopyLayout {
     pub kind: VegetationKind,
     pub pieces: Vec<CanopyPiece>,
+    pub supports: Vec<CanopySupport>,
     /// Square trunk top height (tree-local): reaches inside the canopy shell.
     pub trunk_top: f32,
 }
@@ -266,11 +284,6 @@ pub(crate) fn palette(season: CanopySeason, kind: VegetationKind) -> ([f32; 3], 
 
 fn snap(value: f32) -> f32 {
     (value / SNAP).round() * SNAP
-}
-
-fn pick_step(seed: u64, a: u64, b: u64, base: f32, step: f32, count: usize) -> f32 {
-    let index = (rand_unit(seed, a, b) * count as f32).floor() as usize;
-    snap(base + step * index.min(count - 1) as f32)
 }
 
 fn cardinal(index: usize) -> (f32, f32) {
@@ -403,9 +416,20 @@ fn generate_sparse(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout 
         .map(|piece| piece.center[1] + piece.half[1])
         .fold(2.0, f32::max)
         + 0.45;
+    let supports = pieces
+        .iter()
+        .map(|piece| CanopySupport {
+            x: piece.center[0],
+            z: piece.center[2],
+            hx: piece.half[0],
+            hz: piece.half[2],
+            top: piece.center[1] + piece.half[1],
+        })
+        .collect();
     CanopyLayout {
         kind,
         pieces,
+        supports,
         trunk_top,
     }
 }
@@ -515,19 +539,63 @@ fn grow_layer(seed: u64, layer: usize, previous: Option<&CellSet>) -> CellSet {
     cells
 }
 
+fn outer_ring(cells: &CellSet) -> CellSet {
+    cells
+        .iter()
+        .copied()
+        .filter(|&(cx, cz)| {
+            [(cx + 2, cz), (cx - 2, cz), (cx, cz + 2), (cx, cz - 2)]
+                .iter()
+                .any(|neighbor| !cells.contains(neighbor))
+        })
+        .collect()
+}
+
+/// Conifer silhouette: regular square rings in half-cube coordinates, each
+/// layer's radius shrinking by CONIFER_SLOPE_HALF half-cubes; ends at one cell.
+fn conifer_layers() -> Vec<CellSet> {
+    let mut layers = Vec::new();
+    let mut radius = CONIFER_BOTTOM_RADIUS_HALF;
+    loop {
+        let mut cells = CellSet::new();
+        if radius == 0 {
+            cells.insert((0, 0));
+        } else {
+            for i in (-radius..=radius).step_by(2) {
+                cells.insert((i, radius));
+                cells.insert((i, -radius));
+            }
+            for j in (-radius + 2..=radius - 2).step_by(2) {
+                cells.insert((radius, j));
+                cells.insert((-radius, j));
+            }
+        }
+        layers.push(cells);
+        if radius == 0 {
+            break;
+        }
+        let next = radius - CONIFER_SLOPE_HALF.max(1);
+        radius = if next <= 0 { 0 } else { next };
+    }
+    layers
+}
+
 fn voxel_layers(seed: u64, kind: VegetationKind) -> Vec<CellSet> {
-    let (min_layers, max_layers) = match kind {
-        VegetationKind::Conifer => (3usize, 5usize),
-        _ => (2usize, 4usize),
-    };
+    if kind == VegetationKind::Conifer {
+        return conifer_layers();
+    }
+    let min_layers = 3usize;
+    let max_layers = 5usize;
     let span = max_layers - min_layers + 1;
     let layer_count = min_layers + (rand_unit(seed, 1, 1) * span as f32).floor() as usize;
     let mut layers = Vec::with_capacity(layer_count);
     let mut previous: Option<CellSet> = None;
     for layer in 0..layer_count {
-        let cells = grow_layer(seed, layer, previous.as_ref());
-        previous = Some(cells.clone());
-        layers.push(cells);
+        let full = grow_layer(seed, layer, previous.as_ref());
+        let scaled: CellSet = full.iter().map(|&(x, z)| (x * 2, z * 2)).collect();
+        let ring = outer_ring(&scaled);
+        layers.push(if ring.is_empty() { scaled } else { ring });
+        previous = Some(full);
     }
     layers
 }
@@ -540,114 +608,53 @@ fn generate_voxel_shell(
 ) -> CanopyLayout {
     let layers = voxel_layers(seed, kind);
     let base_y = snap((2.10 + 0.15 * (scale - 1.0)).clamp(1.80, 2.40));
+    let bar_size = if detailed { BAR_SIZE } else { CUBE };
+    let density = if detailed { 0.20 } else { 1.0 };
+    let per_cell = (CUBE / bar_size).round().max(1.0) as usize;
     let mut pieces: Vec<CanopyPiece> = Vec::new();
-    let normals = [
-        (Vec3::X, 0usize),
-        (Vec3::NEG_X, 1),
-        (Vec3::Y, 2),
-        (Vec3::NEG_Y, 3),
-        (Vec3::Z, 4),
-        (Vec3::NEG_Z, 5),
-    ];
+    let mut supports: Vec<CanopySupport> = Vec::new();
     for (layer_index, cells) in layers.iter().enumerate() {
         let center_y = base_y + layer_index as f32 * CUBE;
+        let layer_bottom = center_y - CUBE * 0.5;
+        let layer_top = center_y + CUBE * 0.5;
         for &(ix, iz) in cells {
-            let center = Vec3::new(ix as f32 * CUBE, center_y, iz as f32 * CUBE);
-            for (normal, normal_id) in normals {
-                let neighbor_present = match normal_id {
-                    0 => cells.contains(&(ix + 1, iz)),
-                    1 => cells.contains(&(ix - 1, iz)),
-                    2 => layers
-                        .get(layer_index + 1)
-                        .is_some_and(|next| next.contains(&(ix, iz))),
-                    3 => layer_index > 0 && layers[layer_index - 1].contains(&(ix, iz)),
-                    4 => cells.contains(&(ix, iz + 1)),
-                    _ => cells.contains(&(ix, iz - 1)),
-                };
-                if neighbor_present {
-                    continue;
-                }
-                let face_center = center + normal * (CUBE * 0.5);
-                let (u, v) = if normal_id == 2 || normal_id == 3 {
-                    (Vec3::X, Vec3::Z)
-                } else if normal_id == 0 || normal_id == 1 {
-                    (Vec3::Z, Vec3::Y)
-                } else {
-                    (Vec3::X, Vec3::Y)
-                };
-                let grid_seed = 500u64
-                    .wrapping_add(layer_index as u64)
-                    .wrapping_add((ix as u64).wrapping_mul(17))
-                    .wrapping_add((iz as u64).wrapping_mul(31))
-                    .wrapping_add(normal_id as u64 * 7);
-                let grid = if !detailed {
-                    1usize
-                } else if rand_unit(seed, grid_seed, 1) > 0.5 {
-                    2usize
-                } else {
-                    3usize
-                };
-                let panel_size = CUBE / grid as f32;
-                let keep_probability = if detailed { 0.74 } else { 0.88 };
-                let face_key = 600u64
-                    .wrapping_add(layer_index as u64 * 1009)
-                    .wrapping_add((ix as u64).wrapping_mul(31))
-                    .wrapping_add((iz as u64).wrapping_mul(131))
-                    .wrapping_add(normal_id as u64 * 7);
-                let mut kept = Vec::new();
-                for pu in 0..grid {
-                    for pv in 0..grid {
-                        let b = (pu * grid + pv) as u64 + 1;
-                        if rand_unit(seed, face_key, b) < keep_probability {
-                            kept.push((pu, pv));
-                        }
+            let cell_x = ix as f32 * HALF_CUBE;
+            let cell_z = iz as f32 * HALF_CUBE;
+            supports.push(CanopySupport {
+                x: cell_x,
+                z: cell_z,
+                hx: CUBE * 0.42,
+                hz: CUBE * 0.42,
+                top: layer_top + if detailed { BAR_STAGGER } else { 0.0 },
+            });
+            let start_x = cell_x - CUBE * 0.5 + bar_size * 0.5;
+            let start_z = cell_z - CUBE * 0.5 + bar_size * 0.5;
+            let cell_key = 700u64
+                .wrapping_add(layer_index as u64 * 7919)
+                .wrapping_add((ix as u64).wrapping_mul(131))
+                .wrapping_add((iz as u64).wrapping_mul(977));
+            for bx in 0..per_cell {
+                for bz in 0..per_cell {
+                    let a = (bx * per_cell + bz) as u64 + 1;
+                    let keep = (detailed && a == 1) || rand_unit(seed, cell_key, a) <= density;
+                    if !keep {
+                        continue;
                     }
-                }
-                if kept.is_empty() {
-                    let pick =
-                        (rand_unit(seed, face_key, 99) * (grid * grid) as f32).floor() as usize;
-                    kept.push((pick / grid, pick % grid));
-                }
-                for (pu, pv) in kept {
-                    let u_offset = (pu as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
-                    let v_offset = (pv as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
+                    let x = start_x + bx as f32 * bar_size;
+                    let z = start_z + bz as f32 * bar_size;
                     let stagger = if detailed {
-                        pick_step(
-                            seed,
-                            face_key,
-                            1000 + (pu * grid + pv) as u64,
-                            -0.30,
-                            0.15,
-                            5,
-                        )
+                        let step = (rand_unit(seed, cell_key, 5000 + a) * 2.0).floor();
+                        if step >= 1.0 { BAR_STAGGER } else { 0.0 }
                     } else {
                         0.0
                     };
-                    let panel_center = face_center + u * u_offset + v * v_offset + normal * stagger;
-                    let panel_half_uv = panel_size * 0.42;
-                    let piece = if normal_id == 2 || normal_id == 3 {
-                        CanopyPiece {
-                            kind: PieceKind::Horizontal,
-                            center: [snap(panel_center.x), panel_center.y, snap(panel_center.z)],
-                            half: [panel_half_uv, CANOPY_PLANK_THICKNESS * 0.5, panel_half_uv],
-                        }
-                    } else if normal_id == 0 || normal_id == 1 {
-                        CanopyPiece {
-                            kind: PieceKind::Vertical,
-                            center: [panel_center.x, panel_center.y, snap(panel_center.z)],
-                            half: [CANOPY_PLANK_THICKNESS * 0.5, panel_half_uv, panel_half_uv],
-                        }
-                    } else {
-                        CanopyPiece {
-                            kind: PieceKind::Vertical,
-                            center: [snap(panel_center.x), panel_center.y, panel_center.z],
-                            half: [panel_half_uv, panel_half_uv, CANOPY_PLANK_THICKNESS * 0.5],
-                        }
-                    };
-                    if pieces.iter().any(|other| piece.overlaps_3d(other)) {
-                        continue;
-                    }
-                    pieces.push(piece);
+                    let height = CUBE + stagger;
+                    let half_y = height * 0.5;
+                    pieces.push(CanopyPiece {
+                        kind: PieceKind::Vertical,
+                        center: [x, layer_bottom + half_y, z],
+                        half: [bar_size * 0.5, half_y, bar_size * 0.5],
+                    });
                 }
             }
         }
@@ -656,6 +663,7 @@ fn generate_voxel_shell(
     CanopyLayout {
         kind,
         pieces,
+        supports,
         trunk_top,
     }
 }
@@ -689,44 +697,20 @@ impl CanopyLayout {
     }
 
     pub(crate) fn platforms(&self, origin: Vec3) -> Vec<CanopyPlatform> {
-        self.pieces
+        self.supports
             .iter()
-            .filter(|piece| piece.kind == PieceKind::Horizontal)
-            .map(|piece| CanopyPlatform {
-                center: [origin.x + piece.center[0], origin.z + piece.center[2]],
-                half: [piece.half[0], piece.half[2]],
-                top: origin.y + piece.center[1] + piece.half[1],
-                thickness: piece.half[1] * 2.0,
+            .map(|support| CanopyPlatform {
+                center: [origin.x + support.x, origin.z + support.z],
+                half: [support.hx, support.hz],
+                top: origin.y + support.top,
+                thickness: 0.15,
             })
             .collect()
     }
 
-    /// Vertical panels only occlude sight; list kept for future line-of-sight
-    /// queries, not for movement collision.
-    pub(crate) fn boards(&self, origin: Vec3) -> Vec<CanopyBoard> {
-        self.pieces
-            .iter()
-            .filter(|piece| piece.kind == PieceKind::Vertical)
-            .map(|piece| {
-                let thin_axis_x = piece.half[0] < piece.half[2];
-                CanopyBoard {
-                    center: [origin.x + piece.center[0], origin.z + piece.center[2]],
-                    half_length: if thin_axis_x {
-                        piece.half[2]
-                    } else {
-                        piece.half[0]
-                    },
-                    half_thickness: if thin_axis_x {
-                        piece.half[0]
-                    } else {
-                        piece.half[2]
-                    },
-                    normal: if thin_axis_x { [1.0, 0.0] } else { [0.0, 1.0] },
-                    bottom: origin.y + piece.center[1] - piece.half[1],
-                    top: origin.y + piece.center[1] + piece.half[1],
-                }
-            })
-            .collect()
+    /// Vertical bars only occlude sight; kept for a future line-of-sight query.
+    pub(crate) fn boards(&self, _origin: Vec3) -> Vec<CanopyBoard> {
+        Vec::new()
     }
 }
 
@@ -1025,69 +1009,71 @@ pub(crate) fn seed_for(tree_position: [f32; 3], seed: u64) -> u64 {
 mod tests {
     use super::*;
 
+    fn connected(cells: &CellSet, step: i32) -> bool {
+        let mut stack: Vec<(i32, i32)> = vec![*cells.iter().next().unwrap()];
+        let mut seen = BTreeSet::new();
+        seen.insert(stack[0]);
+        while let Some((cx, cz)) = stack.pop() {
+            for dx in [-step, 0, step] {
+                for dz in [-step, 0, step] {
+                    if dx == 0 && dz == 0 {
+                        continue;
+                    }
+                    let next = (cx + dx, cz + dz);
+                    if cells.contains(&next) && seen.insert(next) {
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+        seen.len() == cells.len()
+    }
+
     #[test]
     fn voxel_layers_are_connected_and_stacked() {
-        for kind in [VegetationKind::Broadleaf, VegetationKind::Conifer] {
-            for seed in [1u64, 7, 42, 2026] {
-                let layers = voxel_layers(seed, kind);
-                assert!(!layers.is_empty());
-                if kind == VegetationKind::Conifer {
-                    assert!((3..=5).contains(&layers.len()));
-                } else {
-                    assert!((2..=4).contains(&layers.len()));
-                }
-                for (index, cells) in layers.iter().enumerate() {
-                    assert!(!cells.is_empty());
-                    assert!(!cells.contains(&(0, 0)));
-                    // 8-neighbour connectivity within a layer.
-                    let mut stack: Vec<(i32, i32)> = vec![*cells.iter().next().unwrap()];
-                    let mut seen = BTreeSet::new();
-                    seen.insert(stack[0]);
-                    while let Some((cx, cz)) = stack.pop() {
-                        for dx in -1..=1 {
-                            for dz in -1..=1 {
-                                let next = (cx + dx, cz + dz);
-                                if (dx != 0 || dz != 0)
-                                    && cells.contains(&next)
-                                    && seen.insert(next)
-                                {
-                                    stack.push(next);
-                                }
-                            }
-                        }
-                    }
-                    assert_eq!(seen.len(), cells.len(), "layer {index} disconnected");
-                    if index > 0 {
-                        assert!(
-                            layers[index - 1].iter().any(|cell| cells.contains(cell)),
-                            "layers {index} and {} do not connect",
-                            index - 1
-                        );
-                    }
+        for seed in [1u64, 7, 42, 2026] {
+            let conifer = voxel_layers(seed, VegetationKind::Conifer);
+            assert_eq!(conifer.len(), 5);
+            assert_eq!(conifer.last().unwrap().len(), 1);
+            assert!(conifer.last().unwrap().contains(&(0, 0)));
+            for layer in &conifer {
+                assert!(connected(layer, 2));
+            }
+            let broadleaf = voxel_layers(seed, VegetationKind::Broadleaf);
+            assert!((3..=5).contains(&broadleaf.len()));
+            for cells in &broadleaf {
+                assert!(!cells.is_empty());
+                assert!(!cells.contains(&(0, 0)));
+                assert!(connected(cells, 2));
+                for &(cx, cz) in cells {
+                    assert!(
+                        [(cx + 2, cz), (cx - 2, cz), (cx, cz + 2), (cx, cz - 2)]
+                            .iter()
+                            .any(|n| !cells.contains(n)),
+                        "interior cell in outer ring"
+                    );
                 }
             }
         }
     }
 
     #[test]
-    fn shell_panels_are_axis_aligned_valid_and_do_not_overlap() {
+    fn canopy_is_vertical_bars_not_horizontal_planks() {
         for kind in [VegetationKind::Broadleaf, VegetationKind::Conifer] {
-            let layout = generate_layout(19, kind, 1.0);
-            assert!(layout.pieces.len() > 20);
-            for (i, a) in layout.pieces.iter().enumerate() {
-                for b in layout.pieces.iter().skip(i + 1) {
-                    assert!(!a.overlaps_3d(b), "overlap {a:?} {b:?}");
-                }
-                match a.kind {
-                    PieceKind::Horizontal => {
-                        assert!((a.half[1] * 2.0 - CANOPY_PLANK_THICKNESS).abs() < 1e-4);
-                    }
-                    PieceKind::Vertical => {
-                        assert!(
-                            (a.half[0].min(a.half[2]) * 2.0 - CANOPY_PLANK_THICKNESS).abs() < 1e-4
-                        );
-                    }
-                }
+            let detailed = generate_layout(19, kind, 1.0);
+            assert!(detailed.pieces.len() > 20);
+            assert!(!detailed.supports.is_empty());
+            for bar in &detailed.pieces {
+                assert_eq!(bar.kind, PieceKind::Vertical);
+                assert!((bar.half[0] * 2.0 - BAR_SIZE).abs() < 1e-4);
+                assert!((bar.half[2] * 2.0 - BAR_SIZE).abs() < 1e-4);
+                assert!(bar.half[1] > bar.half[0]);
+            }
+            let coarse = generate_simple_layout(19, kind, 1.0);
+            assert!(!coarse.pieces.is_empty());
+            for bar in &coarse.pieces {
+                assert_eq!(bar.kind, PieceKind::Vertical);
+                assert!((bar.half[0] * 2.0 - CUBE).abs() < 1e-4);
             }
         }
     }
@@ -1116,10 +1102,8 @@ mod tests {
         assert!(a.edges.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
         assert!(b.lit.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
         assert!(a.outline.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
-        let platforms = layout.platforms(Vec3::ZERO);
-        assert!(!platforms.is_empty());
-        let boards = layout.boards(Vec3::ZERO);
-        assert!(!boards.is_empty());
+        assert!(!layout.platforms(Vec3::ZERO).is_empty());
+        assert!(layout.boards(Vec3::ZERO).is_empty());
     }
 
     #[test]
