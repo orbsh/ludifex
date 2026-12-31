@@ -197,12 +197,27 @@ pub(crate) struct CanopyMaterials {
     pub edges: Handle<StandardMaterial>,
     pub lit: HashMap<(CanopySeason, VegetationKind), Handle<StandardMaterial>>,
     pub shadow: HashMap<(CanopySeason, VegetationKind), Handle<StandardMaterial>>,
+    pub faded_outline: Handle<StandardMaterial>,
+    pub faded_edges: Handle<StandardMaterial>,
+    pub faded_lit: HashMap<(CanopySeason, VegetationKind), Handle<StandardMaterial>>,
+    pub faded_shadow: HashMap<(CanopySeason, VegetationKind), Handle<StandardMaterial>>,
 }
 
 pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) -> CanopyMaterials {
+    use bevy::material::AlphaMode;
     let mat = |materials: &mut Assets<StandardMaterial>, rgb: [f32; 3]| {
         materials.add(StandardMaterial {
             base_color: Color::srgb(rgb[0], rgb[1], rgb[2]),
+            metallic: 0.0,
+            perceptual_roughness: 1.0,
+            reflectance: 0.0,
+            ..default()
+        })
+    };
+    let faded_mat = |materials: &mut Assets<StandardMaterial>, rgb: [f32; 3], alpha: f32| {
+        materials.add(StandardMaterial {
+            base_color: Color::srgba(rgb[0], rgb[1], rgb[2], alpha),
+            alpha_mode: AlphaMode::Blend,
             metallic: 0.0,
             perceptual_roughness: 1.0,
             reflectance: 0.0,
@@ -221,8 +236,24 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
         cull_mode: None,
         ..default()
     });
+    let faded_outline = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.055, 0.045, 0.035, 0.16),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        cull_mode: Some(Face::Front),
+        ..default()
+    });
+    let faded_edges = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.16, 0.13, 0.10, 0.26),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
     let mut lit = HashMap::new();
     let mut shadow = HashMap::new();
+    let mut faded_lit = HashMap::new();
+    let mut faded_shadow = HashMap::new();
     for season in [
         CanopySeason::Spring,
         CanopySeason::Summer,
@@ -237,6 +268,8 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
             let (lit_color, shadow_color) = palette(season, kind);
             lit.insert((season, kind), mat(materials, lit_color));
             shadow.insert((season, kind), mat(materials, shadow_color));
+            faded_lit.insert((season, kind), faded_mat(materials, lit_color, 0.30));
+            faded_shadow.insert((season, kind), faded_mat(materials, shadow_color, 0.24));
         }
     }
     CanopyMaterials {
@@ -244,6 +277,10 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
         edges,
         lit,
         shadow,
+        faded_outline,
+        faded_edges,
+        faded_lit,
+        faded_shadow,
     }
 }
 
@@ -909,6 +946,21 @@ pub(crate) fn spawn_canopy(
 ) -> Entity {
     let sun = CanopySun::default().normalized();
     let built = layout.build_meshes(sun);
+    let (bounds_center, bounds_half) = {
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = Vec3::splat(f32::NEG_INFINITY);
+        for piece in &layout.pieces {
+            let center = Vec3::from_array(piece.center);
+            let half = Vec3::from_array(piece.half);
+            min = min.min(center - half);
+            max = max.max(center + half);
+        }
+        if min.x.is_finite() && max.x.is_finite() {
+            ((min + max) * 0.5, (max - min) * 0.5 + Vec3::splat(0.04))
+        } else {
+            (Vec3::ZERO, Vec3::ZERO)
+        }
+    };
     let lit_mesh = meshes.add(built.lit);
     let shadow_mesh = meshes.add(built.shadow);
     let outline_mesh = meshes.add(built.outline);
@@ -935,7 +987,14 @@ pub(crate) fn spawn_canopy(
         Visibility::Hidden
     };
     let root = commands
-        .spawn((Transform::from_translation(origin), Visibility::Inherited))
+        .spawn((
+            Transform::from_translation(origin),
+            Visibility::Inherited,
+            crate::occlusion::OccluderBounds {
+                center: bounds_center,
+                half: bounds_half,
+            },
+        ))
         .id();
     let outline_child = commands
         .spawn((

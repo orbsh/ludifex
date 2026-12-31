@@ -20,6 +20,7 @@ mod lock_hud;
 mod lowpoly;
 mod mannequin;
 mod nameplate;
+mod occlusion;
 mod screen_lines;
 mod selection;
 mod ui;
@@ -71,7 +72,7 @@ struct SelectionRing {
 
 /// Last world position of the protagonist when the viewport was locked.
 #[derive(Resource)]
-struct ProtagonistAnchor(Vec3);
+pub(crate) struct ProtagonistAnchor(pub(crate) Vec3);
 
 /// Single mesh entity carrying the selected-character ground rings.
 #[derive(Resource)]
@@ -173,6 +174,7 @@ fn main() {
             viewport_frame::LudifexViewportFramePlugin,
             cursor::LudifexCursorPlugin,
             nameplate::LudifexNameplatePlugin,
+            occlusion::LudifexOcclusionPlugin,
         ))
         .add_systems(Startup, setup_scene)
         .add_systems(Update, apply_season_ground)
@@ -571,6 +573,14 @@ fn setup_scene(
     let fence_mat = mat(&mut materials, 0.36, 0.25, 0.15);
     commands.spawn((Mesh3d(fence_handle), MeshMaterial3d(fence_mat)));
     let bark_mat = mat(&mut materials, 0.33, 0.23, 0.14);
+    let faded_bark = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.33, 0.23, 0.14, 0.28),
+        alpha_mode: bevy::material::AlphaMode::Blend,
+        metallic: 0.0,
+        perceptual_roughness: 1.0,
+        reflectance: 0.0,
+        ..default()
+    });
     let stem_mat = mat(&mut materials, 0.23, 0.45, 0.20);
     let reed_mat = mat(&mut materials, 0.52, 0.64, 0.26);
     let willow_mat = mat(&mut materials, 0.42, 0.63, 0.32);
@@ -684,6 +694,12 @@ fn setup_scene(
                     trunk_top,
                     trunk_width,
                 )),
+                occlusion::TrunkOccluder {
+                    center: Vec3::new(0.0, 0.5, 0.0),
+                    half: Vec3::splat(0.5),
+                    normal: bark_mat.clone(),
+                    faded: faded_bark.clone(),
+                },
             ));
             canopy::spawn_canopy(
                 &mut commands,
