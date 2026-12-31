@@ -1079,6 +1079,15 @@ fn spawn_characters(
             mannequin::MannequinMotion::default(),
         ));
         let actor_entity = actor_command.id();
+        if !spawn.protagonist {
+            let s = spawn.scale.max(0.2);
+            actor_command.insert(occlusion::FadeGroup {
+                center: Vec3::new(0.0, 0.85 * s, 0.0),
+                half: Vec3::new(0.85 * s, 0.95 * s, 0.85 * s),
+                faded: false,
+                originals: Vec::new(),
+            });
+        }
         actor_command.with_children(|parent| match spawn.model {
             CharacterModel::MannequinGlb => {
                 mannequin::spawn_mannequin(parent, mannequin_assets);

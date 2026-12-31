@@ -585,24 +585,36 @@ fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, detailed: boo
                         0.0
                     };
                     let panel_center = face_center + u * u_offset + v * v_offset + normal * stagger;
-                    let panel_half_uv = panel_size * 0.42;
+                    // Far LOD uses one elongated narrow plank per face instead
+                    // of a full face-sized square, so canopies do not read as
+                    // solid cubes from a distance.
+                    let panel_half_u = if detailed {
+                        panel_size * 0.42
+                    } else {
+                        CUBE * 0.18
+                    };
+                    let panel_half_v = if detailed {
+                        panel_size * 0.42
+                    } else {
+                        CUBE * 0.42
+                    };
                     let piece = if normal_id == 2 || normal_id == 3 {
                         CanopyPiece {
                             kind: PieceKind::Horizontal,
                             center: [snap(panel_center.x), panel_center.y, snap(panel_center.z)],
-                            half: [panel_half_uv, CANOPY_PLANK_THICKNESS * 0.5, panel_half_uv],
+                            half: [panel_half_u, CANOPY_PLANK_THICKNESS * 0.5, panel_half_v],
                         }
                     } else if normal_id == 0 || normal_id == 1 {
                         CanopyPiece {
                             kind: PieceKind::Vertical,
                             center: [panel_center.x, panel_center.y, snap(panel_center.z)],
-                            half: [CANOPY_PLANK_THICKNESS * 0.5, panel_half_uv, panel_half_uv],
+                            half: [CANOPY_PLANK_THICKNESS * 0.5, panel_half_v, panel_half_u],
                         }
                     } else {
                         CanopyPiece {
                             kind: PieceKind::Vertical,
                             center: [snap(panel_center.x), panel_center.y, panel_center.z],
-                            half: [panel_half_uv, panel_half_uv, CANOPY_PLANK_THICKNESS * 0.5],
+                            half: [panel_half_u, panel_half_v, CANOPY_PLANK_THICKNESS * 0.5],
                         }
                     };
                     if detailed && pieces.iter().any(|other| piece.overlaps_3d(other)) {
@@ -638,9 +650,13 @@ fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, detailed: boo
 fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, detailed: bool) -> CanopyLayout {
     let layers = conifer_layers();
     let base_y = snap((2.10 + 0.15 * (scale - 1.0)).clamp(1.80, 2.40));
-    let bar_size = if detailed { BAR_SIZE } else { CUBE };
+    let bar_size = if detailed { BAR_SIZE } else { HALF_CUBE };
     let density = if detailed { 0.20 } else { 1.0 };
-    let per_cell = (CUBE / bar_size).round().max(1.0) as usize;
+    let per_cell = if detailed {
+        (CUBE / bar_size).round().max(1.0) as usize
+    } else {
+        1
+    };
     let mut pieces: Vec<CanopyPiece> = Vec::new();
     let mut supports: Vec<CanopySupport> = Vec::new();
     for (layer_index, cells) in layers.iter().enumerate() {
@@ -657,12 +673,21 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, detailed: bool)
                 hz: CUBE * 0.42,
                 top: layer_top + if detailed { BAR_STAGGER } else { 0.0 },
             });
-            let start_x = cell_x - CUBE * 0.5 + bar_size * 0.5;
-            let start_z = cell_z - CUBE * 0.5 + bar_size * 0.5;
             let cell_key = 700u64
                 .wrapping_add(layer_index as u64 * 7919)
                 .wrapping_add((ix as u64).wrapping_mul(131))
                 .wrapping_add((iz as u64).wrapping_mul(977));
+            let (far_jitter_x, far_jitter_z) = if detailed {
+                (0.0, 0.0)
+            } else {
+                let room = CUBE - bar_size;
+                (
+                    rand_signed(seed, cell_key, 301) * room * 0.5,
+                    rand_signed(seed, cell_key, 302) * room * 0.5,
+                )
+            };
+            let start_x = cell_x - CUBE * 0.5 + bar_size * 0.5 + far_jitter_x;
+            let start_z = cell_z - CUBE * 0.5 + bar_size * 0.5 + far_jitter_z;
             for bx in 0..per_cell {
                 for bz in 0..per_cell {
                     let a = (bx * per_cell + bz) as u64 + 1;
@@ -1198,7 +1223,7 @@ mod tests {
         assert!(!coarse.pieces.is_empty());
         for bar in &coarse.pieces {
             assert_eq!(bar.kind, PieceKind::Vertical);
-            assert!((bar.half[0] * 2.0 - CUBE).abs() < 1e-4);
+            assert!((bar.half[0] * 2.0 - HALF_CUBE).abs() < 1e-4);
         }
         // Palm: only horizontal narrow strips across multiple tiers.
         let palm = generate_layout(11, VegetationKind::Willow, 1.0);

@@ -816,6 +816,13 @@ fn spawn_build_visuals(
         reflectance: 0.02,
         ..default()
     });
+    let wall_faded = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.62, 0.59, 0.53, 0.30),
+        alpha_mode: bevy::material::AlphaMode::Blend,
+        perceptual_roughness: 0.95,
+        reflectance: 0.02,
+        ..default()
+    });
     let wire_material = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         unlit: true,
@@ -842,7 +849,14 @@ fn spawn_build_visuals(
     // Entities start without a mesh: an attribute-less empty mesh is rejected
     // by the PBR prepass pipeline, so meshes are attached only once non-empty.
     let wall_entity = commands
-        .spawn((MeshMaterial3d(wall_material), Visibility::Hidden))
+        .spawn((
+            MeshMaterial3d(wall_material.clone()),
+            Visibility::Hidden,
+            crate::occlusion::BuiltOccluder {
+                normal: wall_material,
+                faded: wall_faded,
+            },
+        ))
         .id();
     let line_entity = commands
         .spawn((
