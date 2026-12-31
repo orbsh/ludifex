@@ -1,32 +1,31 @@
-# ADR-0026 — Tree canopy as interactive plank platforms
+# ADR-0026 — Tree canopy as layered plank shells
 
 Status: Accepted 2026-12-31
 
 ## Context
 
-Low-poly tree crowns were blobs or cones: decorative only, hard to read as silhouettes when same-coloured, and unusable as movement space. The design discussion settled on turning broadleaf canopies into structures of rectangular planks that are cheap, readable with dark outlines and playable (jump-through platforms, cover, hiding), with sparse-leaf trees like palm getting only a few flat elongated platforms.
+Low-poly tree crowns were decorative blobs or cones: hard to read when colours merge, and unusable as movement space. The canopy direction is a layered plank shell that is cheap, readable with dark outlines, porous enough to hide in, and playable; sparse-leaf trees like palms need only a few elongated flat platforms. Later rulings decoupled passability from sunlight, added seasonal looks and made overlapping canopies resolve by generation order.
 
 ## Decision
 
-1. Trees (broadleaf/willow/conifer) use deterministic 90-degree-grid plank layouts generated from a seed derived from the tree position and world seed. Planks are axis-aligned boxes snapped to the 0.15 m grid; thickness is fixed at half a foot (0.15 m).
-2. Dense canopies start with a fragmented base cluster: one larger trunk-connector plank (1.2 m square) plus up to three fragmented planks around the trunk, never a complete ring; open gaps and holes let a careless player fall through. Four descending satellite steps from the ground reach the base cluster (step height ≤ 0.62 m), followed by upward satellite platforms and floating vertical baffle clusters. Horizontal plank length/width are 1–2 arm lengths (0.6–1.2 m, arm length taken 0.6 m); every platform is reachable from the ground; pieces do not overlap; platforms keep ≥ 0.15 m gaps and stay porous.
-3. Sparse-leaf trees (Willow profile) get only a few elongated flat platforms (four 1.2 m × 0.6 m planks), no base ring and no vertical baffles.
-4. Sunlight rule: lit faces are solid, backlit faces are passable. Horizontal planks are one-way platforms (solid top, passable underside, support only when the top is lit); vertical boards are one-way walls (solid side = normal pointing towards the sun, passable from the backlit side). Both the two-tone face colours and the collision flags derive from the same sun direction.
-5. Vertical baffles are short pieces (0.45–0.75 m tall, 0.30–0.60 m long, same orientation within a cluster), staggered front/back/left/right, hovering 0.30–0.45 m above the platform instead of being attached to it.
-6. Occlusion and hiding are physical: opaque planks block sight like walls, gaps at staggered angles let observers see inside selectively, and the outer surface stays porous (no large solid panels, gaps between platforms). No non-reciprocal one-way visibility is implemented.
-7. Sun is fixed today but modelled as a `CanopySun` resource with future movement in mind: a `CanopyRuntime` timer checks the sun direction once every 10 game minutes (600 s), not per frame; only when the direction changed does it rebuild lit/shadow meshes and regenerate one-way collision lists. Outline hulls are static.
-8. Rendering: per-tree unique meshes split into lit and shadow vertex-face sets (two-tone per kind), plus an expanded dark unlit outline hull with `cull_mode: Front` for a stylized edge. A showcase broadleaf tree is placed inside the starting clearing so the platforms can be reached from spawn.
+1. Double-random layout. First stack 6-foot cubes (1.8 m) into a connected coarse silhouette in random layers; species differ mainly in layer count (broadleaf 2–4, conifer 3–5). Layers are 8-neighbour connected and consecutive layers share cells, so the shape never disconnects and the trunk column `(0,0)` stays clear. Then take every exposed cube face and split it into 4 or 9 sub-panels: some panels are omitted, panels keep a gap to neighbours, and each panel is staggered randomly along the face normal. Plank thickness is fixed at 0.15 m (half a foot). Sparse-leaf trees (Willow) keep only four elongated 1.2 × 0.6 m flat platforms.
+2. Passability no longer depends on the sun. Horizontal panels are one-way platforms: solid to stand on from above, passable upward from below. Vertical panels are passable in all directions and only block sight (recorded as occlusion data, never collision). Sunlight only classifies face colours into lit/shadow shade.
+3. Rendering: per-tree lit/shadow face meshes (two-tone), an expanded dark unlit outline hull (`cull_mode: Front`) and optional edge rods. Autumn palettes are yellow; winter trees render only the plank edges (edge rods, no surfaces or hull). Seasonal look is selected through `LUDIFEX_CANOPY_SEASON` / the `CanopySeason` resource (default summer).
+4. Overlap resolution is time-ordered: canopies are generated in vegetation order; a later canopy cancels every piece overlapping any already-claimed piece, while earlier canopies are untouched. No global consistency or rebalancing is required.
+5. Sun is fixed today but modelled as a `CanopySun` resource; a `CanopyRuntime` timer re-checks the sun direction once every 10 game minutes (600 s), not per frame, and only rebuilds lit/shadow meshes when the direction changed. Passability/collision never changes with the sun.
+6. Occlusion and hiding are physical: opaque planks block sight like walls, gaps at staggered angles make inside visibility angle-dependent, and panel omission/gaps keep the surface porous. No non-reciprocal one-way visibility is implemented. A showcase broadleaf tree sits inside the starting clearing.
 
 ## Why not
 
-- Traditional leaf cards/blobs: cheap but decoration-only and low readability when colours merge; they also cannot carry the jump/hide gameplay.
-- Unconstrained random layout: can generate overlaps, unreachable platforms or sealed shells; generation keeps the random composition but enforces reachability, gaps, non-overlap and porosity.
-- A single large vertical board per platform: blocks too much of the canopy face and reads as a wall; small same-orientation staggered floating pieces give cover without sealing.
-- One-way visibility/rendering: contradicts gaps that let outside viewers peek inside and complicates camera/multiplayer; physical opaque planks with staggered gaps achieve angle-dependent hiding.
-- Real-time sunlight checks: per-frame scans of all canopy faces are unnecessary; a ten-minute check with unchanged-direction short-circuit is enough for future moving sun.
+- Traditional leaf cards/blobs: cheap but decoration-only, low readability when same-coloured, and unable to carry jump/hide gameplay.
+- Sun-dependent solidity: sunlight-driven collision flips with the sun and traps players; using sunlight only for colour keeps rules stable while preserving the visual cue.
+- One-way visibility/rendering: conflicts with gaps that let outside viewers peek inside and complicates camera/multiplayer; physical opaque planks with staggered gaps already give angle-dependent hiding.
+- Per-frame sun scans: unnecessary; a ten-minute check with unchanged-direction short-circuit is enough for a future moving sun.
+- Enforcing global overlap consistency: later-generated trees losing overlapping parts is cheap and deterministic in time order; earlier trees stay intact.
 
 ## Consequences
 
-- `ludifex-bevy` adds `CanopyPlatform` and `CanopyBoard` one-way obstacles; `LudifexObstacles::support_height` accepts lit platforms and `resolve` passes the backlit side of boards while blocking the lit side. Unit tests cover one-way landing/passing and jump-over clearance.
-- `ludifex-app` adds `canopy.rs` (layout generator, mesh builder, sun resource/periodic check, materials, tests) and wires canopy trees in `setup_scene`; gate green (app 33 tests, bevy plugin 35 tests).
-- Canopy occlusion is physical geometry only; camera occlusion avoidance and any line-of-sight AI remain future work.
+- `ludifex-bevy`: `CanopyPlatform` (one-way top support, no `solid_top`) and `CanopyBoard` (occluder data only, ignored by `resolve`). Tests cover one-way landing and all-direction passing of vertical boards.
+- `ludifex-app`: `canopy.rs` owns layered voxel silhouette generation, panelization, overlap carving, mesh/edges construction, seasonal palettes/materials, periodic sun colour refresh and tests; `setup_scene` generates spans in vegetation order and spawns trees.
+- Gate green: app 34 tests, bevy plugin 35 tests. Showcase startup smoke run exits clean.
+- The authored canopy composition is random per tree (seed from position + world seed, deterministic) with no ground-reachability guarantee yet; camera-occlusion avoidance and line-of-sight AI remain future work.
