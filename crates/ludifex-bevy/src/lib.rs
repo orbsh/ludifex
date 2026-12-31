@@ -534,20 +534,18 @@ pub struct CollisionBox {
     pub top: f32,
 }
 
-/// One-way horizontal canopy platform: its sunlit top is solid to land on,
-/// while the backlit underside is passable from below.
+/// One-way horizontal canopy platform: its top is solid to land on, while the
+/// underside is passable from below regardless of sunlight.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CanopyPlatform {
     pub center: [f32; 2],
     pub half: [f32; 2],
     pub top: f32,
     pub thickness: f32,
-    /// False when the top is backlit (sun below the horizon): no support.
-    pub solid_top: bool,
 }
 
-/// One-way vertical canopy board: the sunlit face is solid, the backlit face
-/// is passable. `normal` points to the lit (impassable) side.
+/// Vertical canopy board: it does not collide with movement (passable in all
+/// directions) and only acts as a visual/line-of-sight occluder.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CanopyBoard {
     pub center: [f32; 2],
@@ -687,34 +685,6 @@ impl LudifexObstacles {
                         + Vec2::new(local.x * cos - local.y * sin, local.x * sin + local.y * cos);
                 }
             }
-            for board in &self.canopy_boards {
-                if feet_y >= board.top || feet_y + body_height <= board.bottom {
-                    continue;
-                }
-                let normal = Vec2::from(board.normal);
-                let length = normal.length();
-                if length < 0.5 {
-                    continue;
-                }
-                let normal = normal / length;
-                let tangent = Vec2::new(-normal.y, normal.x);
-                let center = Vec2::from(board.center);
-                let along = (p - center).dot(tangent).abs();
-                if along > board.half_length + radius {
-                    continue;
-                }
-                let from_depth = (from - center).dot(normal);
-                let to_depth = (p - center).dot(normal);
-                // Passing from the backlit side is allowed through the board;
-                // once the walker reaches the lit side it is pushed out.
-                if from_depth < -board.half_thickness {
-                    continue;
-                }
-                let limit = board.half_thickness + radius;
-                if to_depth < limit {
-                    p += normal * (limit - to_depth);
-                }
-            }
             for ring in &self.rings {
                 if feet_y >= ring.top || feet_y + body_height <= ring.bottom {
                     continue;
@@ -784,7 +754,7 @@ impl LudifexObstacles {
             }
         }
         for platform in &self.canopy_platforms {
-            if !platform.solid_top || platform.top > ceiling || platform.top <= support {
+            if platform.top > ceiling || platform.top <= support {
                 continue;
             }
             if (point.x - platform.center[0]).abs() <= platform.half[0] + margin

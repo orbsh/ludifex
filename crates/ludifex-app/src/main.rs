@@ -214,6 +214,7 @@ fn setup_scene(
     asset_server: Res<AssetServer>,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
     mut modes: ResMut<LudifexModes>,
+    season: Res<canopy::CanopySeason>,
 ) {
     if let Ok(name) = std::env::var("LUDIFEX_START_MODE")
         && let Some(mode) = MainMode::parse(&name)
@@ -355,10 +356,10 @@ fn setup_scene(
         });
     }
     let flat_y = map.height_at(center_x, center_z);
-    let sun = canopy::CanopySun::default().normalized();
     let mut obstacles = LudifexObstacles::default();
     let mut canopy_layouts: Vec<Option<canopy::CanopyLayout>> =
         Vec::with_capacity(vegetation.len());
+    let mut claimed_canopy: Vec<canopy::WorldPiece> = Vec::new();
     // Fence ring blocks crossing outside/inside while below its top.
     obstacles.rings.push(CollisionRing {
         center: [center_x, center_z],
@@ -402,7 +403,7 @@ fn setup_scene(
             bottom: instance.position[1],
             top: instance.position[1] + 3.5 * instance.scale,
         });
-        let layout = canopy::generate_layout(
+        let mut layout = canopy::generate_layout(
             canopy::seed_for(instance.position, seed.0),
             instance.kind,
             instance.scale,
@@ -412,10 +413,9 @@ fn setup_scene(
             instance.position[1] + 0.02,
             instance.position[2],
         );
-        obstacles
-            .canopy_platforms
-            .extend(layout.platforms(origin, sun));
-        obstacles.canopy_boards.extend(layout.boards(origin, sun));
+        canopy::carve_overlaps(&mut layout, origin, &mut claimed_canopy);
+        obstacles.canopy_platforms.extend(layout.platforms(origin));
+        obstacles.canopy_boards.extend(layout.boards(origin));
         canopy_layouts.push(Some(layout));
     }
     commands.insert_resource(obstacles);
@@ -520,7 +520,7 @@ fn setup_scene(
     let willow_mat = mat(&mut materials, 0.42, 0.63, 0.32);
     let broadleaf_mat = mat(&mut materials, 0.22, 0.52, 0.22);
     let conifer_mat = mat(&mut materials, 0.12, 0.36, 0.21);
-    let canopy_materials = canopy::make_canopy_materials(&mut materials);
+    let canopy_materials = canopy::make_canopy_materials(&mut materials, *season);
     let fern_mat = mat(&mut materials, 0.19, 0.47, 0.25);
     let flower_mat = mat(&mut materials, 0.86, 0.72, 0.30);
     let grass_mat = mat(&mut materials, 0.34, 0.60, 0.25);
@@ -596,6 +596,7 @@ fn setup_scene(
                 &canopy_materials,
                 layout,
                 origin,
+                *season,
             );
         } else {
             commands.spawn((

@@ -1851,20 +1851,16 @@ fn canopy_platform_supports_from_above_and_passes_from_below() {
         half: [1.0, 1.0],
         top: 2.0,
         thickness: 0.15,
-        solid_top: true,
     });
     // Jumping up from below: previous feet + 0.05 is below the top, so the
     // underside is passable and does not report support.
     assert_eq!(obstacles.support_height(0.0, 0.0, 0.32, 1.55, 0.0), 0.0);
-    // Falling onto the sunlit top: catches the walker.
+    // Falling onto the top: catches the walker regardless of sunlight.
     assert_eq!(obstacles.support_height(0.0, 0.0, 0.32, 2.55, 0.0), 2.0);
-    // A backlit top (sun below horizon) is passable even from above.
-    obstacles.canopy_platforms[0].solid_top = false;
-    assert_eq!(obstacles.support_height(0.0, 0.0, 0.32, 2.55, 0.0), 0.0);
 }
 
 #[test]
-fn canopy_board_blocks_the_lit_face_and_passes_the_backlit_face() {
+fn canopy_board_passes_in_all_directions_and_only_occludes() {
     let mut obstacles = LudifexObstacles::default();
     obstacles.canopy_boards.push(CanopyBoard {
         center: [0.0, 0.0],
@@ -1874,13 +1870,14 @@ fn canopy_board_blocks_the_lit_face_and_passes_the_backlit_face() {
         bottom: 0.0,
         top: 2.0,
     });
-    // Lit side (+X) is blocked.
-    let blocked = obstacles.resolve([1.0, 0.0], [-1.0, 0.0], 0.0, 0.32, 1.7);
-    assert!(blocked[0] > 0.3, "lit side should block, got {blocked:?}");
-    // Backlit side (-X) passes through and exits on the lit side.
-    let passed = obstacles.resolve([-1.0, 0.0], [1.0, 0.0], 0.0, 0.32, 1.7);
-    assert!(passed[0] > 0.5, "backlit side should pass, got {passed:?}");
-    // Jumping above the board clears it.
-    let above = obstacles.resolve([1.0, 0.0], [-1.0, 0.0], 2.0, 0.32, 1.7);
-    assert!(above[0] < -0.9, "above the top should clear, got {above:?}");
+    let from_lit = obstacles.resolve([1.0, 0.0], [-1.0, 0.0], 0.0, 0.32, 1.7);
+    assert!(
+        from_lit[0] < -0.9,
+        "vertical canopy board must be passable, got {from_lit:?}"
+    );
+    let from_backlit = obstacles.resolve([-1.0, 0.0], [1.0, 0.0], 0.0, 0.32, 1.7);
+    assert!(
+        from_backlit[0] > 0.9,
+        "vertical canopy board must be passable, got {from_backlit:?}"
+    );
 }
