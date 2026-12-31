@@ -684,22 +684,40 @@ fn setup_scene(
                 * instance.scale;
             let trunk_width = trunk_width.max(0.16);
             let trunk_top = layout.trunk_top;
-            commands.spawn((
-                Mesh3d(unit_trunk_mesh.clone()),
-                MeshMaterial3d(bark_mat.clone()),
-                Transform::from_xyz(origin.x, origin.y, origin.z).with_scale(Vec3::new(
-                    trunk_width,
-                    trunk_top,
-                    trunk_width,
-                )),
-                occlusion::TrunkOccluder {
-                    center: Vec3::new(0.0, 0.5, 0.0),
-                    half: Vec3::splat(0.5),
-                    normal: bark_mat.clone(),
-                    faded: faded_bark.clone(),
-                },
-                tree_lifecycle::TreeTrunkRoot { index: tree_index },
-            ));
+            let trunk_entity = commands
+                .spawn((
+                    Mesh3d(unit_trunk_mesh.clone()),
+                    MeshMaterial3d(bark_mat.clone()),
+                    Transform::from_xyz(origin.x, origin.y, origin.z).with_scale(Vec3::new(
+                        trunk_width,
+                        trunk_top,
+                        trunk_width,
+                    )),
+                    occlusion::TrunkOccluder {
+                        center: Vec3::new(0.0, 0.5, 0.0),
+                        half: Vec3::splat(0.5),
+                        normal: bark_mat.clone(),
+                        faded: faded_bark.clone(),
+                    },
+                    tree_lifecycle::TreeTrunkRoot { index: tree_index },
+                ))
+                .id();
+            // Stylised inverted-hull outline around the octagonal trunk.
+            let outline_x = (trunk_width + 2.0 * canopy::OUTLINE_MARGIN) / trunk_width;
+            let outline_y = (trunk_top + canopy::OUTLINE_MARGIN) / trunk_top;
+            commands.entity(trunk_entity).with_children(|parent| {
+                parent.spawn((
+                    Mesh3d(unit_trunk_mesh.clone()),
+                    MeshMaterial3d(canopy_materials.outline.clone()),
+                    Transform::from_scale(Vec3::new(outline_x, outline_y, outline_x)),
+                    occlusion::TrunkOccluder {
+                        center: Vec3::new(0.0, 0.5, 0.0),
+                        half: Vec3::splat(0.5),
+                        normal: canopy_materials.outline.clone(),
+                        faded: canopy_materials.faded_outline.clone(),
+                    },
+                ));
+            });
         }
         let canopy_root = canopy::spawn_canopy(
             &mut commands,

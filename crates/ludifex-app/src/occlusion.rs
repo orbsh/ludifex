@@ -175,7 +175,7 @@ fn fade_trunks(
     cameras: Query<&GlobalTransform, With<FollowCamera>>,
     anchor: Res<ProtagonistAnchor>,
     mut trunks: Query<(
-        &Transform,
+        &GlobalTransform,
         &TrunkOccluder,
         &mut MeshMaterial3d<StandardMaterial>,
     )>,
@@ -183,9 +183,9 @@ fn fade_trunks(
     let segment = view_segment(&cameras, &anchor);
     for (transform, occluder, mut material) in &mut trunks {
         let occluded = segment.is_some_and(|(from, to)| {
-            let center =
-                transform.translation + transform.rotation * (occluder.center * transform.scale);
-            let half = occluder.half * transform.scale;
+            let scale = transform.scale();
+            let center = transform.translation() + transform.rotation() * (occluder.center * scale);
+            let half = occluder.half * scale;
             segment_hits_aabb(from, to, center, half)
         });
         let want = if occluded {

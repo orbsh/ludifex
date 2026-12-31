@@ -48,13 +48,18 @@ const CONIFER_TIERS: usize = 21;
 const CONIFER_TIER_SPACING: f32 = CUBE / 3.0;
 const CONIFER_BASE_RADIUS: f32 = 2.10;
 const CONIFER_TOP_RADIUS: f32 = 0.15;
-/// Short conifer sticks: one third of the old 1.2 m sticks.
+/// Short conifer sticks: one third of the old 1.2 m sticks, diameter one
+/// third of BAR_SIZE (0.05 m), dense perimeter placement in two concentric
+/// rings at detailed LOD (spacing 0.15 m = double density).
 const CONIFER_STICK_HEIGHT: f32 = 0.40;
-const CONIFER_STICK_SPACING: f32 = BAR_SIZE * 2.0;
+const CONIFER_STICK_SIZE: f32 = BAR_SIZE / 3.0;
+const CONIFER_STICK_SPACING: f32 = BAR_SIZE;
 const CONIFER_STICK_KEEP_CHANCE: f32 = 0.78;
+const CONIFER_RING_LAYERS: usize = 2;
+const CONIFER_RING_GAP: f32 = BAR_SIZE;
 /// Approximate human arm length; plank dimensions are 1-2 arm lengths.
 const ARM_LENGTH: f32 = 0.60;
-const OUTLINE_MARGIN: f32 = 0.022;
+pub(crate) const OUTLINE_MARGIN: f32 = 0.022;
 const SUN_CHECK_INTERVAL: f32 = 600.0;
 
 #[derive(Resource, Debug, Clone, Copy)]
@@ -1465,30 +1470,52 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod)
         let floor_top = base_y + tier as f32 * spacing;
         let tier_key = 9000u64.wrapping_add(tier as u64 * 7919);
 
-        // Short vertical sticks around the square perimeter; they sit in the
-        // 2-foot gap below the tier floor with equal clearance top/bottom.
-        let perimeter = 8.0 * radius;
-        let slots = (perimeter / CONIFER_STICK_SPACING).round().max(4.0) as usize;
-        let stick_center_y = floor_top - spacing * 0.5;
+        // Short vertical sticks around the square perimeter in two concentric
+        // rings at detailed LOD; far LOD keeps one coarse ring for performance.
+        let ring_layers = if detailed { CONIFER_RING_LAYERS } else { 1 };
+        let stick_size = if detailed {
+            CONIFER_STICK_SIZE
+        } else {
+            BAR_SIZE
+        };
+        let stick_spacing = if detailed {
+            CONIFER_STICK_SPACING
+        } else {
+            CONIFER_STICK_SPACING * 2.0
+        };
+        let keep_chance = if detailed {
+            CONIFER_STICK_KEEP_CHANCE
+        } else {
+            1.0
+        };
         let stick_half_y = CONIFER_STICK_HEIGHT * 0.5;
-        for slot in 0..slots {
-            let keep = slot == 0
-                || rand_unit(seed, tier_key, 1000 + slot as u64) <= CONIFER_STICK_KEEP_CHANCE;
-            if !keep {
-                continue;
+        let stick_center_y = floor_top - spacing * 0.5;
+        for ring in 0..ring_layers {
+            let ring_radius = (radius - ring as f32 * CONIFER_RING_GAP).max(stick_size * 0.5);
+            let perimeter = 8.0 * ring_radius;
+            let slots = (perimeter / stick_spacing).round().max(4.0) as usize;
+            let ring_key = tier_key.wrapping_add(ring as u64 * 50_000);
+            for slot in 0..slots {
+                let keep =
+                    slot == 0 || rand_unit(seed, ring_key, 1000 + slot as u64) <= keep_chance;
+                if !keep {
+                    continue;
+                }
+                let phase = slot as f32 + 0.5 + ring as f32 * 0.5;
+                let distance = phase / slots as f32 * perimeter;
+                let (x, z) = conifer_perimeter_point(ring_radius, distance);
+                pieces.push(CanopyPiece {
+                    kind: PieceKind::Vertical,
+                    center: [x, stick_center_y, z],
+                    half: [stick_size * 0.5, stick_half_y, stick_size * 0.5],
+                });
             }
-            let distance = (slot as f32 + 0.5) / slots as f32 * perimeter;
-            let (x, z) = conifer_perimeter_point(radius, distance);
-            pieces.push(CanopyPiece {
-                kind: PieceKind::Vertical,
-                center: [x, stick_center_y, z],
-                half: [BAR_SIZE * 0.5, stick_half_y, BAR_SIZE * 0.5],
-            });
         }
 
-        // Horizontal floor boards stay strictly inside the stick ring (their
-        // outer edge is inset from the stick centreline).
-        let board_half = radius - BAR_SIZE;
+        // Horizontal floor boards stay strictly inside the innermost stick
+        // ring (their outer edge is inset from the stick inner edge).
+        let innermost_radius = radius - (ring_layers - 1) as f32 * CONIFER_RING_GAP;
+        let board_half = innermost_radius - stick_size;
         if board_half > MIN_VISIBLE_DIM * 0.5 {
             let width = board_half * 2.0;
             let n = (width / CUBE).ceil().max(1.0) as i32;
@@ -1865,7 +1892,9 @@ impl CanopyLayout {
             } else {
                 push_box_faces(&mut lit, &mut shadow, center, half, sun);
             }
-            let margin = OUTLINE_MARGIN.min(half.min_element() * 0.5);
+            // Keep outlines visible on tiny pieces (1-inch grass pillars,
+            // thin conifer sticks) instead of clamping them to a few mm.
+            let margin = OUTLINE_MARGIN.min(half.min_element() * 0.8);
             if is_floor {
                 push_box_faces(
                     &mut FlatMesh::default(),
@@ -2901,8 +2930,8 @@ mod tests {
             match piece.kind {
                 PieceKind::Vertical => {
                     conifer_sticks += 1;
-                    assert!((piece.half[0] * 2.0 - BAR_SIZE).abs() < 1e-4);
-                    assert!((piece.half[2] * 2.0 - BAR_SIZE).abs() < 1e-4);
+                    assert!((piece.half[0] * 2.0 - CONIFER_STICK_SIZE).abs() < 1e-4);
+                    assert!((piece.half[2] * 2.0 - CONIFER_STICK_SIZE).abs() < 1e-4);
                     assert!(
                         (piece.half[1] * 2.0 - CONIFER_STICK_HEIGHT).abs() < 1e-4,
                         "conifer sticks are the short one-third length"
@@ -2928,9 +2957,11 @@ mod tests {
             let extent_x = piece.center[0].abs() + piece.half[0];
             let extent_z = piece.center[2].abs() + piece.half[2];
             let board_extent = extent_x.max(extent_z);
+            let innermost =
+                radius - (CONIFER_RING_LAYERS - 1) as f32 * CONIFER_RING_GAP - CONIFER_STICK_SIZE;
             assert!(
-                board_extent <= radius - BAR_SIZE + 1e-3,
-                "conifer board extent {board_extent} must stay inside stick ring {radius}"
+                board_extent <= innermost + 1e-3,
+                "conifer board extent {board_extent} must stay inside stick ring {innermost}"
             );
         }
         let coarse = generate_simple_layout(19, VegetationKind::Conifer, 1.0);
