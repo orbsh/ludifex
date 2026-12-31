@@ -497,6 +497,103 @@ fn conifer_layers() -> Vec<CellSet> {
     layers
 }
 
+/// Discrete horizontal floor boards filling one cube cell on a flat layer
+/// level. Detailed mode uses a random 2/3 x 2/3 grid with omissions and gaps;
+/// far LOD keeps one elongated horizontal plank per cell. No vertical stagger:
+/// every layer is a flat level.
+fn push_floor_panels(
+    seed: u64,
+    key: u64,
+    cell_x: f32,
+    cell_z: f32,
+    top: f32,
+    detailed: bool,
+    pieces: &mut Vec<CanopyPiece>,
+) {
+    let grid = if detailed {
+        if rand_unit(seed, key, 1) > 0.5 {
+            2usize
+        } else {
+            3usize
+        }
+    } else {
+        1usize
+    };
+    let panel_size = CUBE / grid as f32;
+    let keep_probability = if detailed { 0.74 } else { 1.0 };
+    let mut kept = Vec::new();
+    for pu in 0..grid {
+        for pv in 0..grid {
+            let b = (pu * grid + pv) as u64 + 1;
+            if rand_unit(seed, key, b) < keep_probability {
+                kept.push((pu, pv));
+            }
+        }
+    }
+    if kept.is_empty() {
+        let pick = (rand_unit(seed, key, 99) * (grid * grid) as f32).floor() as usize;
+        kept.push((pick / grid, pick % grid));
+    }
+    let far_wide_x = rand_unit(seed, key, 77) > 0.5;
+    for (pu, pv) in kept {
+        let b = (pu * grid + pv) as u64 + 1;
+        let u_offset = (pu as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
+        let v_offset = (pv as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
+        let (half_u, half_v) = if detailed {
+            (panel_size * 0.42, panel_size * 0.42)
+        } else if far_wide_x {
+            (CUBE * 0.42, CUBE * 0.18)
+        } else {
+            (CUBE * 0.18, CUBE * 0.42)
+        };
+        // Boards are uneven: adjacent boards differ by 0.15 m steps, up to
+        // 0.60 m between extremes, so some gaps need a jump.
+        let stagger = if detailed {
+            pick_step(seed, key, 300 + b, -0.30, 0.15, 5)
+        } else {
+            0.0
+        };
+        pieces.push(CanopyPiece {
+            kind: PieceKind::Horizontal,
+            center: [
+                snap(cell_x + u_offset),
+                top - CANOPY_PLANK_THICKNESS * 0.5 + stagger,
+                snap(cell_z + v_offset),
+            ],
+            half: [half_u, CANOPY_PLANK_THICKNESS * 0.5, half_v],
+        });
+    }
+}
+
+const FLOOR_HOLE_CHANCE: f32 = 0.32;
+
+/// Random big-hole rule for a floor layer: with FLOOR_HOLE_CHANCE pick one
+/// cell and remove all cells within a 1-cell Chebyshev radius (up to 3×3
+/// cells), always leaving at least one solid floor cell in the layer.
+fn make_big_hole(seed: u64, layer_index: usize, cells: &CellSet) -> CellSet {
+    let mut hole = CellSet::new();
+    if cells.len() < 3 {
+        return hole;
+    }
+    if rand_unit(seed, 1500 + layer_index as u64, 1) > FLOOR_HOLE_CHANCE {
+        return hole;
+    }
+    let ordered: Vec<(i32, i32)> = cells.iter().copied().collect();
+    let pick = ((rand_unit(seed, 1500 + layer_index as u64, 2) * ordered.len() as f32).floor()
+        as usize)
+        .min(ordered.len() - 1);
+    let (cx, cz) = ordered[pick];
+    for &(ix, iz) in cells {
+        if (ix - cx).abs() <= 2 && (iz - cz).abs() <= 2 {
+            hole.insert((ix, iz));
+        }
+    }
+    if hole.len() >= cells.len() {
+        hole.remove(&ordered[0]);
+    }
+    hole
+}
+
 /// Broadleaf leaf layer: the previous random panel scheme on the outer surface
 /// of the cotton-ball canopy layer (4/9 sub-panels with gaps and stagger).
 fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, detailed: bool) -> CanopyLayout {
@@ -513,9 +610,18 @@ fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, detailed: boo
     let mut pieces: Vec<CanopyPiece> = Vec::new();
     for (layer_index, cells) in layers.iter().enumerate() {
         let center_y = base_y + layer_index as f32 * CUBE;
+        let layer_top = center_y + CUBE * 0.5;
+        let hole = make_big_hole(seed, layer_index, cells);
         for &(ix, iz) in cells {
-            let center = Vec3::new(ix as f32 * HALF_CUBE, center_y, iz as f32 * HALF_CUBE);
+            let cell_x = ix as f32 * HALF_CUBE;
+            let cell_z = iz as f32 * HALF_CUBE;
+            let center = Vec3::new(cell_x, center_y, cell_z);
             for (normal, normal_id) in normals {
+                // Horizontal faces are generated uniformly below as discrete
+                // tier floor boards (including internal separations).
+                if normal_id == 2 || normal_id == 3 {
+                    continue;
+                }
                 let neighbor_present = match normal_id {
                     0 => cells.contains(&(ix + 2, iz)),
                     1 => cells.contains(&(ix - 2, iz)),
@@ -573,7 +679,7 @@ fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, detailed: boo
                 for (pu, pv) in kept {
                     let u_offset = (pu as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
                     let v_offset = (pv as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
-                    let stagger = if detailed {
+                    let stagger = if detailed && normal_id != 2 && normal_id != 3 {
                         pick_step(
                             seed,
                             face_key,
@@ -624,6 +730,24 @@ fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, detailed: boo
                     pieces.push(piece);
                 }
             }
+            // Each tier is a floor layer: uneven discrete horizontal boards
+            // on top of every cell (exposed or internal), except random big
+            // hole cells that let a walker fall through to a lower tier.
+            if !hole.contains(&(ix, iz)) {
+                let floor_key = 950u64
+                    .wrapping_add(layer_index as u64 * 2003)
+                    .wrapping_add((ix as u64).wrapping_mul(37))
+                    .wrapping_add((iz as u64).wrapping_mul(173));
+                push_floor_panels(
+                    seed,
+                    floor_key,
+                    cell_x,
+                    cell_z,
+                    layer_top,
+                    detailed,
+                    &mut pieces,
+                );
+            }
         }
     }
     let supports = pieces
@@ -659,7 +783,6 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, detailed: bool)
         1
     };
     let mut pieces: Vec<CanopyPiece> = Vec::new();
-    let mut supports: Vec<CanopySupport> = Vec::new();
     for (layer_index, cells) in layers.iter().enumerate() {
         let center_y = base_y + layer_index as f32 * CUBE;
         let layer_bottom = center_y - CUBE * 0.5;
@@ -667,13 +790,6 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, detailed: bool)
         for &(ix, iz) in cells {
             let cell_x = ix as f32 * HALF_CUBE;
             let cell_z = iz as f32 * HALF_CUBE;
-            supports.push(CanopySupport {
-                x: cell_x,
-                z: cell_z,
-                hx: CUBE * 0.42,
-                hz: CUBE * 0.42,
-                top: layer_top + if detailed { BAR_STAGGER } else { 0.0 },
-            });
             let cell_key = 700u64
                 .wrapping_add(layer_index as u64 * 7919)
                 .wrapping_add((ix as u64).wrapping_mul(131))
@@ -714,7 +830,54 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, detailed: bool)
                 }
             }
         }
+        // Each conifer tier is a flat level: discrete horizontal floor
+        // boards span the whole square footprint (including the interior
+        // hidden inside the outer stick ring).
+        let radius = cells
+            .iter()
+            .map(|(x, z)| x.abs().max(z.abs()))
+            .max()
+            .unwrap_or(0);
+        let mut floor_cells = CellSet::new();
+        for ix in (-radius..=radius).step_by(2) {
+            for iz in (-radius..=radius).step_by(2) {
+                floor_cells.insert((ix, iz));
+            }
+        }
+        let hole = make_big_hole(seed, 100 + layer_index, &floor_cells);
+        let floor_top = layer_top + if detailed { BAR_STAGGER } else { 0.0 };
+        for &(ix, iz) in &floor_cells {
+            if hole.contains(&(ix, iz)) {
+                continue;
+            }
+            let cell_x = ix as f32 * HALF_CUBE;
+            let cell_z = iz as f32 * HALF_CUBE;
+            let floor_key = 985u64
+                .wrapping_add(layer_index as u64 * 3001)
+                .wrapping_add((ix as u64).wrapping_mul(41))
+                .wrapping_add((iz as u64).wrapping_mul(181));
+            push_floor_panels(
+                seed,
+                floor_key,
+                cell_x,
+                cell_z,
+                floor_top,
+                detailed,
+                &mut pieces,
+            );
+        }
     }
+    let supports = pieces
+        .iter()
+        .filter(|piece| piece.kind == PieceKind::Horizontal)
+        .map(|piece| CanopySupport {
+            x: piece.center[0],
+            z: piece.center[2],
+            hx: piece.half[0],
+            hz: piece.half[2],
+            top: piece.center[1] + piece.half[1],
+        })
+        .collect();
     let trunk_top = base_y + (layers.len() as f32 - 0.75) * CUBE;
     CanopyLayout {
         kind,
@@ -1211,19 +1374,31 @@ mod tests {
             let thin = piece.half[0].min(piece.half[1].min(piece.half[2]));
             assert!((thin * 2.0 - CANOPY_PLANK_THICKNESS).abs() < 1e-4);
         }
-        // Conifer: vertical sticks only, half-foot square in detailed mode.
+        // Conifer: vertical sticks plus discrete horizontal floor boards.
         let conifer = generate_layout(19, VegetationKind::Conifer, 1.0);
         assert!(conifer.pieces.len() > 20);
-        for bar in &conifer.pieces {
-            assert_eq!(bar.kind, PieceKind::Vertical);
-            assert!((bar.half[0] * 2.0 - BAR_SIZE).abs() < 1e-4);
-            assert!((bar.half[2] * 2.0 - BAR_SIZE).abs() < 1e-4);
-            assert!(bar.half[1] > bar.half[0]);
+        let mut conifer_sticks = 0usize;
+        for piece in &conifer.pieces {
+            match piece.kind {
+                PieceKind::Vertical => {
+                    conifer_sticks += 1;
+                    assert!((piece.half[0] * 2.0 - BAR_SIZE).abs() < 1e-4);
+                    assert!((piece.half[2] * 2.0 - BAR_SIZE).abs() < 1e-4);
+                    assert!(piece.half[1] > piece.half[0]);
+                }
+                PieceKind::Horizontal => {
+                    assert!((piece.half[1] * 2.0 - CANOPY_PLANK_THICKNESS).abs() < 1e-4);
+                }
+            }
         }
+        assert!(conifer_sticks > 20);
         let coarse = generate_simple_layout(19, VegetationKind::Conifer, 1.0);
         assert!(!coarse.pieces.is_empty());
-        for bar in &coarse.pieces {
-            assert_eq!(bar.kind, PieceKind::Vertical);
+        for bar in coarse
+            .pieces
+            .iter()
+            .filter(|piece| piece.kind == PieceKind::Vertical)
+        {
             assert!((bar.half[0] * 2.0 - HALF_CUBE).abs() < 1e-4);
         }
         // Palm: only horizontal narrow strips across multiple tiers.
@@ -1281,5 +1456,64 @@ mod tests {
             (horizontal - expected).abs() < 1e-3,
             "horizontal {horizontal}"
         );
+    }
+
+    #[test]
+    fn every_multi_layer_canopy_has_flat_internal_floor_boards() {
+        for kind in [VegetationKind::Broadleaf, VegetationKind::Conifer] {
+            for detailed in [true, false] {
+                let layout = if detailed {
+                    generate_layout(21, kind, 1.0)
+                } else {
+                    generate_simple_layout(21, kind, 1.0)
+                };
+                let horizontal: Vec<&CanopyPiece> = layout
+                    .pieces
+                    .iter()
+                    .filter(|piece| piece.kind == PieceKind::Horizontal)
+                    .collect();
+                assert!(!horizontal.is_empty());
+                for piece in &horizontal {
+                    assert!(
+                        (piece.half[1] * 2.0 - CANOPY_PLANK_THICKNESS).abs() < 1e-4,
+                        "horizontal floor boards are thin and flat"
+                    );
+                }
+                let mut levels: Vec<i32> = horizontal
+                    .iter()
+                    .map(|piece| (piece.center[1] * 100.0).round() as i32)
+                    .collect();
+                levels.sort_unstable();
+                levels.dedup();
+                assert!(
+                    levels.len() >= 3,
+                    "{kind:?} detailed={detailed} needs horizontal floors on every layer, got {levels:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn big_holes_are_clustered_and_never_remove_the_whole_layer() {
+        let mut cells = CellSet::new();
+        for ix in (-4..=4).step_by(2) {
+            for iz in (-4..=4).step_by(2) {
+                cells.insert((ix, iz));
+            }
+        }
+        let mut found = false;
+        for seed in 0..64u64 {
+            let hole = make_big_hole(seed, 0, &cells);
+            if hole.is_empty() {
+                continue;
+            }
+            found = true;
+            assert!(
+                hole.len() >= 3,
+                "big hole must span several cells: {hole:?}"
+            );
+            assert!(hole.len() < cells.len(), "a layer still keeps floor boards");
+        }
+        assert!(found, "the random rule must be able to produce big holes");
     }
 }

@@ -22,6 +22,7 @@
 | [0024](0024-operation-modes.zh-CN.md) | 模态操作模式与虚拟键盘 HUD | Accepted 2026-12-30 |
 | [0025](0025-asset-management-mode.zh-CN.md) | 资产管理主模式（仅上帝模式）与 amiibo 空投游标 | Accepted 2026-12-31 |
 | [0026](0026-canopy-platforms.zh-CN.md) | 树冠作为可互动木板平台 | Accepted 2026-12-31 |
+| [0027](0027-tree-design.zh-CN.md) | 树的设计：树冠层、树叶层与分层楼板 | Accepted 2026-12-31 |
 | [0016](0016-terrain-normals-and-lowpoly-models.zh-CN.md) | 地形绕序修复与程序化低多边体模型 | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.zh-CN.md) | 可拖动、可缩放、可旋转的离屏渲染视口框 | Accepted 2026-12-29 |
 | [0014](0014-zoom-free-viewport-and-hud-polish.zh-CN.md) | 滚轮缩放、自由视口操作与紧凑准星 HUD | Accepted 2026-12-29 |

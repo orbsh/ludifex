@@ -19,6 +19,7 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0024](0024-operation-modes.md) | Modal operation modes and virtual-keyboard HUD | Accepted 2026-12-30 |
 | [0025](0025-asset-management-mode.md) | Asset management main mode (god-only) and amiibo drop cursor | Accepted 2026-12-31 |
 | [0026](0026-canopy-platforms.md) | Tree canopy as interactive plank platforms | Accepted 2026-12-31 |
+| [0027](0027-tree-design.md) | Tree design: canopy layers, leaf layers and tier floors | Accepted 2026-12-31 |
 | [0017](0017-terrain-visibility.md) | Terrain visibility and triangle tiling: full-map visibility, paired diagonals, fog range | Accepted 2026-12-29 |
 | [0016](0016-terrain-normals-and-lowpoly-models.md) | Terrain winding fix and procedural low-poly models | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.md) | Movable, scalable, rotatable render-to-texture viewport frame | Accepted 2026-12-29 |
