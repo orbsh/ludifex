@@ -141,6 +141,7 @@ pub(crate) struct CanopyLook {
     pub leaf_contour: bool,
     pub floor_faces: bool,
     pub floor_outline: bool,
+    pub floor_haze: bool,
     pub floor_contour: bool,
     pub snow_floor: bool,
     pub edges: bool,
@@ -166,8 +167,11 @@ pub(crate) fn canopy_look(
         // floor boards into hollow contour shells. Non-winter always renders
         // opaque boards with normal outline.
         floor_faces: !winter || snow,
-        floor_outline: !winter,
-        floor_contour: winter && !snow,
+        // Clear/rain winter boards render as normal outline silhouettes with
+        // the same near-transparent white haze as winter leaves.
+        floor_outline: !winter || (winter && !snow),
+        floor_haze: winter && !snow,
+        floor_contour: false,
         snow_floor: snow,
         edges: false,
     }
@@ -278,6 +282,7 @@ pub(crate) struct CanopyMeshes {
     pub outline: BevyMesh,
     pub outline_floor: BevyMesh,
     pub winter_leaf: BevyMesh,
+    pub winter_floor: BevyMesh,
     pub contour: BevyMesh,
     pub contour_floor: BevyMesh,
     pub edges: BevyMesh,
@@ -293,6 +298,7 @@ pub(crate) struct CanopyVisual {
     pub outline_child: Entity,
     pub outline_floor_child: Entity,
     pub winter_leaf_child: Entity,
+    pub winter_floor_child: Entity,
     pub contour_child: Entity,
     pub contour_floor_child: Entity,
     pub shadow_child: Entity,
@@ -1858,8 +1864,6 @@ impl CanopyLayout {
         let mut shadow_floor = FlatMesh::default();
         let mut outline = FlatMesh::default();
         let mut outline_floor = FlatMesh::default();
-        let mut contour = FlatMesh::default();
-        let mut contour_floor = FlatMesh::default();
         let mut edge_lines: Vec<[f32; 3]> = Vec::new();
         for piece in &self.pieces {
             let center = Vec3::from_array(piece.center);
@@ -1869,22 +1873,14 @@ impl CanopyLayout {
             if single {
                 if is_floor {
                     push_single_face(&mut lit_floor, &mut shadow_floor, center, half, sun);
-                    push_single_face_contour(
-                        &mut contour_floor,
-                        center,
-                        half,
-                        OUTLINE_MARGIN * 1.6,
-                    );
                 } else {
                     push_single_face(&mut lit, &mut shadow, center, half, sun);
-                    push_single_face_contour(&mut contour, center, half, OUTLINE_MARGIN * 1.6);
                 }
                 push_single_face_edge_lines(&mut edge_lines, center, half);
                 continue;
             }
             if is_floor {
                 push_box_faces(&mut lit_floor, &mut shadow_floor, center, half, sun);
-                push_box_contour(&mut contour_floor, center, half, OUTLINE_MARGIN * 1.3);
             } else {
                 push_box_faces(&mut lit, &mut shadow, center, half, sun);
             }
@@ -1910,6 +1906,8 @@ impl CanopyLayout {
         }
         let mut winter_leaf = lit.clone();
         winter_leaf.append(shadow.clone());
+        let mut winter_floor = lit_floor.clone();
+        winter_floor.append(shadow_floor.clone());
         CanopyMeshes {
             lit: lit.into_bevy(),
             shadow: shadow.into_bevy(),
@@ -1918,8 +1916,9 @@ impl CanopyLayout {
             outline: outline.into_bevy(),
             outline_floor: outline_floor.into_bevy(),
             winter_leaf: winter_leaf.into_bevy(),
-            contour: contour.into_bevy(),
-            contour_floor: contour_floor.into_bevy(),
+            winter_floor: winter_floor.into_bevy(),
+            contour: FlatMesh::default().into_bevy(),
+            contour_floor: FlatMesh::default().into_bevy(),
             edges: edge_lines_mesh(&edge_lines),
         }
     }
@@ -2090,94 +2089,6 @@ fn push_single_face_edge_lines(lines: &mut Vec<[f32; 3]>, center: Vec3, half: Ve
 }
 
 /// Twelve thin line pairs along a box's edges, used for leafless winter trees.
-fn push_quad(mesh: &mut FlatMesh, a: Vec3, b: Vec3, c: Vec3, d: Vec3, hint: Vec3) {
-    mesh.triangle(a, b, c, hint);
-    mesh.triangle(a, c, d, hint);
-}
-
-fn push_edge_ribbon(mesh: &mut FlatMesh, a: Vec3, b: Vec3, axis: Vec3, width: f32) {
-    let offset = axis * width;
-    push_quad(mesh, a - offset, a + offset, b + offset, b - offset, axis);
-}
-
-/// Hollow outline shell for a solid board: thin dark ribbons along its 12
-/// edges (two crossed ribbons per edge so the contour stays visible from any
-/// direction). Unlike the filled inverted-hull outline it leaves the centre
-/// empty instead of covering the whole silhouette in black.
-fn push_box_contour(mesh: &mut FlatMesh, center: Vec3, half: Vec3, width: f32) {
-    let x0 = center.x - half.x;
-    let x1 = center.x + half.x;
-    let y0 = center.y - half.y;
-    let y1 = center.y + half.y;
-    let z0 = center.z - half.z;
-    let z1 = center.z + half.z;
-    for (y, z) in [(y0, z0), (y0, z1), (y1, z0), (y1, z1)] {
-        let a = Vec3::new(x0, y, z);
-        let b = Vec3::new(x1, y, z);
-        push_edge_ribbon(mesh, a, b, Vec3::Y, width);
-        push_edge_ribbon(mesh, a, b, Vec3::Z, width);
-    }
-    for (x, z) in [(x0, z0), (x0, z1), (x1, z0), (x1, z1)] {
-        let a = Vec3::new(x, y0, z);
-        let b = Vec3::new(x, y1, z);
-        push_edge_ribbon(mesh, a, b, Vec3::X, width);
-        push_edge_ribbon(mesh, a, b, Vec3::Z, width);
-    }
-    for (x, y) in [(x0, y0), (x0, y1), (x1, y0), (x1, y1)] {
-        let a = Vec3::new(x, y, z0);
-        let b = Vec3::new(x, y, z1);
-        push_edge_ribbon(mesh, a, b, Vec3::X, width);
-        push_edge_ribbon(mesh, a, b, Vec3::Y, width);
-    }
-}
-
-fn push_single_face_contour(mesh: &mut FlatMesh, center: Vec3, half: Vec3, width: f32) {
-    let (axis_u, axis_v) = if half.y.abs() < 1e-4 {
-        (Vec3::X, Vec3::Z)
-    } else if half.x.abs() < 1e-4 {
-        (Vec3::Y, Vec3::Z)
-    } else {
-        (Vec3::X, Vec3::Y)
-    };
-    let hu = half.dot(axis_u);
-    let hv = half.dot(axis_v);
-    let u0 = center - axis_u * hu;
-    let u1 = center + axis_u * hu;
-    let v0 = center - axis_v * hv;
-    let v1 = center + axis_v * hv;
-    let w = width.min(hu).min(hv).min(0.08);
-    let hint = axis_u.cross(axis_v).normalize_or_zero();
-    for (a, b, c, d) in [
-        (
-            v0 - axis_u * hu,
-            v0 + axis_u * hu,
-            v0 + axis_u * hu + axis_v * w,
-            v0 - axis_u * hu + axis_v * w,
-        ),
-        (
-            v1 - axis_u * hu - axis_v * w,
-            v1 + axis_u * hu - axis_v * w,
-            v1 + axis_u * hu,
-            v1 - axis_u * hu,
-        ),
-        (
-            u0 - axis_v * hv,
-            u0 + axis_v * hv,
-            u0 + axis_v * hv + axis_u * w,
-            u0 - axis_v * hv + axis_u * w,
-        ),
-        (
-            u1 - axis_v * hv - axis_u * w,
-            u1 + axis_v * hv - axis_u * w,
-            u1 + axis_v * hv,
-            u1 - axis_v * hv,
-        ),
-    ] {
-        push_quad(mesh, a, b, c, d, hint);
-    }
-    let _ = (u1, v1);
-}
-
 fn push_box_edge_lines(lines: &mut Vec<[f32; 3]>, center: Vec3, half: Vec3) {
     let x0 = center.x - half.x;
     let x1 = center.x + half.x;
@@ -2344,6 +2255,7 @@ pub(crate) fn spawn_canopy(
     let contour_empty = empty(&built.contour);
     let contour_floor_empty = empty(&built.contour_floor);
     let winter_leaf_empty = empty(&built.winter_leaf);
+    let winter_floor_empty = empty(&built.winter_floor);
     let edges_empty = empty(&built.edges);
     let lit_mesh = if lit_empty {
         Handle::default()
@@ -2390,6 +2302,11 @@ pub(crate) fn spawn_canopy(
     } else {
         meshes.add(built.winter_leaf)
     };
+    let winter_floor_mesh = if winter_floor_empty {
+        Handle::default()
+    } else {
+        meshes.add(built.winter_floor)
+    };
     let edges_mesh = if edges_empty {
         Handle::default()
     } else {
@@ -2420,8 +2337,14 @@ pub(crate) fn spawn_canopy(
     let leaf_contour_visible = vis(look.leaf_contour);
     let floor_visible = vis(look.floor_faces);
     let floor_outline_visible = vis(look.floor_outline);
+    let floor_haze_visible = vis(look.floor_haze);
     let floor_contour_visible = vis(look.floor_contour);
     let outline_material = if look.leaf_haze {
+        materials.outline_winter.clone()
+    } else {
+        materials.outline.clone()
+    };
+    let floor_outline_material = if look.floor_haze {
         materials.outline_winter.clone()
     } else {
         materials.outline.clone()
@@ -2471,7 +2394,7 @@ pub(crate) fn spawn_canopy(
         commands,
         outline_floor_mesh.clone(),
         outline_floor_empty,
-        materials.outline.clone(),
+        floor_outline_material,
         floor_outline_visible,
     );
     let contour_child = spawn_child(
@@ -2489,6 +2412,17 @@ pub(crate) fn spawn_canopy(
                 Mesh3d(winter_leaf_mesh.clone()),
                 MeshMaterial3d(materials.winter_leaf.clone()),
                 leaf_haze_visible,
+            ))
+            .id()
+    };
+    let winter_floor_child = if winter_floor_empty {
+        commands.spawn((floor_haze_visible,)).id()
+    } else {
+        commands
+            .spawn((
+                Mesh3d(winter_floor_mesh.clone()),
+                MeshMaterial3d(materials.winter_leaf.clone()),
+                floor_haze_visible,
             ))
             .id()
     };
@@ -2538,6 +2472,7 @@ pub(crate) fn spawn_canopy(
         outline_child,
         outline_floor_child,
         winter_leaf_child,
+        winter_floor_child,
         contour_child,
         contour_floor_child,
         shadow_child,
@@ -2555,6 +2490,7 @@ pub(crate) fn spawn_canopy(
         outline_child,
         outline_floor_child,
         winter_leaf_child,
+        winter_floor_child,
         contour_child,
         contour_floor_child,
         shadow_child,
@@ -2611,6 +2547,11 @@ fn apply_canopy_season(
         );
         set_vis(
             &mut visibility_nodes,
+            visual.winter_floor_child,
+            look.floor_haze,
+        );
+        set_vis(
+            &mut visibility_nodes,
             visual.contour_child,
             look.leaf_contour,
         );
@@ -2646,10 +2587,15 @@ fn apply_canopy_season(
             &materials.outline
         };
         set_mat(&mut material_nodes, visual.outline_child, outline);
+        let floor_outline = if look.floor_haze {
+            &materials.outline_winter
+        } else {
+            &materials.outline
+        };
         set_mat(
             &mut material_nodes,
             visual.outline_floor_child,
-            &materials.outline,
+            floor_outline,
         );
         let lit_material = materials.lit.get(&(*season, visual.layout.kind));
         let shadow_material = materials.shadow.get(&(*season, visual.layout.kind));
@@ -3018,12 +2964,13 @@ mod tests {
             a.winter_leaf
                 .attribute(BevyMesh::ATTRIBUTE_POSITION)
                 .is_some(),
-            "winter haze mesh exists"
+            "winter leaf haze mesh exists"
         );
         assert!(
-            a.contour_floor
+            a.winter_floor
                 .attribute(BevyMesh::ATTRIBUTE_POSITION)
-                .is_some()
+                .is_some(),
+            "winter floor haze mesh exists"
         );
         assert!(a.edges.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
         assert!(b.lit.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
@@ -3063,14 +3010,16 @@ mod tests {
         );
         assert!(!clear.leaf_faces && clear.leaf_outline && clear.leaf_haze && !clear.leaf_contour);
         assert!(!clear.edges && !clear.snow_floor);
-        assert!(!clear.floor_faces && !clear.floor_outline && clear.floor_contour);
+        assert!(
+            !clear.floor_faces && clear.floor_outline && clear.floor_haze && !clear.floor_contour
+        );
 
         let rain = canopy_look(
             CanopySeason::Winter,
             Weather::Rain,
             VegetationKind::Broadleaf,
         );
-        assert!(!rain.floor_faces && !rain.floor_outline && rain.floor_contour);
+        assert!(!rain.floor_faces && rain.floor_outline && rain.floor_haze && !rain.floor_contour);
 
         let conifer = canopy_look(CanopySeason::Winter, Weather::Snow, VegetationKind::Conifer);
         assert!(conifer.leaf_faces && conifer.leaf_outline);
@@ -3085,7 +3034,12 @@ mod tests {
             summer.leaf_faces && summer.leaf_outline && !summer.leaf_haze && !summer.leaf_contour
         );
         assert!(!summer.snow_floor);
-        assert!(summer.floor_faces && summer.floor_outline && !summer.floor_contour);
+        assert!(
+            summer.floor_faces
+                && summer.floor_outline
+                && !summer.floor_haze
+                && !summer.floor_contour
+        );
     }
 
     #[test]

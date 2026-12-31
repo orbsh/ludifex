@@ -665,6 +665,7 @@ mod tests {
                     outline_child: child,
                     outline_floor_child: child,
                     winter_leaf_child: child,
+                    winter_floor_child: child,
                     contour_child: child,
                     contour_floor_child: child,
                     shadow_child: child,

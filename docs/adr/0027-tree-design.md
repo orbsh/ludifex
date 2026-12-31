@@ -132,8 +132,8 @@ and large random holes can drop a walker to a lower tier.
     `canopy_look(season, weather, kind) -> CanopyLook` shared by `spawn_canopy`
     and `apply_canopy_season`. Winter leaf faces use the custom `WinterLeafMaterial` (WGSL shader; opaque
     phase depth write + alpha blending) and a transparent-phase alpha=1 outline
-    material; snow floors use `floor_snow` (alpha 0.90); clear/rain floors use
-    `contour_floor` hollow shells.
+    material; snow floors use `floor_snow` (alpha 0.90); clear/rain floors use the `winter_floor`
+    haze mesh and `outline_winter`.
 
 ## Why not
 
