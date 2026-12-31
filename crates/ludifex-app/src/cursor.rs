@@ -20,6 +20,13 @@ use crate::screen_lines::highlight_color;
 use crate::ui::CursorPreference;
 
 const LINE_THICKNESS: f32 = 1.8;
+/// Self-drawn pointer image (`assets/ui/cursor-ss.png`): the Grab3D reference
+/// was the arrow/plane, horizontally flipped so its tip points upper-left.
+const POINTER_IMAGE_PATH: &str = "ui/cursor-ss.png";
+const POINTER_IMAGE_WIDTH: f32 = 40.0;
+const POINTER_IMAGE_HEIGHT: f32 = 37.0;
+/// Hotspot (tip) inside the cursor image, in logical pixels.
+const POINTER_HOTSPOT: Vec2 = Vec2::new(1.0, 1.0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PointerShape {
@@ -32,6 +39,9 @@ enum PointerShape {
 #[derive(Component)]
 struct PointerLineNode;
 
+#[derive(Component)]
+struct PointerImageNode;
+
 #[derive(Resource, Default)]
 struct PointerLinePool {
     entities: Vec<Entity>,
@@ -42,8 +52,26 @@ pub struct LudifexCursorPlugin;
 impl Plugin for LudifexCursorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PointerLinePool>()
+            .add_systems(Startup, spawn_pointer_image)
             .add_systems(PostUpdate, draw_custom_pointer.before(UiSystems::Layout));
     }
+}
+
+fn spawn_pointer_image(mut commands: Commands, asset_server: Res<AssetServer>) {
+    commands.spawn((
+        PointerImageNode,
+        ImageNode::new(asset_server.load(POINTER_IMAGE_PATH)),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            top: px(0),
+            width: px(POINTER_IMAGE_WIDTH),
+            height: px(POINTER_IMAGE_HEIGHT),
+            ..default()
+        },
+        GlobalZIndex(91),
+        Visibility::Hidden,
+    ));
 }
 
 fn choose_shape(
@@ -99,26 +127,6 @@ fn choose_shape(
             }
         },
     }
-}
-
-fn arrow_segments() -> Vec<(Vec2, Vec2)> {
-    // Classic RTS/SC1-like geometric arrow, hotspot at (0, 0).
-    let outline = [
-        Vec2::new(0.0, 0.0),
-        Vec2::new(0.0, 21.0),
-        Vec2::new(5.2, 16.6),
-        Vec2::new(9.4, 25.0),
-        Vec2::new(12.8, 23.4),
-        Vec2::new(8.7, 15.0),
-        Vec2::new(15.6, 14.3),
-    ];
-    let mut segments = Vec::with_capacity(outline.len() + 1);
-    for index in 0..outline.len() {
-        segments.push((outline[index], outline[(index + 1) % outline.len()]));
-    }
-    // Inner facet line gives the cursor its geometric cut.
-    segments.push((outline[0], Vec2::new(8.7, 15.0)));
-    segments
 }
 
 fn crosshair_segments() -> Vec<(Vec2, Vec2)> {
@@ -183,7 +191,7 @@ fn screen_sweep_color(base: Color, point: Vec2, time: f32) -> Color {
     Color::linear_rgb(color[0], color[1], color[2])
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn draw_custom_pointer(
     mut commands: Commands,
     pointer_mode: Res<LudifexPointerMode>,
@@ -202,7 +210,11 @@ fn draw_custom_pointer(
             &mut UiTransform,
             &mut Visibility,
         ),
-        With<PointerLineNode>,
+        (With<PointerLineNode>, Without<PointerImageNode>),
+    >,
+    mut images: Query<
+        (&mut Node, &mut Visibility),
+        (With<PointerImageNode>, Without<PointerLineNode>),
     >,
 ) {
     let shape = choose_shape(
@@ -220,9 +232,18 @@ fn draw_custom_pointer(
         .cursor_position()
         .unwrap_or(Vec2::new(window.width() * 0.5, window.height() * 0.5));
     let elapsed = time.map(|time| time.elapsed_secs()).unwrap_or(0.0);
+    let arrow_image = matches!(shape, PointerShape::Arrow);
+    for (mut node, mut visibility) in &mut images {
+        *visibility = if arrow_image {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        node.left = px(cursor.x - POINTER_HOTSPOT.x);
+        node.top = px(cursor.y - POINTER_HOTSPOT.y);
+    }
     let (base, relative) = match shape {
-        PointerShape::None => (Color::WHITE, Vec::new()),
-        PointerShape::Arrow => (Color::srgb(1.0, 0.82, 0.16), arrow_segments()),
+        PointerShape::None | PointerShape::Arrow => (Color::WHITE, Vec::new()),
         PointerShape::Crosshair => (Color::srgb(1.0, 0.24, 0.12), crosshair_segments()),
         PointerShape::GrabRing => (Color::srgb(0.86, 0.32, 1.0), grab_ring_segments(elapsed)),
     };
