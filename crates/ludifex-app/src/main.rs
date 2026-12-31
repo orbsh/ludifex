@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+mod animals;
 mod build;
 mod creature;
 mod cursor;
@@ -93,6 +94,12 @@ pub(crate) enum CharacterModel {
     WoodenMannequin,
     /// Algorithm-generated quadruped deer (same spec generator as the models).
     Deer,
+    /// Grab3D Red Deer Stag rigged GLB, decimated high tier (27k tris).
+    Stag,
+    /// Grab3D Red Deer Stag rigged GLB, decimated daily tier (2.7k tris).
+    StagLight,
+    /// Grab3D CC0 Low Poly animal showcase GLB (static, ~2-6k tris).
+    LowPolyAnimal,
     /// Humanoid with a flared skirt (female stand-in until gender exists).
     Skirted,
     /// Hero GLB decimated another 10x (2,674 triangles), daily-use tier.
@@ -103,6 +110,8 @@ impl CharacterModel {
     fn nameplate_height(&self) -> f32 {
         match self {
             Self::Deer => 1.35,
+            Self::Stag | Self::StagLight => 2.6,
+            Self::LowPolyAnimal => 2.0,
             _ => 2.05,
         }
     }
@@ -110,12 +119,14 @@ impl CharacterModel {
 
 pub(crate) struct CharacterSpawn {
     pub id: u32,
-    pub name: &'static str,
+    pub name: String,
     pub protagonist: bool,
     pub model: CharacterModel,
     pub position: [f32; 3],
     pub yaw: f32,
     pub can_fly: bool,
+    pub scale: f32,
+    pub scene: Option<Handle<WorldAsset>>,
 }
 
 fn main() {
@@ -206,7 +217,7 @@ fn setup_scene(
     let map = HeightMap::dev(seed.0);
     let center_x = 64.0f32;
     let center_z = 64.0f32;
-    let clearing_radius = 13.0f32;
+    let clearing_radius = 18.0f32;
     let fence_radius = 10.0f32;
     let mut map = map;
     flatten_clearing(&mut map, [center_x, center_z], clearing_radius);
@@ -236,19 +247,25 @@ fn setup_scene(
     let hero_light_pos = (center_x - 4.5, center_z - 1.5);
     let doe_pos = (center_x - 2.6, center_z + 2.2);
     let buck_pos = (center_x + 2.0, center_z + 3.2);
-    let spawn_list = vec![
+    let stag_high_scene = asset_server
+        .load(GltfAssetLabel::Scene(0).from_asset("red-deer-stag/red-deer-stag-high.glb"));
+    let stag_light_scene = asset_server
+        .load(GltfAssetLabel::Scene(0).from_asset("red-deer-stag/red-deer-stag-light.glb"));
+    let mut spawn_list = vec![
         CharacterSpawn {
             id: 0,
-            name: "Hero 26.8k",
+            name: "Hero 26.8k".to_string(),
             protagonist: true,
             model: CharacterModel::MannequinGlb,
             position: [spawn_x, map.height_at(spawn_x, spawn_z), spawn_z],
             yaw: 0.0,
             can_fly: true,
+            scale: 1.0,
+            scene: None,
         },
         CharacterSpawn {
             id: 7,
-            name: "Hero 2.7k",
+            name: "Hero 2.7k".to_string(),
             protagonist: false,
             model: CharacterModel::HeroLightMannequin,
             position: [
@@ -258,21 +275,14 @@ fn setup_scene(
             ],
             yaw: face_center(hero_light_pos.0, hero_light_pos.1),
             can_fly: false,
+            scale: 1.0,
+            scene: None,
         },
         CharacterSpawn {
             id: 2,
-            name: "Doe",
+            name: "Stag 27k".to_string(),
             protagonist: false,
-            model: CharacterModel::Deer,
-            position: [doe_pos.0, map.height_at(doe_pos.0, doe_pos.1), doe_pos.1],
-            yaw: 0.6,
-            can_fly: false,
-        },
-        CharacterSpawn {
-            id: 3,
-            name: "Buck",
-            protagonist: false,
-            model: CharacterModel::Deer,
+            model: CharacterModel::Stag,
             position: [
                 buck_pos.0,
                 map.height_at(buck_pos.0, buck_pos.1),
@@ -280,8 +290,44 @@ fn setup_scene(
             ],
             yaw: 2.1,
             can_fly: false,
+            scale: 1.0,
+            scene: Some(stag_high_scene),
+        },
+        CharacterSpawn {
+            id: 3,
+            name: "Stag 2.7k".to_string(),
+            protagonist: false,
+            model: CharacterModel::StagLight,
+            position: [doe_pos.0, map.height_at(doe_pos.0, doe_pos.1), doe_pos.1],
+            yaw: 0.6,
+            can_fly: false,
+            scale: 1.0,
+            scene: Some(stag_light_scene),
         },
     ];
+    // Grab3D Low Poly animals around the outside of the fence, uniformly scaled.
+    let animal_count = animals::LOW_POLY_ANIMALS.len();
+    for (index, spec) in animals::LOW_POLY_ANIMALS.iter().enumerate() {
+        let angle = std::f32::consts::TAU * index as f32 / animal_count as f32;
+        let radius = 13.5f32;
+        let x = center_x + angle.cos() * radius;
+        let z = center_z + angle.sin() * radius;
+        let scene = asset_server.load(
+            GltfAssetLabel::Scene(0)
+                .from_asset(format!("low-poly-animals/low-poly-{}.glb", spec.slug)),
+        );
+        spawn_list.push(CharacterSpawn {
+            id: 10 + index as u32,
+            name: format!("{} {}", spec.name, spec.tris),
+            protagonist: false,
+            model: CharacterModel::LowPolyAnimal,
+            position: [x, map.height_at(x, z), z],
+            yaw: face_center(x, z),
+            can_fly: false,
+            scale: spec.scale,
+            scene: Some(scene),
+        });
+    }
     let flat_y = map.height_at(center_x, center_z);
     let mut obstacles = LudifexObstacles::default();
     // Fence ring blocks crossing outside/inside while below its top.
@@ -297,6 +343,8 @@ fn setup_scene(
     for spawn in spawn_list.iter().filter(|spawn| !spawn.protagonist) {
         let (radius, height) = match spawn.model {
             CharacterModel::Deer => (0.55f32, 1.15f32),
+            CharacterModel::Stag | CharacterModel::StagLight => (0.65, 2.0),
+            CharacterModel::LowPolyAnimal => (0.45, 1.2),
             _ => (0.34, 1.75),
         };
         obstacles.cylinders.push(CollisionCylinder {
@@ -786,7 +834,10 @@ fn spawn_characters(
                     .map(|part| (part.mesh, part.color, part.roughness))
                     .collect(),
             ),
-            CharacterModel::HeroLightMannequin => Vec::new(),
+            CharacterModel::HeroLightMannequin
+            | CharacterModel::Stag
+            | CharacterModel::StagLight
+            | CharacterModel::LowPolyAnimal => Vec::new(),
         };
         let mut actor_command = commands.spawn((
             CharacterActor { id: spawn.id },
@@ -806,13 +857,18 @@ fn spawn_characters(
             CharacterModel::HeroLightMannequin => {
                 mannequin::spawn_static_scene(parent, hero_light_scene.clone(), 1.0, 0.0);
             }
+            CharacterModel::Stag | CharacterModel::StagLight | CharacterModel::LowPolyAnimal => {
+                if let Some(scene) = spawn.scene.clone() {
+                    mannequin::spawn_static_scene(parent, scene, spawn.scale, 0.0);
+                }
+            }
             _ => {
                 for (mesh, material) in generated_parts {
                     parent.spawn((Mesh3d(mesh), MeshMaterial3d(material)));
                 }
             }
         });
-        nameplate::spawn_nameplate(commands, actor_entity, spawn.name);
+        nameplate::spawn_nameplate(commands, actor_entity, &spawn.name);
     }
 }
 

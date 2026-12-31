@@ -37,6 +37,7 @@ bevy = { workspace = true, features = [
     "ui_picking",
     "gltf_animation",
     "jpeg",
+    "png",
     "reflect_auto_register",
     "keyboard",
     "mouse",

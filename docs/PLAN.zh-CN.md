@@ -558,6 +558,15 @@ Commit: `feat(app): humanoid on creature spec with triangle budget`。
 Gate: `nu scripts/gate.nu` 全绿。
 Commit: `feat(modes): modal operation modes with virtual-keyboard HUD`。
 
+
+## Phase 32 —— 红鹿 Stag 与 Low Poly 动物展示 — 已落地 2026-12-30
+
+- [x] 32.1 加入 `assets/red-deer-stag/{red-deer-stag-high,red-deer-stag-light}.glb`：Grab3D CC0 rigged GLB（300,000 面、48 关节、5 段动画）经焊接/平滑/减面 ratio 0.09 与 0.009 得 27,000 / 2,700 面，0 个未加权顶点；替换原程序化 Doe/Buck 为 Stag 27k / Stag 2.7k。
+- [x] 32.2 加入 `assets/low-poly-animals/*.glb`（Grab3D CC0 Low Poly 动物 26 只，1,990–5,994 面）与 `animals.rs::LOW_POLY_ANIMALS` 清单；缩放至最大尺寸 1.7m 围成一圈摆放在栅栏外，头顶标名称与面数。
+- [x] 32.3 应用启用 Bevy `png` feature 以加载调色板贴图 GLB；gate 全绿，窗口启动无资产加载错误。
+Gate: `nu scripts/gate.nu` 全绿。
+Commit: `feat(assets): add Red Deer Stag tiers and low-poly animal showcase`。
+
 ## 后续方向（2026-12-30 记录）
 
 - 操作模式——现阶段优先：先深化射击模式，再补各模式流程。

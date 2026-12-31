@@ -564,6 +564,15 @@ Commit: `feat(app): humanoid on creature spec with triangle budget`.
 Gate: `nu scripts/gate.nu` all green.
 Commit: `feat(modes): modal operation modes with virtual-keyboard HUD`.
 
+
+## Phase 32 — Red Deer Stag + Low Poly animal showcase — landed 2026-12-30
+
+- [x] 32.1 Add `assets/red-deer-stag/{red-deer-stag-high,red-deer-stag-light}.glb`: Grab3D CC0 rigged GLB (300,000 tris, 48 joints, 5 clips) welded/smoothed/decimated by ratios 0.09 and 0.009 → 27,000 / 2,700 triangles, 0 unweighted vertices; replace procedural Doe/Buck spawns as Stag 27k / Stag 2.7k.
+- [x] 32.2 Add `assets/low-poly-animals/*.glb` (26 Grab3D CC0 Low Poly animals, 1,990–5,994 tris) with `animals.rs::LOW_POLY_ANIMALS` table; display in a ring outside the fence scaled to max dimension 1.7 m, nameplates show name + triangle count.
+- [x] 32.3 Enable Bevy `png` feature for palette-texture GLBs; gate green and window launch has zero asset-load errors.
+Gate: `nu scripts/gate.nu` all green.
+Commit: `feat(assets): add Red Deer Stag tiers and low-poly animal showcase`.
+
 ## Next directions (recorded 2026-12-30)
 
 - Operation modes — priority now: deepen shooting mode, then per-mode flow.
