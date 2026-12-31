@@ -81,9 +81,9 @@ and large random holes can drop a walker to a lower tier.
    the sun. Canopy materials are unlit and the shadow palette is only slightly
    darker than the lit palette (about 86–88%) instead of going black. Spring is
    lighter green, summer green, autumn yellow. In winter non-conifer plants are
-   leafless: all face and outline-hull meshes are hidden (pure transparent)
-   and only the dark border edge lines remain; pines stay evergreen green all
-   year. The same winter rule applies to all understory plants because every
+   leafless: leaf faces and outline-hull meshes are hidden (pure transparent)
+   and only the dark border edge lines remain, while horizontal floor boards
+   stay visible as opaque platforms; pines stay evergreen green all year. The same winter rule applies to all understory plants because every
    map plant now uses the block layout and the same material system. Ground
    receives the same seasonal tint. Console `set season 1|2|3|4` switches it.
 6. **Overlap is not resolved.** Canopies are drawn as generated and may
@@ -104,14 +104,16 @@ and large random holes can drop a walker to a lower tier.
    cached clones for character/animal materials). This affects presentation
    only, never collision or world state, and restores opacity when the sight
    line clears.
-10. **Horizontal floor boards are opaque.** In every non-winter season, all
-    canopy horizontal floor boards use opaque material (`AlphaMode::Opaque`,
-    alpha 1). A player deep inside a tree cannot look down through the floor
-    at players below, avoiding a one-sided fight where the lower player is only
-    hit without a way to strike back; from inside, the sequence of opaque
-    platforms reads clearly. Camera line-of-sight fade is a separate camera
-    presentation overlay and does not change the board opacity rule. In winter,
-    non-conifers hide faces and hull and show border lines only.
+10. **Horizontal floor boards are opaque.** In every season (including
+    winter), canopy horizontal floor boards live in separate mesh/material
+    child entities using opaque material (`AlphaMode::Opaque`, alpha 1), and
+    remain visible when winter hides leaf faces and outline hulls. A player
+    deep inside a tree cannot look down through the floor at players below,
+    avoiding a one-sided fight where the lower player is only hit without a way
+    to strike back; from inside, the sequence of opaque platforms reads
+    clearly. Camera line-of-sight fade applies only to leaf faces, outline hull
+    and border edges, never to horizontal floor boards, so board opacity does
+    not change with camera position.
 
 ## Why not
 

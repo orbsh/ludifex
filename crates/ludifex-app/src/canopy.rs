@@ -189,6 +189,10 @@ pub(crate) struct CanopyLayout {
 pub(crate) struct CanopyMeshes {
     pub lit: BevyMesh,
     pub shadow: BevyMesh,
+    /// Horizontal floor boards are kept in their own opaque meshes so they
+    /// stay solid even when leaf faces fade or winter hides the leaves.
+    pub lit_floor: BevyMesh,
+    pub shadow_floor: BevyMesh,
     pub outline: BevyMesh,
     pub edges: BevyMesh,
 }
@@ -198,9 +202,13 @@ pub(crate) struct CanopyVisual {
     pub layout: CanopyLayout,
     pub lit_mesh: Handle<BevyMesh>,
     pub shadow_mesh: Handle<BevyMesh>,
+    pub lit_floor_mesh: Handle<BevyMesh>,
+    pub shadow_floor_mesh: Handle<BevyMesh>,
     pub outline_child: Entity,
     pub shadow_child: Entity,
     pub lit_child: Entity,
+    pub lit_floor_child: Entity,
+    pub shadow_floor_child: Entity,
     pub edges_child: Entity,
 }
 
@@ -293,20 +301,14 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
             let (lit_color, shadow_color) = palette(season, kind);
             let winter_leafless = season == CanopySeason::Winter && kind != VegetationKind::Conifer;
             if winter_leafless {
-                // Very transparent faces (more transparent than the view
-                // occlusion fade at 0.30): a single layer stays almost clear
-                // and many overlapping layers accumulate into a white winter
-                // haze. The normal opaque outline hull keeps full thickness.
-                lit.insert((season, kind), translucent_mat(materials, lit_color, 0.12));
-                shadow.insert(
-                    (season, kind),
-                    translucent_mat(materials, shadow_color, 0.10),
-                );
-                faded_lit.insert((season, kind), translucent_mat(materials, lit_color, 0.06));
-                faded_shadow.insert(
-                    (season, kind),
-                    translucent_mat(materials, shadow_color, 0.05),
-                );
+                // Leaf faces/hull are hidden in winter; only border edges are
+                // drawn for leaves. Horizontal floor boards remain visible and
+                // must stay opaque, so the winter lit/shadow materials are
+                // opaque too.
+                lit.insert((season, kind), opaque_mat(materials, lit_color));
+                shadow.insert((season, kind), opaque_mat(materials, shadow_color));
+                faded_lit.insert((season, kind), faded_mat(materials, lit_color, 0.06));
+                faded_shadow.insert((season, kind), faded_mat(materials, shadow_color, 0.05));
             } else {
                 lit.insert((season, kind), opaque_mat(materials, lit_color));
                 shadow.insert((season, kind), opaque_mat(materials, shadow_color));
@@ -1687,17 +1689,29 @@ impl CanopyLayout {
         let sun = sun.try_normalize().unwrap_or(Vec3::Y);
         let mut lit = FlatMesh::default();
         let mut shadow = FlatMesh::default();
+        let mut lit_floor = FlatMesh::default();
+        let mut shadow_floor = FlatMesh::default();
         let mut outline = FlatMesh::default();
         let mut edge_lines: Vec<[f32; 3]> = Vec::new();
         for piece in &self.pieces {
             let center = Vec3::from_array(piece.center);
             let half = Vec3::from_array(piece.half);
-            if half.x.abs() < 1e-4 || half.y.abs() < 1e-4 || half.z.abs() < 1e-4 {
-                push_single_face(&mut lit, &mut shadow, center, half, sun);
+            let is_floor = piece.kind == PieceKind::Horizontal;
+            let single = half.x.abs() < 1e-4 || half.y.abs() < 1e-4 || half.z.abs() < 1e-4;
+            if single {
+                if is_floor {
+                    push_single_face(&mut lit_floor, &mut shadow_floor, center, half, sun);
+                } else {
+                    push_single_face(&mut lit, &mut shadow, center, half, sun);
+                }
                 push_single_face_edge_lines(&mut edge_lines, center, half);
                 continue;
             }
-            push_box_faces(&mut lit, &mut shadow, center, half, sun);
+            if is_floor {
+                push_box_faces(&mut lit_floor, &mut shadow_floor, center, half, sun);
+            } else {
+                push_box_faces(&mut lit, &mut shadow, center, half, sun);
+            }
             let margin = OUTLINE_MARGIN.min(half.min_element() * 0.5);
             push_box_faces(
                 &mut FlatMesh::default(),
@@ -1711,6 +1725,8 @@ impl CanopyLayout {
         CanopyMeshes {
             lit: lit.into_bevy(),
             shadow: shadow.into_bevy(),
+            lit_floor: lit_floor.into_bevy(),
+            shadow_floor: shadow_floor.into_bevy(),
             outline: outline.into_bevy(),
             edges: edge_lines_mesh(&edge_lines),
         }
@@ -2038,6 +2054,8 @@ pub(crate) fn spawn_canopy(
     let empty = |mesh: &BevyMesh| mesh.attribute(BevyMesh::ATTRIBUTE_POSITION).is_none();
     let lit_empty = empty(&built.lit);
     let shadow_empty = empty(&built.shadow);
+    let lit_floor_empty = empty(&built.lit_floor);
+    let shadow_floor_empty = empty(&built.shadow_floor);
     let outline_empty = empty(&built.outline);
     let edges_empty = empty(&built.edges);
     let lit_mesh = if lit_empty {
@@ -2049,6 +2067,16 @@ pub(crate) fn spawn_canopy(
         Handle::default()
     } else {
         meshes.add(built.shadow)
+    };
+    let lit_floor_mesh = if lit_floor_empty {
+        Handle::default()
+    } else {
+        meshes.add(built.lit_floor)
+    };
+    let shadow_floor_mesh = if shadow_floor_empty {
+        Handle::default()
+    } else {
+        meshes.add(built.shadow_floor)
     };
     let outline_mesh = if outline_empty {
         Handle::default()
@@ -2070,9 +2098,9 @@ pub(crate) fn spawn_canopy(
         .get(&(season, layout.kind))
         .cloned()
         .unwrap_or_else(|| materials.outline.clone());
-    // Winter leafless non-conifers are pure transparent: all face/hull
-    // meshes are hidden and only the dark border edge lines remain. Pines
-    // stay fully rendered green.
+    // Winter leafless non-conifers: leaf faces/hull are hidden and only
+    // border edge lines remain, but horizontal floor boards stay visible and
+    // opaque in every season. Pines stay fully rendered green.
     let leafless = season == CanopySeason::Winter && layout.kind != VegetationKind::Conifer;
     let hide_surface = if leafless {
         Visibility::Hidden
@@ -2119,15 +2147,29 @@ pub(crate) fn spawn_canopy(
         commands,
         shadow_mesh.clone(),
         shadow_empty,
-        shadow_material,
+        shadow_material.clone(),
         hide_surface,
     );
     let lit_child = spawn_child(
         commands,
         lit_mesh.clone(),
         lit_empty,
-        lit_material,
+        lit_material.clone(),
         hide_surface,
+    );
+    let shadow_floor_child = spawn_child(
+        commands,
+        shadow_floor_mesh.clone(),
+        shadow_floor_empty,
+        shadow_material.clone(),
+        Visibility::Inherited,
+    );
+    let lit_floor_child = spawn_child(
+        commands,
+        lit_floor_mesh.clone(),
+        lit_floor_empty,
+        lit_material,
+        Visibility::Inherited,
     );
     let edges_child = spawn_child(
         commands,
@@ -2136,16 +2178,25 @@ pub(crate) fn spawn_canopy(
         materials.edges.clone(),
         show_edges,
     );
-    commands
-        .entity(root)
-        .add_children(&[outline_child, shadow_child, lit_child, edges_child]);
+    commands.entity(root).add_children(&[
+        outline_child,
+        shadow_child,
+        lit_child,
+        lit_floor_child,
+        shadow_floor_child,
+        edges_child,
+    ]);
     commands.entity(root).insert(CanopyVisual {
         layout,
         lit_mesh,
         shadow_mesh,
+        lit_floor_mesh,
+        shadow_floor_mesh,
         outline_child,
         shadow_child,
         lit_child,
+        lit_floor_child,
+        shadow_floor_child,
         edges_child,
     });
     root
@@ -2184,17 +2235,38 @@ fn apply_canopy_season(
                 *visibility = surface_visibility;
             }
         }
+        for child in [visual.lit_floor_child, visual.shadow_floor_child] {
+            if let Ok((mut visibility, _)) = nodes.get_mut(child) {
+                *visibility = Visibility::Inherited;
+            }
+        }
+        let lit_material = materials.lit.get(&(*season, visual.layout.kind)).cloned();
+        let shadow_material = materials
+            .shadow
+            .get(&(*season, visual.layout.kind))
+            .cloned();
         if !leafless {
-            if let Some(material) = materials.lit.get(&(*season, visual.layout.kind))
+            if let Some(material) = &lit_material
                 && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.lit_child)
             {
                 mesh_material.0 = material.clone();
             }
-            if let Some(material) = materials.shadow.get(&(*season, visual.layout.kind))
+            if let Some(material) = &shadow_material
                 && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.shadow_child)
             {
                 mesh_material.0 = material.clone();
             }
+        }
+        // Horizontal floors stay opaque and visible even in winter.
+        if let Some(material) = &lit_material
+            && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.lit_floor_child)
+        {
+            mesh_material.0 = material.clone();
+        }
+        if let Some(material) = &shadow_material
+            && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.shadow_floor_child)
+        {
+            mesh_material.0 = material.clone();
         }
     }
 }
@@ -2223,6 +2295,12 @@ fn check_canopy_sunlight(
         }
         if let Some(mut mesh) = meshes.get_mut(&visual.shadow_mesh) {
             *mesh = built.shadow;
+        }
+        if let Some(mut mesh) = meshes.get_mut(&visual.lit_floor_mesh) {
+            *mesh = built.lit_floor;
+        }
+        if let Some(mut mesh) = meshes.get_mut(&visual.shadow_floor_mesh) {
+            *mesh = built.shadow_floor;
         }
     }
 }
@@ -2353,6 +2431,7 @@ mod tests {
             CanopySeason::Spring,
             CanopySeason::Summer,
             CanopySeason::Autumn,
+            CanopySeason::Winter,
         ] {
             for maps in [&canopy.lit, &canopy.shadow] {
                 let material = assets
@@ -2498,6 +2577,17 @@ mod tests {
         let b = layout.build_meshes(-sun);
         assert!(a.lit.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
         assert!(a.shadow.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
+        assert!(
+            a.lit_floor
+                .attribute(BevyMesh::ATTRIBUTE_POSITION)
+                .is_some(),
+            "horizontal floor boards get their own opaque mesh"
+        );
+        assert!(
+            a.shadow_floor
+                .attribute(BevyMesh::ATTRIBUTE_POSITION)
+                .is_some()
+        );
         assert!(a.edges.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
         assert!(b.lit.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
         assert!(a.outline.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
