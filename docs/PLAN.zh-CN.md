@@ -577,6 +577,15 @@ Commit: `feat(assets): add Red Deer Stag tiers and low-poly animal showcase`。
 Gate: `nu scripts/gate.nu` 全绿。
 Commit: `feat(assets): god-only asset management mode with amiibo drop cursor`。
 
+
+## Phase 34 —— 树冠木板平台 — 已落地 2026-12-31
+
+- [x] 34.1 `ludifex-bevy`：`CanopyPlatform` / `CanopyBoard` 单向碰撞；受光顶面可落台、背光底面可通过；垂直板受光侧阻挡、背光侧通过；两者均有测试。
+- [x] 34.2 `canopy.rs`：确定性 90 度网格生成器（0.15 m 板厚、基础环、下行台阶、上行卫星平台、柳树扁长稀疏平台、悬浮错开的垂直挡板），多孔布局校验测试（不重叠、间隙、可跳达、轮廓/受光网格拆分）。
+- [x] 34.3 主程序接线：每棵树双色受光/背光材质与轮廓壳、空地内一棵展示阔叶树、碰撞列表；`CanopySun` 与 10 分钟周期阳光检查。
+Gate: `nu scripts/gate.nu` 全绿。
+Commit: `feat(canopy): interactive one-way tree canopy plank platforms`。
+
 ## 后续方向（2026-12-30 记录）
 
 - 操作模式——现阶段优先：先深化射击模式，再补各模式流程。

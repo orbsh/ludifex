@@ -583,6 +583,15 @@ Commit: `feat(assets): add Red Deer Stag tiers and low-poly animal showcase`.
 Gate: `nu scripts/gate.nu` all green.
 Commit: `feat(assets): god-only asset management mode with amiibo drop cursor`.
 
+
+## Phase 34 — tree canopy plank platforms — landed 2026-12-31
+
+- [x] 34.1 `ludifex-bevy`: `CanopyPlatform` / `CanopyBoard` one-way obstacles; lit tops support landing, backlit undersides pass; lit board side blocks, backlit side passes; tests for both.
+- [x] 34.2 `canopy.rs`: deterministic 90-degree-grid generator (0.15 m plank thickness, base ring, descending staircase, upward satellites, sparse Willow elongated platforms, floating staggered vertical baffles), porous layout validator tests (no overlaps, gaps, reachability, outline/lit mesh split).
+- [x] 34.3 Main wiring: per-tree canopy meshes with two-tone lit/shadow materials and outline hull, one showcase broadleaf tree inside the clearing, collision lists; `CanopySun` + 10-minute periodic sunlight check.
+Gate: `nu scripts/gate.nu` all green.
+Commit: `feat(canopy): interactive one-way tree canopy plank platforms`.
+
 ## Next directions (recorded 2026-12-30)
 
 - Operation modes — priority now: deepen shooting mode, then per-mode flow.

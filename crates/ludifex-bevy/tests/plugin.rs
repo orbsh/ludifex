@@ -7,10 +7,11 @@ use bevy::mesh::{Mesh as BevyMesh, Mesh3d, PrimitiveTopology};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use ludifex_bevy::{
-    CameraMode, ChunkLodTier, ChunkStreaming, ChunkVisibility, CollisionBox, CollisionCylinder,
-    CollisionRing, CollisionSegment, LudifexCamera, LudifexChunk, LudifexEdit, LudifexNode,
-    LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexPreview, LudifexSnapshot, LudifexTool,
-    LudifexWorld, MoveAction, PlayerInput, PlayerLocomotion, StreamedChunk, StreamedTerrainChunk,
+    CameraMode, CanopyBoard, CanopyPlatform, ChunkLodTier, ChunkStreaming, ChunkVisibility,
+    CollisionBox, CollisionCylinder, CollisionRing, CollisionSegment, LudifexCamera, LudifexChunk,
+    LudifexEdit, LudifexNode, LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexPreview,
+    LudifexSnapshot, LudifexTool, LudifexWorld, MoveAction, PlayerInput, PlayerLocomotion,
+    StreamedChunk, StreamedTerrainChunk,
 };
 use ludifex_eval::Tessellation;
 use ludifex_ext::{PackId, PackManifest, PackVersion, Snapshot, VersionRange};
@@ -1840,4 +1841,46 @@ fn jumping_on_rising_terrain_lands_on_the_solid_ground() {
         "feet stay on the heightfield: feet {} ground {ground}",
         loco.feet_y
     );
+}
+
+#[test]
+fn canopy_platform_supports_from_above_and_passes_from_below() {
+    let mut obstacles = LudifexObstacles::default();
+    obstacles.canopy_platforms.push(CanopyPlatform {
+        center: [0.0, 0.0],
+        half: [1.0, 1.0],
+        top: 2.0,
+        thickness: 0.15,
+        solid_top: true,
+    });
+    // Jumping up from below: previous feet + 0.05 is below the top, so the
+    // underside is passable and does not report support.
+    assert_eq!(obstacles.support_height(0.0, 0.0, 0.32, 1.55, 0.0), 0.0);
+    // Falling onto the sunlit top: catches the walker.
+    assert_eq!(obstacles.support_height(0.0, 0.0, 0.32, 2.55, 0.0), 2.0);
+    // A backlit top (sun below horizon) is passable even from above.
+    obstacles.canopy_platforms[0].solid_top = false;
+    assert_eq!(obstacles.support_height(0.0, 0.0, 0.32, 2.55, 0.0), 0.0);
+}
+
+#[test]
+fn canopy_board_blocks_the_lit_face_and_passes_the_backlit_face() {
+    let mut obstacles = LudifexObstacles::default();
+    obstacles.canopy_boards.push(CanopyBoard {
+        center: [0.0, 0.0],
+        half_length: 3.0,
+        half_thickness: 0.075,
+        normal: [1.0, 0.0],
+        bottom: 0.0,
+        top: 2.0,
+    });
+    // Lit side (+X) is blocked.
+    let blocked = obstacles.resolve([1.0, 0.0], [-1.0, 0.0], 0.0, 0.32, 1.7);
+    assert!(blocked[0] > 0.3, "lit side should block, got {blocked:?}");
+    // Backlit side (-X) passes through and exits on the lit side.
+    let passed = obstacles.resolve([-1.0, 0.0], [1.0, 0.0], 0.0, 0.32, 1.7);
+    assert!(passed[0] > 0.5, "backlit side should pass, got {passed:?}");
+    // Jumping above the board clears it.
+    let above = obstacles.resolve([1.0, 0.0], [-1.0, 0.0], 2.0, 0.32, 1.7);
+    assert!(above[0] < -0.9, "above the top should clear, got {above:?}");
 }

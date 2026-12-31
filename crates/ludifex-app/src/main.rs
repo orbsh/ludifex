@@ -10,6 +10,7 @@ use std::collections::HashMap;
 mod animals;
 mod asset_mode;
 mod build;
+mod canopy;
 mod creature;
 mod cursor;
 mod hud_keys;
@@ -43,7 +44,7 @@ use ludifex_bevy::{
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
-use ludifex_world::{HeightMap, VegetationKind};
+use ludifex_world::{HeightMap, VegetationInstance, VegetationKind};
 use ui::LudifexUiPlugin;
 
 const DEFAULT_SEED: u64 = 2026;
@@ -165,6 +166,7 @@ fn main() {
             selection::LudifexSelectionPlugin,
             hud_keys::LudifexKeyHintPlugin,
             asset_mode::LudifexAssetModePlugin,
+            canopy::LudifexCanopyPlugin,
             lock_hud::LudifexLockHudPlugin,
             viewport_frame::LudifexViewportFramePlugin,
             cursor::LudifexCursorPlugin,
@@ -241,7 +243,7 @@ fn setup_scene(
     let spawn_x = center_x;
     let spawn_z = center_z;
     let spawn_y = map.height_at(spawn_x, spawn_z) + 1.7;
-    let vegetation: Vec<_> = map
+    let mut vegetation: Vec<_> = map
         .scatter_vegetation()
         .into_iter()
         .filter(|instance| {
@@ -250,6 +252,19 @@ fn setup_scene(
             dx * dx + dz * dz > clearing_radius * clearing_radius
         })
         .collect();
+    // One showcase canopy tree inside the clearing so the interactive planks
+    // are reachable from the starting spot.
+    let showcase_tree = (center_x + 6.0, center_z - 4.5);
+    vegetation.push(VegetationInstance {
+        kind: VegetationKind::Broadleaf,
+        position: [
+            showcase_tree.0,
+            map.height_at(showcase_tree.0, showcase_tree.1),
+            showcase_tree.1,
+        ],
+        scale: 1.0,
+        rotation: 0.35,
+    });
     let face_center = |x: f32, z: f32| -> f32 {
         let dx = center_x - x;
         let dz = center_z - z;
@@ -340,7 +355,10 @@ fn setup_scene(
         });
     }
     let flat_y = map.height_at(center_x, center_z);
+    let sun = canopy::CanopySun::default().normalized();
     let mut obstacles = LudifexObstacles::default();
+    let mut canopy_layouts: Vec<Option<canopy::CanopyLayout>> =
+        Vec::with_capacity(vegetation.len());
     // Fence ring blocks crossing outside/inside while below its top.
     obstacles.rings.push(CollisionRing {
         center: [center_x, center_z],
@@ -372,7 +390,10 @@ fn setup_scene(
             VegetationKind::Willow => 0.22f32,
             VegetationKind::Broadleaf => 0.26,
             VegetationKind::Conifer => 0.20,
-            _ => continue,
+            _ => {
+                canopy_layouts.push(None);
+                continue;
+            }
         };
         let radius = (base_radius * instance.scale).max(0.14);
         obstacles.cylinders.push(CollisionCylinder {
@@ -381,6 +402,21 @@ fn setup_scene(
             bottom: instance.position[1],
             top: instance.position[1] + 3.5 * instance.scale,
         });
+        let layout = canopy::generate_layout(
+            canopy::seed_for(instance.position, seed.0),
+            instance.kind,
+            instance.scale,
+        );
+        let origin = Vec3::new(
+            instance.position[0],
+            instance.position[1] + 0.02,
+            instance.position[2],
+        );
+        obstacles
+            .canopy_platforms
+            .extend(layout.platforms(origin, sun));
+        obstacles.canopy_boards.extend(layout.boards(origin, sun));
+        canopy_layouts.push(Some(layout));
     }
     commands.insert_resource(obstacles);
 
@@ -455,7 +491,7 @@ fn setup_scene(
             shadow_maps_enabled: true,
             ..default()
         },
-        Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -0.78, 0.55, 0.0)),
+        Transform::from_rotation(canopy::default_sun_rotation()),
     ));
     commands.insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.72, 0.82, 1.0),
@@ -484,6 +520,7 @@ fn setup_scene(
     let willow_mat = mat(&mut materials, 0.42, 0.63, 0.32);
     let broadleaf_mat = mat(&mut materials, 0.22, 0.52, 0.22);
     let conifer_mat = mat(&mut materials, 0.12, 0.36, 0.21);
+    let canopy_materials = canopy::make_canopy_materials(&mut materials);
     let fern_mat = mat(&mut materials, 0.19, 0.47, 0.25);
     let flower_mat = mat(&mut materials, 0.86, 0.72, 0.30);
     let grass_mat = mat(&mut materials, 0.34, 0.60, 0.25);
@@ -525,7 +562,7 @@ fn setup_scene(
         plant_assets.insert(kind, variants);
     }
 
-    for instance in vegetation {
+    for (index, instance) in vegetation.into_iter().enumerate() {
         let Some(variants) = plant_assets.get(&instance.kind) else {
             continue;
         };
@@ -547,11 +584,26 @@ fn setup_scene(
                 transform,
             ));
         }
-        commands.spawn((
-            Mesh3d(asset.crown.clone()),
-            MeshMaterial3d(asset.crown_material.clone()),
-            transform,
-        ));
+        if let Some(Some(layout)) = canopy_layouts.get(index).cloned() {
+            let origin = Vec3::new(
+                instance.position[0],
+                instance.position[1] + 0.02,
+                instance.position[2],
+            );
+            canopy::spawn_canopy(
+                &mut commands,
+                &mut meshes,
+                &canopy_materials,
+                layout,
+                origin,
+            );
+        } else {
+            commands.spawn((
+                Mesh3d(asset.crown.clone()),
+                MeshMaterial3d(asset.crown_material.clone()),
+                transform,
+            ));
+        }
     }
 
     let mannequin_assets = mannequin::MannequinAssets::load(&asset_server, &mut animation_graphs);
