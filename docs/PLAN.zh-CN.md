@@ -567,6 +567,16 @@ Commit: `feat(modes): modal operation modes with virtual-keyboard HUD`。
 Gate: `nu scripts/gate.nu` 全绿。
 Commit: `feat(assets): add Red Deer Stag tiers and low-poly animal showcase`。
 
+
+## Phase 33 —— 资产管理主模式（仅上帝模式）+ amiibo 空投 — 已落地 2026-12-31
+
+- [x] 33.1 新增 `MainMode::God`（自由飞行编辑）与 `MainMode::Assets`（场景级资产管理）；`LudifexModes::set_main` 强制 Assets 只能从 God 进入。
+- [x] 33.2 新增 `asset_mode.rs`：右侧半透明面板（Characters / Animals / Extensions 标签页，Hero/Stag 两档、26 只 Low Poly 动物、扩展清单/状态）、类 Blender 地面三维游标、可点击目录、空投队列。
+- [x] 33.3 类 amiibo 空投：蛋壳从 8m 下落旋转，落地碎成 12 块短时散片；资产 GLB 在游标处出现并带头顶名称与碰撞圆柱（没有箱子）。
+- [x] 33.4 Gate 全绿（app 27 测试，bevy 控制台测试已更新）；`LUDIFEX_START_MODE=assets` 启动冒烟无运行时错误。
+Gate: `nu scripts/gate.nu` 全绿。
+Commit: `feat(assets): god-only asset management mode with amiibo drop cursor`。
+
 ## 后续方向（2026-12-30 记录）
 
 - 操作模式——现阶段优先：先深化射击模式，再补各模式流程。

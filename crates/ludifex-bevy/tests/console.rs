@@ -501,6 +501,13 @@ fn console_mode_god_and_lock_commands_follow_rules() {
     assert!(modes.has_aux(ludifex_bevy::AuxMode::Shoot));
     let reply = run!("mode aux shoot");
     assert!(reply.contains("unloaded"), "{reply}");
+    run!("mode rpg");
+    let reply = run!("mode assets");
+    assert!(reply.contains("only available in god mode"), "{reply}");
+    run!("mode god");
+    let reply = run!("mode assets");
+    assert!(reply.contains("mode = assets"), "{reply}");
+    assert!(camera.view_lock && camera.viewport_lock && !camera.character_lock);
 }
 
 #[test]

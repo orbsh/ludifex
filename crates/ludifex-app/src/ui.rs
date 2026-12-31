@@ -75,6 +75,7 @@ fn sync_input_capture(
 fn sync_cursor(
     console: Res<LudifexConsole>,
     camera_cfg: Res<ludifex_bevy::LudifexCamera>,
+    modes: Res<LudifexModes>,
     build: Res<BuildState>,
     preference: Res<CursorPreference>,
     mut cursor: Single<&mut CursorOptions>,
@@ -85,6 +86,8 @@ fn sync_cursor(
     } else if build.mode != BuildMode::Idle
         || camera_cfg.control == ControlMode::Rts
         || !camera_cfg.viewport_lock
+        || modes.main == MainMode::God
+        || modes.main == MainMode::Assets
     {
         // Gameplay/build/selection modes draw their own custom pointer, so
         // the system cursor stays hidden while the pointer can still move.
@@ -214,8 +217,7 @@ fn handle_ui_keys(
                 .unwrap_or(0);
             for step in 1..=all.len() {
                 let candidate = all[(start + step) % all.len()];
-                if modes.is_enabled(candidate) {
-                    let _ = modes.set_main(candidate);
+                if modes.is_enabled(candidate) && modes.set_main(candidate).is_ok() {
                     console.log(format!("mode = {}", candidate.id()));
                     console.revision = console.revision.wrapping_add(1);
                     break;

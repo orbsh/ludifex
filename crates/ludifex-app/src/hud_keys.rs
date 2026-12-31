@@ -282,6 +282,21 @@ fn hint_model(modes: &LudifexModes, build: &BuildState) -> (String, Vec<(&'stati
             hints.push((":", "Console".to_string()));
             hints.push(tab);
         }
+        MainMode::God => {
+            hints.push(("WASD", "Fly".to_string()));
+            hints.push(("Mouse", "Look".to_string()));
+            hints.push(("LMB", "Click UI / focus".to_string()));
+            hints.push(("?", "Help".to_string()));
+            hints.push((":", "Console".to_string()));
+            hints.push(tab);
+        }
+        MainMode::Assets => {
+            hints.push(("LMB", "Place 3D cursor on ground".to_string()));
+            hints.push(("Click asset", "Drop at cursor".to_string()));
+            hints.push(("?", "Help".to_string()));
+            hints.push((":", "Console".to_string()));
+            hints.push(tab);
+        }
     }
     if let Some(esc) = esc {
         hints.push(esc);

@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 mod animals;
+mod asset_mode;
 mod build;
 mod creature;
 mod cursor;
@@ -37,8 +38,8 @@ use bevy::render::view::Msaa;
 use bevy::window::WindowPlugin;
 use ludifex_bevy::{
     CharacterInfo, ChunkVisibility, CollisionCylinder, CollisionRing, LudifexCharacters,
-    LudifexConsole, LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld, MoveAction,
-    PlayerLocomotion,
+    LudifexConsole, LudifexModes, LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld,
+    MainMode, MoveAction, PlayerLocomotion,
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
@@ -163,6 +164,7 @@ fn main() {
             build::LudifexBuildPlugin,
             selection::LudifexSelectionPlugin,
             hud_keys::LudifexKeyHintPlugin,
+            asset_mode::LudifexAssetModePlugin,
             lock_hud::LudifexLockHudPlugin,
             viewport_frame::LudifexViewportFramePlugin,
             cursor::LudifexCursorPlugin,
@@ -209,7 +211,16 @@ fn setup_scene(
     mut visibility: ResMut<ChunkVisibility>,
     asset_server: Res<AssetServer>,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
+    mut modes: ResMut<LudifexModes>,
 ) {
+    if let Ok(name) = std::env::var("LUDIFEX_START_MODE")
+        && let Some(mode) = MainMode::parse(&name)
+    {
+        if mode == MainMode::Assets {
+            let _ = modes.set_main(MainMode::God);
+        }
+        let _ = modes.set_main(mode);
+    }
     // Heightfield showcase map is 8x8 chunks; cover the whole map so far
     // mountains are never distance-culled into transparent sky.
     visibility.radius_chunks = 16;

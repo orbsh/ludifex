@@ -61,6 +61,9 @@ fn choose_shape(
     if modes.main == MainMode::Shoot {
         return PointerShape::Crosshair;
     }
+    if matches!(modes.main, MainMode::God | MainMode::Assets) {
+        return PointerShape::Arrow;
+    }
     if modes.main == MainMode::Rpg && modes.has_aux(AuxMode::Shoot) {
         return PointerShape::Crosshair;
     }
@@ -78,20 +81,22 @@ fn choose_shape(
                 BuildMode::Radial | BuildMode::Select => PointerShape::Arrow,
                 BuildMode::Idle => PointerShape::Arrow,
             },
-            MainMode::Rpg | MainMode::Shoot => match build.mode {
-                BuildMode::Wall | BuildMode::House | BuildMode::Terrain => PointerShape::None,
-                BuildMode::Radial | BuildMode::Select => PointerShape::Arrow,
-                BuildMode::Idle => {
-                    if camera.control == ControlMode::Rts
-                        || !camera.viewport_lock
-                        || !preference.locked
-                    {
-                        PointerShape::Arrow
-                    } else {
-                        PointerShape::None
+            MainMode::Rpg | MainMode::Shoot | MainMode::God | MainMode::Assets => {
+                match build.mode {
+                    BuildMode::Wall | BuildMode::House | BuildMode::Terrain => PointerShape::None,
+                    BuildMode::Radial | BuildMode::Select => PointerShape::Arrow,
+                    BuildMode::Idle => {
+                        if camera.control == ControlMode::Rts
+                            || !camera.viewport_lock
+                            || !preference.locked
+                        {
+                            PointerShape::Arrow
+                        } else {
+                            PointerShape::None
+                        }
                     }
                 }
-            },
+            }
         },
     }
 }

@@ -573,6 +573,16 @@ Commit: `feat(modes): modal operation modes with virtual-keyboard HUD`.
 Gate: `nu scripts/gate.nu` all green.
 Commit: `feat(assets): add Red Deer Stag tiers and low-poly animal showcase`.
 
+
+## Phase 33 — asset management main mode (god-only) + amiibo drop — landed 2026-12-31
+
+- [x] 33.1 Add `MainMode::God` (free-fly editor) and `MainMode::Assets` (scene-wide asset management); Assets is gated behind God in `LudifexModes::set_main`.
+- [x] 33.2 Add `asset_mode.rs`: semi-transparent right panel with Characters / Animals / Extensions tabs (Hero/Stag tiers, 26 Low Poly animals, extension inventory/status), Blender-style 3D ground cursor, clickable asset catalog, queued drops.
+- [x] 33.3 Amiibo-style drop: egg shell falls from 8 m, rotates, shatters into 12 brief shards on landing; asset GLB spawns at cursor with nameplate and collision cylinder (no chest).
+- [x] 33.4 Gate green (app 27 tests, bevy console tests updated); `LUDIFEX_START_MODE=assets` smoke launch has no runtime errors.
+Gate: `nu scripts/gate.nu` all green.
+Commit: `feat(assets): god-only asset management mode with amiibo drop cursor`.
+
 ## Next directions (recorded 2026-12-30)
 
 - Operation modes — priority now: deepen shooting mode, then per-mode flow.

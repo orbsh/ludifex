@@ -20,6 +20,7 @@
 | [0022](0022-humanoid-spec-budget.zh-CN.md) | 普通人形并入生物规格生成器并支持三角形预算 | Accepted 2026-12-29 |
 | [0023](0023-parametric-generator-modeling.zh-CN.md) | 参数化生成器建模与分阶段结构化输入 | Accepted 2026-12-30 |
 | [0024](0024-operation-modes.zh-CN.md) | 模态操作模式与虚拟键盘 HUD | Accepted 2026-12-30 |
+| [0025](0025-asset-management-mode.zh-CN.md) | 资产管理主模式（仅上帝模式）与 amiibo 空投游标 | Accepted 2026-12-31 |
 | [0016](0016-terrain-normals-and-lowpoly-models.zh-CN.md) | 地形绕序修复与程序化低多边体模型 | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.zh-CN.md) | 可拖动、可缩放、可旋转的离屏渲染视口框 | Accepted 2026-12-29 |
 | [0014](0014-zoom-free-viewport-and-hud-polish.zh-CN.md) | 滚轮缩放、自由视口操作与紧凑准星 HUD | Accepted 2026-12-29 |

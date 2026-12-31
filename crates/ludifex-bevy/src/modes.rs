@@ -19,15 +19,22 @@ pub enum MainMode {
     Build,
     /// MOBA-style multi-unit preset.
     Moba,
+    /// God/editor mode: free viewport, free camera, all locks off.
+    God,
+    /// Scene-wide asset management (property/library of the whole scene):
+    /// available from god mode only.
+    Assets,
 }
 
 impl MainMode {
-    pub const ALL: [MainMode; 5] = [
+    pub const ALL: [MainMode; 7] = [
         MainMode::Shoot,
         MainMode::Rpg,
         MainMode::Rts,
         MainMode::Build,
         MainMode::Moba,
+        MainMode::God,
+        MainMode::Assets,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -37,6 +44,8 @@ impl MainMode {
             MainMode::Rts => "rts",
             MainMode::Build => "build",
             MainMode::Moba => "moba",
+            MainMode::God => "god",
+            MainMode::Assets => "assets",
         }
     }
 
@@ -47,6 +56,8 @@ impl MainMode {
             MainMode::Rts => "RTS",
             MainMode::Build => "BUILD",
             MainMode::Moba => "MOBA",
+            MainMode::God => "GOD",
+            MainMode::Assets => "ASSETS",
         }
     }
 
@@ -57,6 +68,8 @@ impl MainMode {
             "rts" | "strategy" | "multi" => Some(MainMode::Rts),
             "build" | "builder" | "edit" => Some(MainMode::Build),
             "moba" | "mob" => Some(MainMode::Moba),
+            "god" | "editor" | "free" => Some(MainMode::God),
+            "asset" | "assets" | "library" => Some(MainMode::Assets),
             _ => None,
         }
     }
@@ -66,7 +79,9 @@ impl MainMode {
         match self {
             MainMode::Rpg => &[AuxMode::Melee, AuxMode::Shoot],
             MainMode::Shoot => &[AuxMode::Melee],
-            MainMode::Rts | MainMode::Build | MainMode::Moba => &[],
+            MainMode::Rts | MainMode::Build | MainMode::Moba | MainMode::God | MainMode::Assets => {
+                &[]
+            }
         }
     }
 
@@ -104,6 +119,22 @@ impl MainMode {
                 view_lock: false,
                 character_lock: false,
                 view_distance: Some(4.5),
+            },
+            MainMode::God => ModePreset {
+                control: ControlMode::God,
+                camera_mode: CameraMode::Fly,
+                viewport_lock: false,
+                view_lock: false,
+                character_lock: false,
+                view_distance: None,
+            },
+            MainMode::Assets => ModePreset {
+                control: ControlMode::God,
+                camera_mode: CameraMode::Roam,
+                viewport_lock: true,
+                view_lock: true,
+                character_lock: false,
+                view_distance: None,
             },
         }
     }
@@ -158,7 +189,7 @@ pub struct ModePreset {
 pub struct LudifexModes {
     pub main: MainMode,
     pub default: MainMode,
-    disabled: [bool; 5],
+    disabled: [bool; 7],
     pub aux: Vec<AuxMode>,
     pub revision: u64,
 }
@@ -168,7 +199,7 @@ impl Default for LudifexModes {
         Self {
             main: MainMode::Rpg,
             default: MainMode::Rpg,
-            disabled: [false; 5],
+            disabled: [false; 7],
             aux: Vec::new(),
             revision: 0,
         }
@@ -194,6 +225,12 @@ impl LudifexModes {
     pub fn set_main(&mut self, mode: MainMode) -> Result<(), String> {
         if !self.is_enabled(mode) {
             return Err(format!("mode `{}` is disabled", mode.id()));
+        }
+        if mode == MainMode::Assets && self.main != MainMode::God && self.main != MainMode::Assets {
+            return Err(
+                "asset management is only available in god mode (enter `mode god` first)"
+                    .to_string(),
+            );
         }
         if self.main != mode {
             self.main = mode;
@@ -350,6 +387,17 @@ mod tests {
         modes.enable(MainMode::Rts);
         modes.set_main(MainMode::Rts).unwrap();
         assert_eq!(modes.main, MainMode::Rts);
+    }
+
+    #[test]
+    fn assets_requires_god_mode() {
+        let mut modes = LudifexModes::default();
+        assert!(modes.set_main(MainMode::Assets).is_err());
+        modes.set_main(MainMode::God).unwrap();
+        assert!(modes.set_main(MainMode::Assets).is_ok());
+        let presets = MainMode::Assets.preset();
+        assert!(presets.viewport_lock && presets.view_lock && !presets.character_lock);
+        assert_eq!(MainMode::God.preset().camera_mode, CameraMode::Fly);
     }
 
     #[test]
