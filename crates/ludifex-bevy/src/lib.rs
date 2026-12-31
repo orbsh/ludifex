@@ -1665,9 +1665,11 @@ fn read_keyboard_mouse(
     let mut look = [0.0f32; 2];
     if rotate {
         for motion in motions {
-            look[0] += motion.delta.x * map.sensitivity;
+            // Winit mouse deltas are +right / +down. Turning right and looking
+            // up both decrease/increase yaw and pitch with opposite signs.
+            look[0] -= motion.delta.x * map.sensitivity;
             let pitch = motion.delta.y * map.sensitivity;
-            look[1] += if invert_y { -pitch } else { pitch };
+            look[1] += if invert_y { pitch } else { -pitch };
         }
     }
     input.move_axis = axis;

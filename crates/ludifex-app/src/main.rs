@@ -545,7 +545,7 @@ fn setup_scene(
     commands.spawn((
         DirectionalLight {
             color: Color::srgb(1.0, 0.95, 0.84),
-            illuminance: 6_500.0,
+            illuminance: 2_600.0,
             shadow_maps_enabled: true,
             ..default()
         },
@@ -553,7 +553,7 @@ fn setup_scene(
     ));
     commands.insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.72, 0.82, 1.0),
-        brightness: 120.0,
+        brightness: 2_200.0,
         ..default()
     });
     commands.insert_resource(ClearColor(Color::srgb(0.50, 0.74, 0.94)));

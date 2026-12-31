@@ -927,13 +927,13 @@ fn spawn_render_tab(parent: &mut ChildSpawnerCommands, render: &LudifexRenderSet
                 body,
                 "sun illuminance",
                 format!("{:.0}", render.sun_illuminance),
-                &[("-500", "sun 6000"), ("+500", "sun 7000")],
+                &[("-500", "sun 2100"), ("+500", "sun 3100")],
             );
             spawn_config_row(
                 body,
                 "ambient brightness",
                 format!("{:.0}", render.ambient_brightness),
-                &[("-20", "ambient 100"), ("+20", "ambient 140")],
+                &[("-200", "ambient 2000"), ("+200", "ambient 2400")],
             );
             spawn_config_row(
                 body,

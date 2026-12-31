@@ -1188,8 +1188,15 @@ fn keyboard_and_mouse_drive_the_player() {
     });
     app.update();
     let player = app.world().get::<LudifexPlayer>(player).unwrap();
-    assert!((player.yaw - 0.1).abs() < 1e-4, "yaw {}", player.yaw);
-    assert_eq!(app.world().resource::<PlayerInput>().look_delta, [0.1, 0.0]);
+    assert!(
+        (player.yaw + 0.1).abs() < 1e-4,
+        "mouse right turns right (decreases yaw), got yaw {}",
+        player.yaw
+    );
+    assert_eq!(
+        app.world().resource::<PlayerInput>().look_delta,
+        [-0.1, 0.0]
+    );
 }
 
 #[test]
@@ -1202,8 +1209,8 @@ fn vertical_look_responds_and_invert_y_flips_the_sign() {
     });
     app.update();
     assert!(
-        (app.world().resource::<PlayerInput>().look_delta[1] - 0.1).abs() < 1e-4,
-        "natural look: positive delta.y raises the view (+pitch), got {:?}",
+        (app.world().resource::<PlayerInput>().look_delta[1] + 0.1).abs() < 1e-4,
+        "natural look: positive delta.y is mouse-down and lowers the view (-pitch), got {:?}",
         app.world().resource::<PlayerInput>().look_delta
     );
     app.world_mut().resource_mut::<LudifexCamera>().invert_y = true;
@@ -1212,7 +1219,7 @@ fn vertical_look_responds_and_invert_y_flips_the_sign() {
     });
     app.update();
     assert!(
-        (app.world().resource::<PlayerInput>().look_delta[1] + 0.1).abs() < 1e-4,
+        (app.world().resource::<PlayerInput>().look_delta[1] - 0.1).abs() < 1e-4,
         "invert_y flips the vertical look sign, got {:?}",
         app.world().resource::<PlayerInput>().look_delta
     );

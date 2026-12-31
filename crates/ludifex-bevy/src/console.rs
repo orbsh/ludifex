@@ -144,8 +144,8 @@ pub struct LudifexRenderSettings {
 impl Default for LudifexRenderSettings {
     fn default() -> Self {
         Self {
-            sun_illuminance: 6_500.0,
-            ambient_brightness: 120.0,
+            sun_illuminance: 2_600.0,
+            ambient_brightness: 2_200.0,
             fog_start: 80.0,
             fog_end: 320.0,
         }
@@ -257,7 +257,7 @@ fn dispatch(ctx: &mut ConsoleContext<'_>, line: &str) -> String {
             let Some(value) = parse_f32(parts.get(1)) else {
                 return "usage: ambient <brightness>".to_string();
             };
-            ctx.render.ambient_brightness = value.clamp(0.0, 2_000.0);
+            ctx.render.ambient_brightness = value.clamp(0.0, 5_000.0);
             format!("ambient brightness = {}", ctx.render.ambient_brightness)
         }
         "fog" => {

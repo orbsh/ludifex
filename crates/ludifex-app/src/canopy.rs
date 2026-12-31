@@ -106,7 +106,8 @@ impl Default for CanopyRuntime {
 }
 
 pub(crate) fn default_sun_rotation() -> Quat {
-    Quat::from_euler(EulerRot::XYZ, -0.78, 0.55, 0.0)
+    let towards_sun = Vec3::new(0.5, std::f32::consts::FRAC_1_SQRT_2, 0.5).normalize();
+    Quat::from_rotation_arc(Vec3::Z, towards_sun)
 }
 
 /// `DirectionalLight` shines along local -Z; towards the sun is +Z.
@@ -208,6 +209,7 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
     let mat = |materials: &mut Assets<StandardMaterial>, rgb: [f32; 3]| {
         materials.add(StandardMaterial {
             base_color: Color::srgb(rgb[0], rgb[1], rgb[2]),
+            unlit: true,
             metallic: 0.0,
             perceptual_roughness: 1.0,
             reflectance: 0.0,
@@ -218,6 +220,7 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
         materials.add(StandardMaterial {
             base_color: Color::srgba(rgb[0], rgb[1], rgb[2], alpha),
             alpha_mode: AlphaMode::Blend,
+            unlit: true,
             metallic: 0.0,
             perceptual_roughness: 1.0,
             reflectance: 0.0,
@@ -285,21 +288,19 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
 }
 
 pub(crate) fn palette(season: CanopySeason, kind: VegetationKind) -> ([f32; 3], [f32; 3]) {
-    match (season, kind) {
-        (CanopySeason::Spring, VegetationKind::Willow) => ([0.84, 0.88, 0.52], [0.34, 0.44, 0.28]),
-        (CanopySeason::Spring, VegetationKind::Broadleaf) => {
-            ([0.72, 0.82, 0.46], [0.26, 0.36, 0.22])
-        }
-        (CanopySeason::Spring, _) => ([0.48, 0.66, 0.40], [0.16, 0.28, 0.20]),
-        (CanopySeason::Autumn, VegetationKind::Willow) => ([0.86, 0.72, 0.30], [0.42, 0.30, 0.10]),
-        (CanopySeason::Autumn, VegetationKind::Broadleaf) => {
-            ([0.84, 0.66, 0.20], [0.40, 0.26, 0.08])
-        }
-        (CanopySeason::Autumn, _) => ([0.62, 0.48, 0.20], [0.28, 0.20, 0.10]),
-        (_, VegetationKind::Willow) => ([0.78, 0.80, 0.48], [0.30, 0.38, 0.26]),
-        (_, VegetationKind::Broadleaf) => ([0.64, 0.74, 0.42], [0.22, 0.31, 0.21]),
-        (_, _) => ([0.42, 0.58, 0.38], [0.13, 0.23, 0.18]),
-    }
+    let lit = match (season, kind) {
+        (CanopySeason::Spring, VegetationKind::Willow) => [0.84, 0.88, 0.52],
+        (CanopySeason::Spring, VegetationKind::Broadleaf) => [0.72, 0.82, 0.46],
+        (CanopySeason::Spring, _) => [0.48, 0.66, 0.40],
+        (CanopySeason::Autumn, VegetationKind::Willow) => [0.86, 0.72, 0.30],
+        (CanopySeason::Autumn, VegetationKind::Broadleaf) => [0.84, 0.66, 0.20],
+        (CanopySeason::Autumn, _) => [0.62, 0.48, 0.20],
+        (_, VegetationKind::Willow) => [0.78, 0.80, 0.48],
+        (_, VegetationKind::Broadleaf) => [0.64, 0.74, 0.42],
+        (_, _) => [0.42, 0.58, 0.38],
+    };
+    let shadow = [lit[0] * 0.86, lit[1] * 0.88, lit[2] * 0.86];
+    (lit, shadow)
 }
 
 fn snap(value: f32) -> f32 {
@@ -1265,7 +1266,20 @@ mod tests {
     fn autumn_is_yellow_and_winter_is_edge_only() {
         let (lit, shadow) = palette(CanopySeason::Autumn, VegetationKind::Broadleaf);
         assert!(lit[0] > lit[2] && lit[0] > 0.7 && shadow[0] > shadow[2]);
+        assert!(shadow[0] / lit[0] > 0.7 && shadow[0] / lit[0] < 0.95);
         assert!(CanopySeason::Winter.is_winter());
         assert!(!CanopySeason::Autumn.is_winter());
+    }
+
+    #[test]
+    fn sun_is_oblique_at_45_degrees() {
+        let dir = default_sun_direction();
+        let expected = std::f32::consts::FRAC_1_SQRT_2;
+        assert!((dir.y - expected).abs() < 1e-3, "elevation {}", dir.y);
+        let horizontal = dir.x.hypot(dir.z);
+        assert!(
+            (horizontal - expected).abs() < 1e-3,
+            "horizontal {horizontal}"
+        );
     }
 }
