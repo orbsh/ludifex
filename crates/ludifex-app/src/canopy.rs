@@ -23,6 +23,8 @@ use crate::lowpoly::{FlatMesh, rand_signed, rand_unit};
 const SNAP: f32 = 0.15;
 pub(crate) const CANOPY_PLANK_THICKNESS: f32 = 0.15;
 const OUTLINE_MARGIN: f32 = 0.022;
+/// Approximate human arm length used for plank proportions: 1-2 arm lengths.
+const ARM_LENGTH: f32 = 0.60;
 const GAP_MIN: f32 = 0.15;
 const GAP_MAX: f32 = 1.15;
 const STEP_MAX: f32 = 0.62;
@@ -216,6 +218,19 @@ fn pick_step(seed: u64, a: u64, b: u64, base: f32, step: f32, count: usize) -> f
     snap(base + step * index.min(count - 1) as f32)
 }
 
+fn arm_plate_dim(seed: u64, a: u64, b: u64) -> f32 {
+    pick_step(seed, a, b, ARM_LENGTH, 0.30, 3)
+}
+
+fn cardinal(index: usize) -> (f32, f32) {
+    match index % 4 {
+        0 => (1.0, 0.0),
+        1 => (-1.0, 0.0),
+        2 => (0.0, 1.0),
+        _ => (0.0, -1.0),
+    }
+}
+
 fn horizontal(rect: Rect, top: f32) -> CanopyPiece {
     CanopyPiece {
         kind: PieceKind::Horizontal,
@@ -278,7 +293,7 @@ pub(crate) fn generate_layout(seed: u64, kind: VegetationKind, scale: f32) -> Ca
     let profile = profile(kind);
     let footprint_scale = scale.clamp(0.85, 1.25);
     let base_top = snap((profile.base_height + 0.15 * (scale - 1.0)).clamp(2.0, 2.6));
-    let hole = snap_up(profile.trunk_radius * footprint_scale + 0.30).max(0.45);
+    let hole = snap_up(profile.trunk_radius * footprint_scale + 0.15).max(0.30);
     let base_seed = seed ^ (kind as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
 
     let mut pieces = Vec::new();
@@ -304,8 +319,8 @@ pub(crate) fn generate_layout(seed: u64, kind: VegetationKind, scale: f32) -> Ca
             for attempt in 0..240u64 {
                 let a = 5000 + level as u64 * 100 + attempt;
                 let long_axis_x = rand_unit(base_seed, a, 1) > 0.5;
-                let length = pick_step(base_seed, a, 2, 1.80, 0.30, 3);
-                let width = 0.60;
+                let length = ARM_LENGTH * 2.0;
+                let width = ARM_LENGTH;
                 let size_x = if long_axis_x { length } else { width };
                 let size_z = if long_axis_x { width } else { length };
                 let rect = if let Some(anchor) = anchor {
@@ -388,47 +403,74 @@ pub(crate) fn generate_layout(seed: u64, kind: VegetationKind, scale: f32) -> Ca
         return CanopyLayout { kind, pieces };
     }
 
-    // Base ring: four planks around the trunk with a square trunk hole and
-    // corner gaps, so the base is never a single sealed slab.
-    let gap = GAP_MIN;
-    let north_depth = pick_step(base_seed, 1, 1, 0.45, 0.15, 3);
-    let south_depth = pick_step(base_seed, 2, 1, 0.45, 0.15, 3);
-    let east_depth = pick_step(base_seed, 3, 1, 0.45, 0.15, 3);
-    let west_depth = pick_step(base_seed, 4, 1, 0.45, 0.15, 3);
-    let base_planks = [
-        // north / south span the full width around the hole.
-        Rect {
-            cx: 0.0,
-            cz: hole + north_depth * 0.5,
-            hx: hole + north_depth,
-            hz: north_depth * 0.5,
-        },
-        Rect {
-            cx: 0.0,
-            cz: -(hole + south_depth * 0.5),
-            hx: hole + south_depth,
-            hz: south_depth * 0.5,
-        },
-        // east / west stop short of north/south by the gap.
-        Rect {
-            cx: hole + east_depth * 0.5,
-            cz: 0.0,
-            hx: east_depth * 0.5,
-            hz: (hole - gap).max(0.15),
-        },
-        Rect {
-            cx: -(hole + west_depth * 0.5),
-            cz: 0.0,
-            hx: west_depth * 0.5,
-            hz: (hole - gap).max(0.15),
-        },
-    ];
-    for rect in base_planks {
-        let piece = horizontal(rect, base_top);
-        pieces.push(piece);
+    // Base cluster: not a complete ring. One larger trunk-connector plank
+    // plus a few fragmented pieces around the trunk, leaving open holes.
+    let trunk_rect = Rect {
+        cx: 0.0,
+        cz: 0.0,
+        hx: hole,
+        hz: hole,
+    };
+    let connector_side = (rand_unit(base_seed, 10, 1) * 4.0).floor() as usize;
+    let (cdx, cdz) = cardinal(connector_side);
+    let connector_half = ARM_LENGTH;
+    let connector_rect = Rect {
+        cx: snap(cdx * (hole + connector_half)),
+        cz: snap(cdz * (hole + connector_half)),
+        hx: connector_half,
+        hz: connector_half,
+    };
+    if connector_rect.gap(&trunk_rect) >= -1e-3 && !connector_rect.overlaps_trunk(hole) {
+        pieces.push(horizontal(connector_rect, base_top));
         platform_indices.push(pieces.len() - 1);
-        platform_rects.push(rect);
-        lower.push((rect, base_top));
+        platform_rects.push(connector_rect);
+        lower.push((connector_rect, base_top));
+    }
+    for fragment in 0..3usize {
+        for attempt in 0..80u64 {
+            let a = 100 + fragment as u64 * 50 + attempt;
+            let side = (connector_side + 1 + fragment + attempt as usize) % 4;
+            let (dx, dz) = cardinal(side);
+            let size_x = arm_plate_dim(base_seed, a, 1);
+            let size_z = arm_plate_dim(base_seed, a, 2);
+            let gap_from_trunk = GAP_MIN + 0.15 * ((attempt % 3) as f32);
+            let along = if dx != 0.0 { size_x } else { size_z };
+            let lateral = if attempt < 4 {
+                0.0
+            } else {
+                (rand_signed(base_seed, a, 3) * 0.45 / SNAP).round() * SNAP
+            };
+            let cx = snap(
+                dx * (hole + along * 0.5 + gap_from_trunk) + if dx == 0.0 { lateral } else { 0.0 },
+            );
+            let cz = snap(
+                dz * (hole + along * 0.5 + gap_from_trunk) + if dz == 0.0 { lateral } else { 0.0 },
+            );
+            let rect = Rect {
+                cx,
+                cz,
+                hx: size_x * 0.5,
+                hz: size_z * 0.5,
+            };
+            if rect.overlaps_trunk(hole) || rect.gap(&trunk_rect) < GAP_MIN - 1e-3 {
+                continue;
+            }
+            if !rect_available(&pieces, &platform_rects, rect, hole) {
+                continue;
+            }
+            let nearest = platform_rects
+                .iter()
+                .map(|other| rect.gap(other))
+                .fold(f32::INFINITY, f32::min);
+            if !(GAP_MIN - 1e-3..=GAP_MAX).contains(&nearest) {
+                continue;
+            }
+            pieces.push(horizontal(rect, base_top));
+            platform_indices.push(pieces.len() - 1);
+            platform_rects.push(rect);
+            lower.push((rect, base_top));
+            break;
+        }
     }
 
     // Descending staircase from the base ring down to the ground. It is
@@ -461,8 +503,8 @@ pub(crate) fn generate_layout(seed: u64, kind: VegetationKind, scale: f32) -> Ca
         let mut placed = None;
         for attempt in 0..240u64 {
             let a = step as u64 * 100 + attempt;
-            let size_x = pick_step(base_seed, a, 2, 0.90, 0.30, 3);
-            let size_z = pick_step(base_seed, a, 3, 0.90, 0.30, 3);
+            let size_x = pick_step(base_seed, a, 2, 0.90, 0.30, 2);
+            let size_z = pick_step(base_seed, a, 3, 0.90, 0.30, 2);
             let dir = attempt % 4;
             let (dx, dz) = match dir {
                 0 => (1.0, 0.0),
@@ -988,8 +1030,16 @@ mod tests {
                             }
                         }
                         assert!((piece.half[1] * 2.0 - CANOPY_PLANK_THICKNESS).abs() < 1e-4);
-                        assert!(piece.half[0] <= 1.5 + 1e-4);
-                        assert!(piece.half[2] <= 1.5 + 1e-4);
+                        assert!(
+                            piece.half[0] <= ARM_LENGTH + 1e-4,
+                            "wide piece {piece:?} kind {kind:?}"
+                        );
+                        assert!(
+                            piece.half[2] <= ARM_LENGTH + 1e-4,
+                            "wide piece {piece:?} kind {kind:?}"
+                        );
+                        assert!(piece.half[0] >= ARM_LENGTH * 0.5 - 1e-4);
+                        assert!(piece.half[2] >= ARM_LENGTH * 0.5 - 1e-4);
                     }
                     PieceKind::Vertical => {
                         let thin = piece.half[0].min(piece.half[2]);
@@ -1129,7 +1179,7 @@ mod tests {
         for platform in &platforms {
             let long = platform.half[0].max(platform.half[2]) * 2.0;
             let short = platform.half[0].min(platform.half[2]) * 2.0;
-            assert!(long / short >= 2.5, "not elongated: {long} x {short}");
+            assert!(long / short >= 1.9, "not elongated: {long} x {short}");
         }
         assert!(
             layout
