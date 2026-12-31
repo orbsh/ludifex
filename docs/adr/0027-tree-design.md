@@ -83,7 +83,7 @@ and large random holes can drop a walker to a lower tier.
    lighter green, summer green, autumn yellow. In winter non-conifer plants are
    leafless: they render normally (normal inverted-hull silhouette outline) but
    the green leaf faces are replaced with a near-fully-transparent white
-   material (alpha 0.08). That material writes depth in the opaque phase with
+   material (alpha 0.01). That material writes depth in the opaque phase with
    alpha blending enabled, so the normal outline hull draws only the silhouette
    stroke against the background instead of dark back faces filling the whole
    tree. Horizontal floor boards keep a near-opaque white surface (alpha 0.90)
@@ -126,7 +126,7 @@ and large random holes can drop a walker to a lower tier.
     winter snow keeps near-opaque white horizontal boards (alpha 0.90); winter
     clear or rain renders horizontal boards as hollow contour shells; vertical
     leaves of non-conifers render normally (outline hull) with near-transparent
-    white faces (alpha 0.08) in winter regardless of weather. Season and weather are
+    white faces (alpha 0.01) in winter regardless of weather. Season and weather are
     closed enums, not extension traits: external extension is not needed, only
     the combination rules change often, so visibility lives in one pure policy
     `canopy_look(season, weather, kind) -> CanopyLook` shared by `spawn_canopy`

@@ -409,7 +409,7 @@ pub(crate) fn make_canopy_materials(
         ..default()
     });
     let winter_leaf = leaf_materials.add(WinterLeafMaterial {
-        color: LinearRgba::new(0.98, 0.99, 1.0, 0.08),
+        color: LinearRgba::new(0.98, 0.99, 1.0, 0.01),
     });
     // Snow-covered horizontal boards: near opaque white (slight translucency).
     let floor_snow = materials.add(StandardMaterial {
@@ -2862,7 +2862,7 @@ mod tests {
             .get(&canopy.winter_leaf)
             .expect("winter leaf material");
         assert!(
-            winter_leaf.color.alpha <= 0.12,
+            winter_leaf.color.alpha <= 0.02,
             "winter leaf is close to fully transparent"
         );
     }
