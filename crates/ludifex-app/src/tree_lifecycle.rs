@@ -622,6 +622,7 @@ mod tests {
         CanopyMaterials {
             outline: Handle::default(),
             outline_winter: Handle::default(),
+            winter_depth: Handle::default(),
             winter_leaf: Handle::default(),
             floor_snow: Handle::default(),
             contour: Handle::default(),
@@ -666,6 +667,8 @@ mod tests {
                     outline_floor_child: child,
                     winter_leaf_child: child,
                     winter_floor_child: child,
+                    winter_leaf_depth_child: child,
+                    winter_floor_depth_child: child,
                     contour_child: child,
                     contour_floor_child: child,
                     shadow_child: child,

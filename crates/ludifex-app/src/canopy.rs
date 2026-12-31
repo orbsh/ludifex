@@ -22,7 +22,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Mesh as BevyMesh, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, BlendState, Face};
+use bevy::render::render_resource::{AsBindGroup, ColorWrites, Face};
 use bevy::shader::ShaderRef;
 use ludifex_bevy::{CanopyBoard, CanopyPlatform};
 use ludifex_world::VegetationKind;
@@ -322,6 +322,8 @@ pub(crate) struct CanopyVisual {
     pub outline_floor_child: Entity,
     pub winter_leaf_child: Entity,
     pub winter_floor_child: Entity,
+    pub winter_leaf_depth_child: Entity,
+    pub winter_floor_depth_child: Entity,
     pub contour_child: Entity,
     pub contour_floor_child: Entity,
     pub shadow_child: Entity,
@@ -331,24 +333,27 @@ pub(crate) struct CanopyVisual {
     pub edges_child: Entity,
 }
 
-/// Translucent white winter leaf material. It is intentionally classified as
-/// an opaque-phase material and given alpha blending in `specialize`, so it
-/// writes depth. That depth lets the normal inverted-hull outline (rendered
-/// afterwards in the transparent phase) appear only on the silhouette instead
-/// of filling the whole tree with dark back faces.
-#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
-pub(crate) struct WinterLeafMaterial {
-    #[uniform(0)]
-    pub color: LinearRgba,
-}
+/// Invisible opaque depth prepass for winter transparency: writes depth (no
+/// color) so the inverted-hull outline only survives on silhouettes while the
+/// white haze stays alpha-blended and see-through.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone, Default)]
+pub(crate) struct WinterDepthMaterial {}
 
-impl Material for WinterLeafMaterial {
+impl Material for WinterDepthMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/winter_leaf.wgsl".into()
+        "shaders/winter_depth.wgsl".into()
     }
 
     fn alpha_mode(&self) -> bevy::material::AlphaMode {
         bevy::material::AlphaMode::Opaque
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
     }
 
     fn specialize(
@@ -363,7 +368,7 @@ impl Material for WinterLeafMaterial {
             .and_then(|fragment| fragment.targets.get_mut(0))
             .and_then(|target| target.as_mut())
         {
-            target.blend = Some(BlendState::ALPHA_BLENDING);
+            target.write_mask = ColorWrites::empty();
         }
         Ok(())
     }
@@ -373,7 +378,8 @@ impl Material for WinterLeafMaterial {
 pub(crate) struct CanopyMaterials {
     pub outline: Handle<StandardMaterial>,
     pub outline_winter: Handle<StandardMaterial>,
-    pub winter_leaf: Handle<WinterLeafMaterial>,
+    pub winter_leaf: Handle<StandardMaterial>,
+    pub winter_depth: Handle<WinterDepthMaterial>,
     pub floor_snow: Handle<StandardMaterial>,
     pub contour: Handle<StandardMaterial>,
     pub edges: Handle<StandardMaterial>,
@@ -387,7 +393,7 @@ pub(crate) struct CanopyMaterials {
 
 pub(crate) fn make_canopy_materials(
     materials: &mut Assets<StandardMaterial>,
-    leaf_materials: &mut Assets<WinterLeafMaterial>,
+    depth_materials: &mut Assets<WinterDepthMaterial>,
 ) -> CanopyMaterials {
     use bevy::material::AlphaMode;
     let opaque_mat = |materials: &mut Assets<StandardMaterial>, rgb: [f32; 3]| {
@@ -428,8 +434,16 @@ pub(crate) fn make_canopy_materials(
         cull_mode: None,
         ..default()
     });
-    // Transparent-phase outline material: rendered after the depth-writing
-    // winter leaf haze so only the silhouette band survives the depth test.
+    // Nearly transparent white haze: normal alpha blending, no depth write.
+    let winter_leaf = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.98, 0.99, 1.0, 0.01),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    // Transparent-phase silhouette outline: depth-tested against the invisible
+    // winter depth prepass so only the border band renders dark.
     let outline_winter = materials.add(StandardMaterial {
         base_color: Color::srgba(0.055, 0.045, 0.035, 1.0),
         alpha_mode: AlphaMode::Blend,
@@ -437,9 +451,7 @@ pub(crate) fn make_canopy_materials(
         cull_mode: Some(Face::Front),
         ..default()
     });
-    let winter_leaf = leaf_materials.add(WinterLeafMaterial {
-        color: LinearRgba::new(0.98, 0.99, 1.0, 0.01),
-    });
+    let winter_depth = depth_materials.add(WinterDepthMaterial {});
     // Snow-covered horizontal boards: near opaque white (slight translucency).
     let floor_snow = materials.add(StandardMaterial {
         base_color: Color::srgba(0.98, 0.99, 1.0, 0.90),
@@ -511,6 +523,7 @@ pub(crate) fn make_canopy_materials(
         outline,
         outline_winter,
         winter_leaf,
+        winter_depth,
         floor_snow,
         contour,
         edges,
@@ -2158,7 +2171,7 @@ pub(crate) struct LudifexCanopyPlugin;
 
 impl Plugin for LudifexCanopyPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(bevy::pbr::MaterialPlugin::<WinterLeafMaterial>::default())
+        app.add_plugins(bevy::pbr::MaterialPlugin::<WinterDepthMaterial>::default())
             .init_resource::<CanopySun>()
             .init_resource::<CanopyRuntime>()
             .insert_resource(CanopySeason::from_env())
@@ -2480,6 +2493,28 @@ pub(crate) fn spawn_canopy(
             ))
             .id()
     };
+    let winter_leaf_depth_child = if winter_leaf_empty {
+        commands.spawn((leaf_haze_visible,)).id()
+    } else {
+        commands
+            .spawn((
+                Mesh3d(winter_leaf_mesh.clone()),
+                MeshMaterial3d(materials.winter_depth.clone()),
+                leaf_haze_visible,
+            ))
+            .id()
+    };
+    let winter_floor_depth_child = if winter_floor_empty {
+        commands.spawn((floor_haze_visible,)).id()
+    } else {
+        commands
+            .spawn((
+                Mesh3d(winter_floor_mesh.clone()),
+                MeshMaterial3d(materials.winter_depth.clone()),
+                floor_haze_visible,
+            ))
+            .id()
+    };
     let contour_floor_child = spawn_child(
         commands,
         contour_floor_mesh,
@@ -2527,6 +2562,8 @@ pub(crate) fn spawn_canopy(
         outline_floor_child,
         winter_leaf_child,
         winter_floor_child,
+        winter_leaf_depth_child,
+        winter_floor_depth_child,
         contour_child,
         contour_floor_child,
         shadow_child,
@@ -2545,6 +2582,8 @@ pub(crate) fn spawn_canopy(
         outline_floor_child,
         winter_leaf_child,
         winter_floor_child,
+        winter_leaf_depth_child,
+        winter_floor_depth_child,
         contour_child,
         contour_floor_child,
         shadow_child,
@@ -2602,6 +2641,16 @@ fn apply_canopy_season(
         set_vis(
             &mut visibility_nodes,
             visual.winter_floor_child,
+            look.floor_haze,
+        );
+        set_vis(
+            &mut visibility_nodes,
+            visual.winter_leaf_depth_child,
+            look.leaf_haze,
+        );
+        set_vis(
+            &mut visibility_nodes,
+            visual.winter_floor_depth_child,
             look.floor_haze,
         );
         set_vis(
@@ -2840,8 +2889,8 @@ mod tests {
     #[test]
     fn floor_materials_are_opaque_in_summer_and_near_opaque_snow_in_winter() {
         let mut assets = Assets::<StandardMaterial>::default();
-        let mut leaf_assets = Assets::<WinterLeafMaterial>::default();
-        let canopy = make_canopy_materials(&mut assets, &mut leaf_assets);
+        let mut depth_assets = Assets::<WinterDepthMaterial>::default();
+        let canopy = make_canopy_materials(&mut assets, &mut depth_assets);
         for season in [
             CanopySeason::Spring,
             CanopySeason::Summer,
@@ -2862,11 +2911,12 @@ mod tests {
             (0.85..1.0).contains(&alpha),
             "snow floor is near opaque, got {alpha}"
         );
-        let winter_leaf = leaf_assets
+        let winter_leaf = assets
             .get(&canopy.winter_leaf)
             .expect("winter leaf material");
+        assert_eq!(winter_leaf.alpha_mode, AlphaMode::Blend);
         assert!(
-            winter_leaf.color.alpha <= 0.02,
+            winter_leaf.base_color.to_srgba().alpha <= 0.02,
             "winter leaf is close to fully transparent"
         );
     }

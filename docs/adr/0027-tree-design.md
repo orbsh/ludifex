@@ -126,8 +126,8 @@ and large random holes can drop a walker to a lower tier.
     fade. Outside winter they use opaque material (`AlphaMode::Opaque`, alpha
     1). In winter snow (default) snow boards use near-opaque white (alpha 0.90);
     in winter clear/rain they render as a near-transparent white haze
-    (`winter_floor` + `WinterLeafMaterial`) with the normal silhouette outline
-    (`outline_winter`). A player deep inside a tree cannot look down
+    (`winter_floor` + `winter_leaf` StandardMaterial) with the normal silhouette
+    outline (`outline_winter`) backed by invisible `WinterDepthMaterial`. A player deep inside a tree cannot look down
     through the floor at players below, avoiding a one-sided fight where the
     lower player is only hit without a way to strike back; from inside, the
     sequence of opaque platforms reads clearly.
