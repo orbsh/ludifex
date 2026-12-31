@@ -128,6 +128,41 @@ impl Weather {
     }
 }
 
+/// Visibility policy for one canopy visual under a season/weather pair.
+/// Rules live in one place because winter/weather presentation changes often;
+/// seasons and weather stay closed enums (not extension traits).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CanopyLook {
+    pub leaf_faces: bool,
+    pub leaf_outline: bool,
+    pub floor_faces: bool,
+    pub floor_outline: bool,
+    pub edges: bool,
+}
+
+pub(crate) fn canopy_look(
+    season: CanopySeason,
+    weather: Weather,
+    kind: VegetationKind,
+) -> CanopyLook {
+    let winter = season == CanopySeason::Winter;
+    let leafless = winter && kind != VegetationKind::Conifer;
+    let snow = winter && weather == Weather::Snow;
+    CanopyLook {
+        // Winter leafless trees do not render their vertical leaf geometry at
+        // all (no green faces, no outline hull, no wireframe): only the
+        // horizontal floor boards remain.
+        leaf_faces: !leafless,
+        leaf_outline: !leafless,
+        // Snow keeps white opaque floor boards; clear/rain winter turns floor
+        // boards into their outline hulls. Non-winter always renders boards
+        // (opaque surface + normal outline).
+        floor_faces: !winter || snow,
+        floor_outline: !winter || !snow,
+        edges: false,
+    }
+}
+
 /// Periodic sunlight check bookkeeping (once per ten game minutes).
 #[derive(Resource, Debug)]
 pub(crate) struct CanopyRuntime {
@@ -2157,28 +2192,19 @@ pub(crate) fn spawn_canopy(
         .get(&(season, layout.kind))
         .cloned()
         .unwrap_or_else(|| materials.outline.clone());
-    // Winter leafless non-conifers: vertical leaf faces are hidden and their
-    // outline hull is shown instead (contour, not wireframe edges). Horizontal
-    // floor boards: snow keeps them snow-white and opaque; clear/rain winter
-    // turns them into outlines too. Pines stay fully rendered green.
-    let winter = season == CanopySeason::Winter;
-    let leafless = winter && layout.kind != VegetationKind::Conifer;
-    let leaf_visible = if leafless {
-        Visibility::Hidden
-    } else {
-        Visibility::Inherited
+    // Visibility comes from the shared season/weather policy.
+    let look = canopy_look(season, weather, layout.kind);
+    let vis = |shown: bool| {
+        if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
     };
-    let floor_snow = winter && weather == Weather::Snow;
-    let floor_visible = if winter && !floor_snow {
-        Visibility::Hidden
-    } else {
-        Visibility::Inherited
-    };
-    let floor_outline_visible = if winter && floor_snow {
-        Visibility::Hidden
-    } else {
-        Visibility::Inherited
-    };
+    let leaf_visible = vis(look.leaf_faces);
+    let leaf_outline_visible = vis(look.leaf_outline);
+    let floor_visible = vis(look.floor_faces);
+    let floor_outline_visible = vis(look.floor_outline);
     let root = commands
         .spawn((
             Transform::from_translation(origin),
@@ -2208,7 +2234,7 @@ pub(crate) fn spawn_canopy(
         outline_mesh.clone(),
         outline_empty,
         materials.outline.clone(),
-        Visibility::Inherited,
+        leaf_outline_visible,
     );
     let outline_floor_child = spawn_child(
         commands,
@@ -2291,53 +2317,37 @@ fn apply_canopy_season(
     let Some(materials) = materials else {
         return;
     };
-    let winter = *season == CanopySeason::Winter;
-    let floor_snow = winter && *weather == Weather::Snow;
+    let vis = |shown: bool| {
+        if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
+    };
     for visual in &visuals {
-        let leafless = winter && visual.layout.kind != VegetationKind::Conifer;
-        let leaf_visibility = if leafless {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
-        let floor_visibility = if winter && !floor_snow {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
-        let floor_outline_visibility = if winter && floor_snow {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
-        if let Ok((mut visibility, _)) = nodes.get_mut(visual.edges_child) {
-            *visibility = Visibility::Hidden;
-        }
-        if let Ok((mut visibility, _)) = nodes.get_mut(visual.outline_child) {
-            *visibility = Visibility::Inherited;
-        }
-        if let Ok((mut visibility, _)) = nodes.get_mut(visual.outline_floor_child) {
-            *visibility = floor_outline_visibility;
-        }
-        for child in [visual.outline_child, visual.shadow_child, visual.lit_child] {
-            if child == visual.outline_child {
-                continue;
-            }
-            if let Ok((mut visibility, _)) = nodes.get_mut(child) {
-                *visibility = leaf_visibility;
-            }
-        }
-        for child in [visual.lit_floor_child, visual.shadow_floor_child] {
-            if let Ok((mut visibility, _)) = nodes.get_mut(child) {
-                *visibility = floor_visibility;
-            }
-        }
+        let look = canopy_look(*season, *weather, visual.layout.kind);
+        let set_vis =
+            |nodes: &mut Query<(&mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
+             entity: Entity,
+             shown: bool| {
+                if let Ok((mut visibility, _)) = nodes.get_mut(entity) {
+                    *visibility = vis(shown);
+                }
+            };
+        set_vis(&mut nodes, visual.outline_child, look.leaf_outline);
+        set_vis(&mut nodes, visual.outline_floor_child, look.floor_outline);
+        set_vis(&mut nodes, visual.shadow_child, look.leaf_faces);
+        set_vis(&mut nodes, visual.lit_child, look.leaf_faces);
+        set_vis(&mut nodes, visual.lit_floor_child, look.floor_faces);
+        set_vis(&mut nodes, visual.shadow_floor_child, look.floor_faces);
+        set_vis(&mut nodes, visual.edges_child, look.edges);
+
         let lit_material = materials.lit.get(&(*season, visual.layout.kind)).cloned();
         let shadow_material = materials
             .shadow
             .get(&(*season, visual.layout.kind))
             .cloned();
-        if !leafless {
+        if look.leaf_faces {
             if let Some(material) = &lit_material
                 && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.lit_child)
             {
@@ -2703,6 +2713,44 @@ mod tests {
         assert_eq!(Weather::parse("雨"), Some(Weather::Rain));
         assert_eq!(Weather::parse("雪"), Some(Weather::Snow));
         assert_eq!(Weather::parse("hail"), None);
+    }
+
+    #[test]
+    fn winter_visibility_policy_hides_vertical_leaves_and_switches_floors_by_weather() {
+        let snow = canopy_look(
+            CanopySeason::Winter,
+            Weather::Snow,
+            VegetationKind::Broadleaf,
+        );
+        assert!(!snow.leaf_faces && !snow.leaf_outline && !snow.edges);
+        assert!(snow.floor_faces && !snow.floor_outline);
+
+        let clear = canopy_look(
+            CanopySeason::Winter,
+            Weather::Clear,
+            VegetationKind::Broadleaf,
+        );
+        assert!(!clear.leaf_faces && !clear.leaf_outline && !clear.edges);
+        assert!(!clear.floor_faces && clear.floor_outline);
+
+        let rain = canopy_look(
+            CanopySeason::Winter,
+            Weather::Rain,
+            VegetationKind::Broadleaf,
+        );
+        assert!(!rain.floor_faces && rain.floor_outline);
+
+        let conifer = canopy_look(CanopySeason::Winter, Weather::Snow, VegetationKind::Conifer);
+        assert!(conifer.leaf_faces && conifer.leaf_outline);
+        assert!(conifer.floor_faces && !conifer.floor_outline);
+
+        let summer = canopy_look(
+            CanopySeason::Summer,
+            Weather::Rain,
+            VegetationKind::Broadleaf,
+        );
+        assert!(summer.leaf_faces && summer.leaf_outline);
+        assert!(summer.floor_faces && summer.floor_outline);
     }
 
     #[test]
