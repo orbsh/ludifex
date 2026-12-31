@@ -10,7 +10,10 @@ use bevy::math::Rot2;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use bevy::window::PrimaryWindow;
-use ludifex_bevy::{ControlMode, LudifexCamera, LudifexConsole, LudifexPointerMode, PointerMode};
+use ludifex_bevy::{
+    AuxMode, ControlMode, LudifexCamera, LudifexConsole, LudifexModes, LudifexPointerMode,
+    MainMode, PointerMode,
+};
 
 use crate::build::{BuildMode, BuildState};
 use crate::screen_lines::highlight_color;
@@ -49,30 +52,46 @@ fn choose_shape(
     camera: &LudifexCamera,
     preference: &CursorPreference,
     console: &LudifexConsole,
+    modes: &LudifexModes,
 ) -> PointerShape {
     if console.open || console.help_open {
         // UI text entry and help keep the system cursor.
         return PointerShape::None;
     }
+    if modes.main == MainMode::Shoot {
+        return PointerShape::Crosshair;
+    }
+    if modes.main == MainMode::Rpg && modes.has_aux(AuxMode::Shoot) {
+        return PointerShape::Crosshair;
+    }
     match mode {
         PointerMode::Arrow => PointerShape::Arrow,
         PointerMode::Shoot => PointerShape::Crosshair,
         PointerMode::Grab => PointerShape::GrabRing,
-        PointerMode::Auto => match build.mode {
-            BuildMode::Wall | BuildMode::House | BuildMode::Terrain => {
-                // Ground tools draw their own ground-projected cross in 3D.
-                PointerShape::None
-            }
-            BuildMode::Radial | BuildMode::Select => PointerShape::Arrow,
-            BuildMode::Idle => {
-                if camera.control == ControlMode::Rts || !camera.viewport_lock || !preference.locked
-                {
-                    PointerShape::Arrow
-                } else {
-                    // Locked first-person look: HUD reticle is already shown.
+        PointerMode::Auto => match modes.main {
+            MainMode::Rts | MainMode::Moba => PointerShape::Arrow,
+            MainMode::Build => match build.mode {
+                BuildMode::Wall | BuildMode::House | BuildMode::Terrain => {
+                    // Ground tools draw their own ground-projected cross in 3D.
                     PointerShape::None
                 }
-            }
+                BuildMode::Radial | BuildMode::Select => PointerShape::Arrow,
+                BuildMode::Idle => PointerShape::Arrow,
+            },
+            MainMode::Rpg | MainMode::Shoot => match build.mode {
+                BuildMode::Wall | BuildMode::House | BuildMode::Terrain => PointerShape::None,
+                BuildMode::Radial | BuildMode::Select => PointerShape::Arrow,
+                BuildMode::Idle => {
+                    if camera.control == ControlMode::Rts
+                        || !camera.viewport_lock
+                        || !preference.locked
+                    {
+                        PointerShape::Arrow
+                    } else {
+                        PointerShape::None
+                    }
+                }
+            },
         },
     }
 }
@@ -167,6 +186,7 @@ fn draw_custom_pointer(
     camera: Res<LudifexCamera>,
     preference: Res<CursorPreference>,
     console: Res<LudifexConsole>,
+    modes: Res<LudifexModes>,
     time: Option<Res<Time>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut pool: ResMut<PointerLinePool>,
@@ -180,7 +200,14 @@ fn draw_custom_pointer(
         With<PointerLineNode>,
     >,
 ) {
-    let shape = choose_shape(pointer_mode.0, &build, &camera, &preference, &console);
+    let shape = choose_shape(
+        pointer_mode.0,
+        &build,
+        &camera,
+        &preference,
+        &console,
+        &modes,
+    );
     let Some(window) = windows.iter().next() else {
         return;
     };

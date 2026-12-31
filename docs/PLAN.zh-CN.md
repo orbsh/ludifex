@@ -2,7 +2,7 @@
 
 > **语言：** [English](PLAN.md)（主文档） · [中文](PLAN.zh-CN.md)
 
-状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）、Phase 23（可拖动/缩放/旋转视口框）、Phase 24（程序化低多边体模型）、Phase 25（地形可见性）、Phase 26（CC0 木质人偶 glTF 角色）、Phase 27（算法生成的对称低多边体人形同伴）、Phase 28（算法生成木质人偶对比模型）、Phase 29（数据驱动生物规格生成器：人偶 + 鹿）与 Phase 30（普通人形并入生物规格 + 三角形预算）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
+状态：pre-alpha。Phase 0a 与 Phase 0–8 已落地（`ludifex-ext`、`ludifex-op`、`ludifex-kernel`、`ludifex-eval`、`ludifex-store`、`ludifex-world`、`ludifex-bevy`、`ludifex-blender`）；Phase 9a–9f、Phase 10（性能路线，ADR-0007）、Phase 11（区块内容与流式渲染）、Phase 12（垂直切片）、Phase 13（地形生成）、Phase 14（键鼠输入与体素拾取）与 Phase 15（窗口应用）与 Phase 16（网格高度场地形、雕刻工具、默认漫游视角与演示地图）、Phase 17（帮助浮层、配置标签页与命令控制台）与 Phase 18（induction 形态子进程逻辑扩展）、Phase 19（主角模型、RPG/RTS 模式与相机锁定）、Phase 20（RTS 鼠标点选与框选）、Phase 21（F 键锁定热键、上帝/游戏规则与锁定 HUD）、Phase 22（滚轮缩放、自由视口、紧凑准星 HUD）、Phase 23（可拖动/缩放/旋转视口框）、Phase 24（程序化低多边体模型）、Phase 25（地形可见性）、Phase 26（CC0 木质人偶 glTF 角色）、Phase 27（算法生成的对称低多边体人形同伴）、Phase 28（算法生成木质人偶对比模型）、Phase 29（数据驱动生物规格生成器：人偶 + 鹿）Phase 30（普通人形并入生物规格 + 三角形预算）与 Phase 31（模态操作模式 + 虚拟键盘 HUD）已落地。每份文档都有英文主文档和一份 `.zh-CN.md` 中文孪生。设计讨论在 wiki（`game-design-logic.md`，小节「分层可扩展引擎：参考驱动的增量建模」）；裁决在 [adr/](adr/README.zh-CN.md)。本文件是工单：阶段按依赖顺序排列，每个阶段有自己的任务、测试和 gate。上一个阶段的 gate 不绿，下一阶段不开始。
 
 ## Territory
 
@@ -546,6 +546,25 @@ Commit: `feat(app): data-driven creature spec generator for mannequin and deer`�
 - [x] 30.3 Gate 全绿（app 14 个测试；5k 落在 4,500–5,500 三角形、对称、单位法线、身高/落地；2.5k/5k/8k 预算递增）。
 Gate: `nu scripts/gate.nu` 全绿。
 Commit: `feat(app): humanoid on creature spec with triangle budget`。
+
+
+
+## Phase 31 —— 模态操作模式 + 虚拟键盘 HUD — 已落地 2026-12-30
+
+- [x] 31.1 `ludifex-bevy::modes`：`MainMode { Shoot, Rpg, Rts, Build, Moba }`、`AuxMode { Melee, Shoot }`、`ModePreset`、`LudifexModes`（默认模式、禁用模式、辅模式列表、revision）与 `apply_mode_preset`（锁定/相机由模式推导）。
+- [x] 31.2 控制台 `mode` 命令（`shoot|rpg|rts|build|moba`、`default`、`disable|enable`、`aux`）；`Esc` 回到默认模式，`Tab` 在已启用模式间循环；移除 F 键锁定热键与锁定配置按钮。
+- [x] 31.3 建造模式成为主模式；移除居中弹出按钮；应用 `hud_keys.rs` 中下部虚拟键盘为每个模式/建造阶段只列出有效按键，带键帽与简短说明。
+- [x] 31.4 Gate 全绿（app 26 测试，bevy 33+8+3 测试）。
+Gate: `nu scripts/gate.nu` 全绿。
+Commit: `feat(modes): modal operation modes with virtual-keyboard HUD`。
+
+## 后续方向（2026-12-30 记录）
+
+- 操作模式——现阶段优先：先深化射击模式，再补各模式流程。
+- 射击模式。
+- 植被。
+- UI 统一（上下文虚拟键盘已在 Phase 31 落地）。
+- 资产管理。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

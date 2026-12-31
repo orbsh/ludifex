@@ -10,6 +10,7 @@ use std::collections::HashMap;
 mod build;
 mod creature;
 mod cursor;
+mod hud_keys;
 mod humanoid;
 mod lock_hud;
 mod lowpoly;
@@ -150,6 +151,7 @@ fn main() {
             LudifexUiPlugin,
             build::LudifexBuildPlugin,
             selection::LudifexSelectionPlugin,
+            hud_keys::LudifexKeyHintPlugin,
             lock_hud::LudifexLockHudPlugin,
             viewport_frame::LudifexViewportFramePlugin,
             cursor::LudifexCursorPlugin,

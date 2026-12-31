@@ -16,6 +16,7 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0021](0021-creature-spec-generator.md) | Data-driven creature spec generator for mannequins and animals | Accepted 2026-12-29 |
 | [0022](0022-humanoid-spec-budget.md) | Humanoid on the creature spec generator with triangle budget | Accepted 2026-12-29 |
 | [0023](0023-parametric-generator-modeling.md) | Parametric generator modeling and staged structured input | Accepted 2026-12-30 |
+| [0024](0024-operation-modes.md) | Modal operation modes and virtual-keyboard HUD | Accepted 2026-12-30 |
 | [0017](0017-terrain-visibility.md) | Terrain visibility and triangle tiling: full-map visibility, paired diagonals, fog range | Accepted 2026-12-29 |
 | [0016](0016-terrain-normals-and-lowpoly-models.md) | Terrain winding fix and procedural low-poly models | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.md) | Movable, scalable, rotatable render-to-texture viewport frame | Accepted 2026-12-29 |

@@ -27,8 +27,8 @@ use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use ludifex_bevy::{
-    CollisionBox, CollisionCylinder, CollisionSegment, LudifexConsole, LudifexObstacles,
-    LudifexWorld, TerrainSculptMode,
+    CollisionBox, CollisionCylinder, CollisionSegment, LudifexConsole, LudifexModes,
+    LudifexObstacles, LudifexWorld, MainMode, TerrainSculptMode,
 };
 use ludifex_world::{Command, HeightMap, SculptMode, apply};
 
@@ -74,10 +74,6 @@ pub(crate) fn format_length(meters: f32) -> String {
 const FOUNDATION_HALF: f32 = 2.0;
 const STEP_PIXELS: f32 = 16.0;
 const HANDLE_HIT: f32 = 22.0;
-const RADIAL_W: f32 = 156.0;
-const RADIAL_H: f32 = 54.0;
-const RADIAL_GAP: f32 = 14.0;
-const RADIAL_TOP_OFFSET: f32 = 40.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum BuildMode {
@@ -713,9 +709,6 @@ impl BuildDrag {
 struct BuildPromptText;
 
 #[derive(Component)]
-struct BuildRadialRoot;
-
-#[derive(Component)]
 struct BuildBannerText;
 
 #[derive(Resource)]
@@ -797,6 +790,7 @@ impl Plugin for LudifexBuildPlugin {
             .add_systems(
                 Update,
                 (
+                    sync_main_mode_with_build,
                     build_hotkeys,
                     build_pointer,
                     sync_build_meshes,
@@ -891,30 +885,11 @@ fn spawn_build_visuals(
         .id();
 
     commands.spawn((
-        BuildRadialRoot,
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(0),
-            top: px(0),
-            width: px(RADIAL_W * 3.0 + RADIAL_GAP * 2.0),
-            height: px(RADIAL_H),
-            column_gap: px(RADIAL_GAP),
-            ..default()
-        },
-        GlobalZIndex(70),
-        Visibility::Hidden,
-        children![
-            radial_button("1  City Wall"),
-            radial_button("2  House"),
-            radial_button("3  Select"),
-        ],
-    ));
-    commands.spawn((
         Node {
             position_type: PositionType::Absolute,
             left: px(0),
             right: px(0),
-            bottom: px(14),
+            bottom: px(96),
             justify_content: JustifyContent::Center,
             ..default()
         },
@@ -962,57 +937,16 @@ fn spawn_build_visuals(
     });
 }
 
-fn radial_button(label: &str) -> impl Bundle {
-    (
-        Node {
-            width: px(RADIAL_W),
-            height: px(RADIAL_H),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(6)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.07, 0.11, 0.17, 0.92)),
-        BorderColor::all(Color::srgba(0.56, 0.76, 0.96, 0.85)),
-        children![(
-            Text::new(label),
-            TextFont {
-                font_size: FontSize::Px(14.0),
-                ..default()
-            },
-            TextColor(Color::srgb(0.95, 0.97, 1.0)),
-        )],
-    )
-}
-
-fn radial_button_rects(window: Vec2) -> [(Rect, BuildCategory); 3] {
-    let total = RADIAL_W * 3.0 + RADIAL_GAP * 2.0;
-    let left = window.x * 0.5 - total * 0.5;
-    let top = window.y * 0.5 - RADIAL_H * 0.5 - RADIAL_TOP_OFFSET;
-    [
-        (
-            Rect::from_corners(
-                Vec2::new(left, top),
-                Vec2::new(left + RADIAL_W, top + RADIAL_H),
-            ),
-            BuildCategory::Wall,
-        ),
-        (
-            Rect::from_corners(
-                Vec2::new(left + RADIAL_W + RADIAL_GAP, top),
-                Vec2::new(left + RADIAL_W * 2.0 + RADIAL_GAP, top + RADIAL_H),
-            ),
-            BuildCategory::House,
-        ),
-        (
-            Rect::from_corners(
-                Vec2::new(left + (RADIAL_W + RADIAL_GAP) * 2.0, top),
-                Vec2::new(left + total, top + RADIAL_H),
-            ),
-            BuildCategory::Select,
-        ),
-    ]
+/// Keep the engine modal main mode and the app build sub-state in sync:
+/// entering Build opens the build menu and leaving Build exits it.
+fn sync_main_mode_with_build(modes: Res<LudifexModes>, mut state: ResMut<BuildState>) {
+    if modes.main == MainMode::Build {
+        if state.mode == BuildMode::Idle {
+            state.open_radial();
+        }
+    } else if state.mode != BuildMode::Idle {
+        state.exit_mode();
+    }
 }
 
 fn build_hotkeys(
@@ -1020,6 +954,7 @@ fn build_hotkeys(
     console: Res<LudifexConsole>,
     mut state: ResMut<BuildState>,
     mut drag: ResMut<BuildDrag>,
+    mut modes: ResMut<LudifexModes>,
 ) {
     if console.open || console.help_open {
         return;
@@ -1030,12 +965,25 @@ fn build_hotkeys(
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if keys.just_pressed(KeyCode::KeyB) {
+        let default = modes.default;
         if ctrl {
-            state.toggle_terrain();
+            if state.mode == BuildMode::Terrain {
+                state.exit_mode();
+                if modes.main == MainMode::Build {
+                    let _ = modes.set_main(default);
+                }
+            } else {
+                state.toggle_terrain();
+                let _ = modes.set_main(MainMode::Build);
+            }
         } else if state.mode == BuildMode::Idle {
             state.open_radial();
+            let _ = modes.set_main(MainMode::Build);
         } else {
             state.exit_mode();
+            if modes.main == MainMode::Build {
+                let _ = modes.set_main(default);
+            }
         }
         drag.reset();
         return;
@@ -1083,6 +1031,10 @@ fn build_hotkeys(
     if keys.just_pressed(KeyCode::Escape) {
         state.exit_mode();
         drag.reset();
+        if modes.main == MainMode::Build {
+            let default = modes.default;
+            let _ = modes.set_main(default);
+        }
     }
     if keys.just_pressed(KeyCode::Delete) || keys.just_pressed(KeyCode::Backspace) {
         if shift {
@@ -1186,7 +1138,6 @@ fn build_pointer(
     let Some(window) = windows.iter().next() else {
         return;
     };
-    let window_size = Vec2::new(window.width(), window.height());
     let cursor = window.cursor_position();
     let cursor_ground = cursor.and_then(|c| ground_point(&frames, &cameras, &world.0, c));
     let hover = if matches!(
@@ -1204,19 +1155,7 @@ fn build_pointer(
 
     match state.mode {
         BuildMode::Idle => {}
-        BuildMode::Radial => {
-            if buttons.just_pressed(MouseButton::Left)
-                && let Some(cursor) = cursor
-            {
-                for (rect, category) in radial_button_rects(window_size) {
-                    if rect.contains(cursor) {
-                        state.choose_category(category);
-                        drag.reset();
-                        break;
-                    }
-                }
-            }
-        }
+        BuildMode::Radial => {}
         BuildMode::Select => {
             if buttons.just_pressed(MouseButton::Left)
                 && let Some(point) = cursor_ground
@@ -1949,10 +1888,8 @@ fn sync_build_handles(
 
 fn sync_build_ui(
     state: Res<BuildState>,
-    windows: Query<&Window, With<PrimaryWindow>>,
     mut prompt: Query<&mut Text, (With<BuildPromptText>, Without<BuildBannerText>)>,
     mut banner: Query<&mut Text, With<BuildBannerText>>,
-    mut radial: Query<(&mut Node, &mut Visibility), With<BuildRadialRoot>>,
 ) {
     let text = prompt_text(&state);
     for mut prompt in &mut prompt {
@@ -1962,28 +1899,14 @@ fn sync_build_ui(
     for mut banner in &mut banner {
         **banner = banner_text.clone();
     }
-    let window = windows
-        .iter()
-        .next()
-        .map(|window| Vec2::new(window.width(), window.height()))
-        .unwrap_or(Vec2::new(1280.0, 720.0));
-    let total = RADIAL_W * 3.0 + RADIAL_GAP * 2.0;
-    for (mut node, mut visibility) in &mut radial {
-        *visibility = if state.mode == BuildMode::Radial {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        node.left = px(window.x * 0.5 - total * 0.5);
-        node.top = px(window.y * 0.5 - RADIAL_H * 0.5 - RADIAL_TOP_OFFSET);
-    }
 }
 
 fn prompt_text(state: &BuildState) -> String {
     match state.mode {
-        BuildMode::Idle => "B build   Ctrl-B terrain edit".to_string(),
+        BuildMode::Idle => String::new(),
         BuildMode::Radial => {
-            "Build: 1 City Wall  2 House  3 Select   (click or 1/2/3, Esc exit)".to_string()
+            "Build: 1 City Wall  2 House  3 Select   (1/2/3 · Tab next mode · Esc default mode)"
+                .to_string()
         }
         BuildMode::Select => match state.ground_box {
             None => "Ground select: drag a box on the ground (plane normal = ground normal, projected onto terrain)  Esc exit".to_string(),
@@ -2041,7 +1964,7 @@ fn prompt_text(state: &BuildState) -> String {
 fn mode_banner(state: &BuildState) -> String {
     match state.mode {
         BuildMode::Idle => String::new(),
-        BuildMode::Radial => "BUILD MODE · pick a category (Esc exit)".to_string(),
+        BuildMode::Radial => "BUILD MODE · pick a category (Esc default mode)".to_string(),
         BuildMode::Wall => "BUILD MODE · CITY WALL — Esc/B exit".to_string(),
         BuildMode::House => "BUILD MODE · HOUSE — Esc/B exit".to_string(),
         BuildMode::Select => "BUILD MODE · GROUND SELECT — Esc/B exit".to_string(),

@@ -1,7 +1,7 @@
 use ludifex_bevy::{
     CharacterInfo, ConsoleContext, ControlMode, HelpTab, LockKind, LudifexCamera,
-    LudifexCharacters, LudifexConsole, LudifexPointerMode, LudifexRenderSettings, SculptTool,
-    Selection, apply_zoom, execute_console_line, set_character_lock, toggle_lock,
+    LudifexCharacters, LudifexConsole, LudifexModes, LudifexPointerMode, LudifexRenderSettings,
+    SculptTool, Selection, apply_zoom, execute_console_line, set_character_lock, toggle_lock,
 };
 use ludifex_world::{HeightMap, World, chunk_from_coords};
 
@@ -14,6 +14,7 @@ fn run(
     line: &str,
 ) -> String {
     let characters = LudifexCharacters::default();
+    let mut modes = LudifexModes::default();
     let mut ctx = ConsoleContext {
         world,
         camera,
@@ -22,6 +23,7 @@ fn run(
         characters: &characters,
         console,
         pointer: &mut LudifexPointerMode::default(),
+        modes: &mut modes,
     };
     execute_console_line(&mut ctx, line)
 }
@@ -35,6 +37,7 @@ fn run_with(
     console: &mut LudifexConsole,
     line: &str,
 ) -> String {
+    let mut modes = LudifexModes::default();
     let mut ctx = ConsoleContext {
         world,
         camera,
@@ -43,6 +46,7 @@ fn run_with(
         characters,
         console,
         pointer: &mut LudifexPointerMode::default(),
+        modes: &mut modes,
     };
     execute_console_line(&mut ctx, line)
 }
@@ -116,15 +120,7 @@ fn config_commands_edit_camera_tool_and_render_settings() {
         &mut tool,
         &mut render,
         &mut console,
-        "mode god",
-    );
-    run(
-        &mut world,
-        &mut camera,
-        &mut tool,
-        &mut render,
-        &mut console,
-        "camera mode fly",
+        "mode rpg",
     );
     run(
         &mut world,
@@ -182,7 +178,7 @@ fn config_commands_edit_camera_tool_and_render_settings() {
         &mut console,
         "ui help render",
     );
-    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Fly);
+    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Roam);
     assert!((camera.eye_height - 3.5).abs() < 1e-4);
     assert_eq!(tool.mode, ludifex_world::SculptMode::Smooth);
     assert!((tool.radius - 6.0).abs() < 1e-4);
@@ -449,6 +445,7 @@ fn console_mode_god_and_lock_commands_follow_rules() {
     let mut console = LudifexConsole::default();
     let characters = rules_characters();
     let mut pointer = LudifexPointerMode::default();
+    let mut modes = LudifexModes::default();
     macro_rules! run {
         ($line:expr) => {{
             let mut ctx = ConsoleContext {
@@ -459,6 +456,7 @@ fn console_mode_god_and_lock_commands_follow_rules() {
                 characters: &characters,
                 console: &mut console,
                 pointer: &mut pointer,
+                modes: &mut modes,
             };
             execute_console_line(&mut ctx, $line)
         }};
@@ -481,12 +479,28 @@ fn console_mode_god_and_lock_commands_follow_rules() {
     assert!(run!("select character 0").contains("selected characters"));
     assert!(run!("camera flight fly").contains("camera mode = fly"));
     assert_eq!(camera.mode, ludifex_bevy::CameraMode::Fly);
-    let reply = run!("mode god");
-    assert!(reply.contains("mode = god"), "{reply}");
-    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Fly);
-    let reply = run!("camera character_lock on");
-    assert!(reply.contains("camera character_lock = true"), "{reply}");
-    assert!(camera.character_lock);
+    let reply = run!("mode shoot");
+    assert!(reply.contains("mode = shoot"), "{reply}");
+    assert!((camera.view_distance - 0.0).abs() < 1e-4);
+    assert!(camera.character_lock && camera.viewport_lock);
+    run!("mode default shoot");
+    let reply = run!("mode disable shoot");
+    assert!(reply.contains("default mode"), "{reply}");
+    run!("mode disable moba");
+    let reply = run!("mode moba");
+    assert!(reply.contains("disabled"), "{reply}");
+    run!("mode enable moba");
+    let reply = run!("mode moba");
+    assert!(reply.contains("mode = moba"), "{reply}");
+    assert_eq!(camera.control, ControlMode::Rts);
+    let reply = run!("mode aux melee");
+    assert!(reply.contains("no auxiliary mode"), "{reply}");
+    run!("mode rpg");
+    let reply = run!("mode aux shoot");
+    assert!(reply.contains("loaded"), "{reply}");
+    assert!(modes.has_aux(ludifex_bevy::AuxMode::Shoot));
+    let reply = run!("mode aux shoot");
+    assert!(reply.contains("unloaded"), "{reply}");
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) Phase 25 (terrain visibility) Phase 26 (CC0 wooden mannequin glTF characters) Phase 27 (algorithm-generated symmetric humanoid companions) Phase 28 (algorithm-generated wooden mannequin comparison) Phase 29 (data-driven creature spec generator: mannequin + deer) and Phase 30 (humanoid on creature spec with triangle budget) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
+Status: pre-alpha. Phase 0a and phases 0–8 are landed (`ludifex-ext`, `ludifex-op`, `ludifex-kernel`, `ludifex-eval`, `ludifex-store`, `ludifex-world`, `ludifex-bevy`, `ludifex-blender`); Phases 9a–9f, Phase 10 (performance route, ADR-0007), Phase 11 (chunk content and streaming), Phase 12 (vertical slice), Phase 13 (terrain generation), Phase 14 (keyboard/mouse input and voxel picking) and Phase 15 (window application) and Phase 16 (mesh heightfield terrain, sculpt tools, roaming camera and showcase map), Phase 17 (help overlay, config tabs and command console) and Phase 18 (induction-shaped child logic extensions) , Phase 19 (protagonist models, RPG/RTS modes and camera locks) Phase 20 (RTS mouse click and box selection) and Phase 21 (F lock hotkeys, god/game rules and lock HUD) , Phase 22 (wheel zoom, free viewport, compact crosshair HUD) , Phase 23 (movable render-to-texture viewport frame) and Phase 24 (procedural low-poly models) Phase 25 (terrain visibility) Phase 26 (CC0 wooden mannequin glTF characters) Phase 27 (algorithm-generated symmetric humanoid companions) Phase 28 (algorithm-generated wooden mannequin comparison) Phase 29 (data-driven creature spec generator: mannequin + deer) Phase 30 (humanoid on creature spec with triangle budget) and Phase 31 (modal operation modes + virtual-keyboard HUD) are landed. Every document has an English primary file and a `.zh-CN.md` Chinese twin. The design discussion lives in the wiki (`game-design-logic.md`, section 「分层可扩展引擎：参考驱动的增量建模」); rulings live in [adr/](adr/README.md). This file is the work order: phases in dependency order, each with its tasks, tests and gate. A phase does not start until the previous gate is green.
 
 ## Territory
 
@@ -552,6 +552,25 @@ Commit: `feat(app): data-driven creature spec generator for mannequin and deer`.
 - [x] 30.3 Gate green (app 14 tests; 5k lands 4,500–5,500 triangles, symmetry, unit normals, height/grounding; 2.5k/5k/8k budgets ordered).
 Gate: `nu scripts/gate.nu` all green.
 Commit: `feat(app): humanoid on creature spec with triangle budget`.
+
+
+
+## Phase 31 — modal operation modes + virtual-keyboard HUD — landed 2026-12-30
+
+- [x] 31.1 `ludifex-bevy::modes`: `MainMode { Shoot, Rpg, Rts, Build, Moba }`, `AuxMode { Melee, Shoot }`, `ModePreset`, `LudifexModes` (default mode, disabled modes, aux list, revision) and `apply_mode_preset` (locks/camera derived from mode).
+- [x] 31.2 Console `mode` commands (`shoot|rpg|rts|build|moba`, `default`, `disable|enable`, `aux`); Esc returns to default mode, Tab cycles enabled modes; F lock hotkeys + lock config buttons removed.
+- [x] 31.3 Build mode is a main mode; radial center buttons removed; app `hud_keys.rs` bottom-centre virtual keyboard lists only valid keys with keycaps and short descriptions for every mode/build stage.
+- [x] 31.4 Gate green (app 26 tests, bevy 33+8+3 tests).
+Gate: `nu scripts/gate.nu` all green.
+Commit: `feat(modes): modal operation modes with virtual-keyboard HUD`.
+
+## Next directions (recorded 2026-12-30)
+
+- Operation modes — priority now: deepen shooting mode, then per-mode flow.
+- Shooting mode (射击模式).
+- Vegetation.
+- UI unification (context virtual keyboard already landed in Phase 31).
+- Asset management.
 
 ## Numbers to capture (no optimisation before these exist)
 

@@ -1521,10 +1521,13 @@ fn view_lock_pins_camera_orientation_and_ignores_mouse_look() {
     app.add_plugins(LudifexPlugin::new(TestBackend));
     {
         let mut camera = app.world_mut().resource_mut::<LudifexCamera>();
-        camera.view_lock = true;
         camera.locked_yaw = 0.5;
         camera.locked_pitch = -0.4;
     }
+    app.world_mut()
+        .resource_mut::<ludifex_bevy::LudifexModes>()
+        .set_main(ludifex_bevy::MainMode::Rts)
+        .unwrap();
     let player = app
         .world_mut()
         .spawn((Transform::default(), LudifexPlayer::default()))

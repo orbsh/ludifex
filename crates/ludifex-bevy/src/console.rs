@@ -7,8 +7,8 @@ use ludifex_op::NodeId;
 use ludifex_world::{Command, SculptMode, TreeId, World, apply, chunk_coords, chunk_from_coords};
 
 use crate::{
-    CameraMode, ControlMode, LudifexCamera, LudifexCharacters, SculptTool, set_character_lock,
-    set_flight_mode,
+    AuxMode, CameraMode, ControlMode, LudifexCamera, LudifexCharacters, LudifexModes, MainMode,
+    SculptTool, set_character_lock, set_flight_mode,
 };
 
 /// Tabs in the `?` help overlay; each config tab exposes commands as buttons.
@@ -203,9 +203,10 @@ pub struct ConsoleContext<'a> {
     pub characters: &'a LudifexCharacters,
     pub console: &'a mut LudifexConsole,
     pub pointer: &'a mut LudifexPointerMode,
+    pub modes: &'a mut LudifexModes,
 }
 
-const HELP_TEXT: &str = "commands: help | mode rpg|rts|god | cursor auto|arrow|shoot|grab | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select character <id>... | select all | select clear | inspect | camera mode roam|fly | camera character_lock on|off | camera eye <h> | camera viewport_lock on|off | camera view_lock on|off | camera invert_y on|off | camera lock yaw <deg> | camera lock pitch <deg> | camera distance <d> | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
+const HELP_TEXT: &str = "commands: help | mode [shoot|rpg|rts|build|moba|default <m>|disable <m>|enable <m>|aux <melee|shoot>|aux clear] | cursor auto|arrow|shoot|grab | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select character <id>... | select all | select clear | inspect | camera mode roam|fly | camera character_lock on|off | camera eye <h> | camera viewport_lock on|off | camera view_lock on|off | camera invert_y on|off | camera lock yaw <deg> | camera lock pitch <deg> | camera distance <d> | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
 
 /// Executes one command line, logs the echo and reply to the console and
 /// returns the reply. Empty lines do nothing.
@@ -299,35 +300,105 @@ fn dispatch(ctx: &mut ConsoleContext<'_>, line: &str) -> String {
     }
 }
 
+fn apply_preset_now(ctx: &mut ConsoleContext<'_>) {
+    let preset = ctx.modes.preset();
+    ctx.camera.control = preset.control;
+    ctx.camera.mode = preset.camera_mode;
+    ctx.camera.viewport_lock = preset.viewport_lock;
+    ctx.camera.view_lock = preset.view_lock;
+    ctx.camera.character_lock = preset.character_lock;
+    if let Some(distance) = preset.view_distance {
+        ctx.camera.view_distance = distance;
+    }
+    if ctx.camera.character_lock {
+        let protagonist = ctx.characters.protagonist().unwrap_or(0);
+        ctx.console.selected_characters = vec![protagonist];
+    }
+}
+
 fn command_mode(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
-    let Some(mode) = args.first().and_then(|name| ControlMode::parse(name)) else {
-        return "usage: mode rpg|rts|god".to_string();
+    let Some(first) = args.first().copied() else {
+        let aux: Vec<&str> = ctx.modes.aux.iter().map(|a| a.id()).collect();
+        return format!(
+            "mode = {} | default = {} | aux = {}",
+            ctx.modes.main.id(),
+            ctx.modes.default.id(),
+            if aux.is_empty() {
+                "none".to_string()
+            } else {
+                aux.join(",")
+            }
+        );
     };
-    ctx.camera.control = mode;
-    match mode {
-        ControlMode::Rpg => {
-            ctx.camera.viewport_lock = true;
-            ctx.camera.view_lock = false;
-            ctx.camera.character_lock = true;
-            let protagonist = ctx.characters.protagonist().unwrap_or(0);
-            ctx.console.selected_characters = vec![protagonist];
-            format!("mode = rpg (fixed protagonist {protagonist}, viewport_lock on)")
+    match first {
+        "default" => {
+            let Some(mode) = args.get(1).and_then(|name| MainMode::parse(name)) else {
+                return format!("default mode = {}", ctx.modes.default.id());
+            };
+            match ctx.modes.set_default(mode) {
+                Ok(()) => format!("default mode = {}", mode.id()),
+                Err(error) => error,
+            }
         }
-        ControlMode::Rts => {
-            ctx.camera.viewport_lock = false;
-            ctx.camera.view_lock = true;
-            ctx.camera.character_lock = false;
-            format!(
-                "mode = rts (free camera viewport, view_lock on, {} characters selectable)",
-                ctx.characters.characters.len()
-            )
+        "disable" => {
+            let Some(mode) = args.get(1).and_then(|name| MainMode::parse(name)) else {
+                return "usage: mode disable shoot|rpg|rts|build|moba".to_string();
+            };
+            match ctx.modes.disable(mode) {
+                Ok(()) => {
+                    apply_preset_now(ctx);
+                    format!("mode `{}` disabled", mode.id())
+                }
+                Err(error) => error,
+            }
         }
-        ControlMode::God => {
-            ctx.camera.viewport_lock = false;
-            ctx.camera.view_lock = false;
-            ctx.camera.character_lock = false;
-            ctx.camera.mode = CameraMode::Fly;
-            "mode = god (all locks toggleable, free flight)".to_string()
+        "enable" => {
+            let Some(mode) = args.get(1).and_then(|name| MainMode::parse(name)) else {
+                return "usage: mode enable shoot|rpg|rts|build|moba".to_string();
+            };
+            ctx.modes.enable(mode);
+            format!("mode `{}` enabled", mode.id())
+        }
+        "aux" => {
+            let Some(name) = args.get(1).copied() else {
+                let aux: Vec<&str> = ctx.modes.aux.iter().map(|a| a.id()).collect();
+                return if aux.is_empty() {
+                    format!("aux modes in {} = none", ctx.modes.main.id())
+                } else {
+                    format!("aux modes in {} = {}", ctx.modes.main.id(), aux.join(","))
+                };
+            };
+            if name == "clear" || name == "none" {
+                ctx.modes.clear_aux();
+                return "aux modes cleared".to_string();
+            }
+            let Some(aux) = AuxMode::parse(name) else {
+                return "usage: aux melee|shoot|clear".to_string();
+            };
+            match ctx.modes.toggle_aux(aux) {
+                Ok(loaded) => format!(
+                    "aux `{}` {}",
+                    aux.id(),
+                    if loaded { "loaded" } else { "unloaded" }
+                ),
+                Err(error) => error,
+            }
+        }
+        name => {
+            let Some(mode) = MainMode::parse(name) else {
+                return "usage: mode shoot|rpg|rts|build|moba | mode default <mode> | mode disable|enable <mode> | mode aux <melee|shoot|clear>".to_string();
+            };
+            match ctx.modes.set_main(mode) {
+                Ok(()) => {
+                    apply_preset_now(ctx);
+                    format!(
+                        "mode = {} (default {}, controls derived from preset)",
+                        mode.id(),
+                        ctx.modes.default.id()
+                    )
+                }
+                Err(error) => error,
+            }
         }
     }
 }

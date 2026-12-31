@@ -15,9 +15,9 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 use bevy::window::{CursorGrabMode, CursorOptions};
 use ludifex_bevy::{
-    ConsoleContext, ControlMode, HelpTab, LockKind, LudifexCamera, LudifexCharacters,
-    LudifexConsole, LudifexInputCapture, LudifexPointerMode, LudifexRenderSettings, LudifexWorld,
-    SculptTool, execute_console_line, toggle_lock,
+    ConsoleContext, ControlMode, HelpTab, LudifexCamera, LudifexCharacters, LudifexConsole,
+    LudifexInputCapture, LudifexModes, LudifexPointerMode, LudifexRenderSettings, LudifexWorld,
+    MainMode, SculptTool, execute_console_line,
 };
 
 #[derive(Component)]
@@ -123,16 +123,14 @@ fn sync_render_settings(
 #[allow(clippy::too_many_arguments)]
 fn handle_ui_keys(
     mut keyboard: MessageReader<KeyboardInput>,
-    keys: Res<ButtonInput<KeyCode>>,
     mut console: ResMut<LudifexConsole>,
-    mut cursor: ResMut<CursorPreference>,
     mut camera: ResMut<LudifexCamera>,
     mut tool: ResMut<SculptTool>,
     mut render: ResMut<LudifexRenderSettings>,
     characters: Res<LudifexCharacters>,
-    build: Res<BuildState>,
     mut world: ResMut<LudifexWorld>,
     mut pointer: ResMut<LudifexPointerMode>,
+    mut modes: ResMut<LudifexModes>,
 ) {
     for event in keyboard.read() {
         if event.state != ButtonState::Pressed {
@@ -155,6 +153,7 @@ fn handle_ui_keys(
                         characters: &characters,
                         console: &mut console,
                         pointer: &mut pointer,
+                        modes: &mut modes,
                     };
                     execute_console_line(&mut ctx, &line);
                 }
@@ -201,26 +200,27 @@ fn handle_ui_keys(
             console.input.clear();
             console.help_open = false;
             console.revision = console.revision.wrapping_add(1);
-        } else if event.key_code == KeyCode::KeyF {
-            let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-            let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-            let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
-            let kind = if ctrl && shift {
-                LockKind::Flight
-            } else if ctrl {
-                LockKind::Character
-            } else if alt {
-                LockKind::Viewport
-            } else {
-                LockKind::View
-            };
-            let reply = match toggle_lock(kind, &mut camera, &characters, &mut console) {
-                Ok(reply) | Err(reply) => reply,
-            };
-            console.log(reply);
-            console.revision = console.revision.wrapping_add(1);
-        } else if event.key_code == KeyCode::Escape && build.mode == BuildMode::Idle {
-            cursor.locked = !cursor.locked;
+        } else if event.key_code == KeyCode::Escape {
+            let target = modes.default;
+            if modes.main != target && modes.set_main(target).is_ok() {
+                console.log(format!("mode = {}", target.id()));
+                console.revision = console.revision.wrapping_add(1);
+            }
+        } else if event.key_code == KeyCode::Tab {
+            let all = MainMode::ALL;
+            let start = all
+                .iter()
+                .position(|candidate| *candidate == modes.main)
+                .unwrap_or(0);
+            for step in 1..=all.len() {
+                let candidate = all[(start + step) % all.len()];
+                if modes.is_enabled(candidate) {
+                    let _ = modes.set_main(candidate);
+                    console.log(format!("mode = {}", candidate.id()));
+                    console.revision = console.revision.wrapping_add(1);
+                    break;
+                }
+            }
         }
     }
 }
@@ -551,6 +551,7 @@ fn run_command(
     characters: &LudifexCharacters,
     console: &mut LudifexConsole,
     pointer: &mut LudifexPointerMode,
+    modes: &mut LudifexModes,
     line: &str,
 ) {
     let mut ctx = ConsoleContext {
@@ -561,6 +562,7 @@ fn run_command(
         characters,
         console,
         pointer,
+        modes,
     };
     execute_console_line(&mut ctx, line);
 }
@@ -599,7 +601,8 @@ fn spawn_command_button(
                   mut render: ResMut<LudifexRenderSettings>,
                   characters: Res<LudifexCharacters>,
                   mut console: ResMut<LudifexConsole>,
-                  mut pointer: ResMut<LudifexPointerMode>| {
+                  mut pointer: ResMut<LudifexPointerMode>,
+                  mut modes: ResMut<LudifexModes>| {
                 run_command(
                     &mut world,
                     &mut camera,
@@ -608,6 +611,7 @@ fn spawn_command_button(
                     &characters,
                     &mut console,
                     &mut pointer,
+                    &mut modes,
                     command,
                 );
             },
@@ -794,7 +798,7 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
     spawn_tab_heading(
         parent,
         "Camera",
-        "F view · Alt+F viewport · Ctrl+F character · Ctrl+Shift+F flight/ground · wheel zoom (view lock blocks) · unlocked viewport: drag border to move, corner handles scale, top knob rotates · God toggles all",
+        "Locks are owned by the active operation mode; switch modes with 1-5 / `mode`. Wheel zoom (view lock blocks); unlocked viewport drags/scales/rotates.",
     );
     parent
         .spawn(Node {
@@ -809,36 +813,11 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
                 "control scheme",
                 format!("{:?}", camera.control),
                 &[
+                    ("Shoot", "mode shoot"),
                     ("RPG", "mode rpg"),
                     ("RTS", "mode rts"),
-                    ("God", "mode god"),
-                ],
-            );
-            spawn_config_row(
-                body,
-                "character lock",
-                format!("{}", camera.character_lock),
-                &[
-                    ("On", "camera character_lock on"),
-                    ("Off", "camera character_lock off"),
-                ],
-            );
-            spawn_config_row(
-                body,
-                "viewport lock",
-                format!("{}", camera.viewport_lock),
-                &[
-                    ("On", "camera viewport_lock on"),
-                    ("Off", "camera viewport_lock off"),
-                ],
-            );
-            spawn_config_row(
-                body,
-                "view lock",
-                format!("{}", camera.view_lock),
-                &[
-                    ("On", "camera view_lock on"),
-                    ("Off", "camera view_lock off"),
+                    ("Build", "mode build"),
+                    ("MOBA", "mode moba"),
                 ],
             );
             spawn_config_row(

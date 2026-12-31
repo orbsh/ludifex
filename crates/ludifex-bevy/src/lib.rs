@@ -20,10 +20,12 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 pub mod console;
+pub mod modes;
 pub use console::{
     ConsoleContext, HelpTab, LudifexConsole, LudifexInputCapture, LudifexPointerMode,
     LudifexRenderSettings, PointerMode, Selection, execute_console_line,
 };
+pub use modes::{AuxMode, LudifexModes, MainMode, ModePreset, apply_mode_preset};
 
 use avian3d::prelude::Collider;
 use bevy::asset::RenderAssetUsages;
@@ -1152,6 +1154,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<LudifexRenderSettings>()
             .init_resource::<LudifexInputCapture>()
             .init_resource::<LudifexPointerMode>()
+            .init_resource::<LudifexModes>()
             .init_resource::<HeightMapAssets>()
             .insert_resource(WorldTerrain(self.terrain))
             .init_resource::<ChunkStreamAssets>()
@@ -1168,6 +1171,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .add_systems(
                 Update,
                 (
+                    apply_mode_preset,
                     read_keyboard_mouse,
                     read_mouse_wheel,
                     select_sculpt_mode,
