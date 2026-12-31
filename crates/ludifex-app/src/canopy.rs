@@ -248,6 +248,11 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
 
 pub(crate) fn palette(season: CanopySeason, kind: VegetationKind) -> ([f32; 3], [f32; 3]) {
     match (season, kind) {
+        (CanopySeason::Spring, VegetationKind::Willow) => ([0.84, 0.88, 0.52], [0.34, 0.44, 0.28]),
+        (CanopySeason::Spring, VegetationKind::Broadleaf) => {
+            ([0.72, 0.82, 0.46], [0.26, 0.36, 0.22])
+        }
+        (CanopySeason::Spring, _) => ([0.48, 0.66, 0.40], [0.16, 0.28, 0.20]),
         (CanopySeason::Autumn, VegetationKind::Willow) => ([0.86, 0.72, 0.30], [0.42, 0.30, 0.10]),
         (CanopySeason::Autumn, VegetationKind::Broadleaf) => {
             ([0.84, 0.66, 0.20], [0.40, 0.26, 0.08])
@@ -303,7 +308,16 @@ pub(crate) fn generate_layout(seed: u64, kind: VegetationKind, scale: f32) -> Ca
     if kind == VegetationKind::Willow {
         return generate_sparse(seed, kind, scale);
     }
-    generate_voxel_shell(seed, kind, scale)
+    generate_voxel_shell(seed, kind, scale, true)
+}
+
+/// Coarse LOD using the same voxel-shell silhouette and one plank per exposed
+/// cube face instead of the 4/9 panel subdivision.
+pub(crate) fn generate_simple_layout(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
+    if kind == VegetationKind::Willow {
+        return generate_sparse(seed, kind, scale);
+    }
+    generate_voxel_shell(seed, kind, scale, false)
 }
 
 /// Sparse-leaf trees (palm-like): four elongated flat platforms only.
@@ -518,7 +532,12 @@ fn voxel_layers(seed: u64, kind: VegetationKind) -> Vec<CellSet> {
     layers
 }
 
-fn generate_voxel_shell(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
+fn generate_voxel_shell(
+    seed: u64,
+    kind: VegetationKind,
+    scale: f32,
+    detailed: bool,
+) -> CanopyLayout {
     let layers = voxel_layers(seed, kind);
     let base_y = snap((2.10 + 0.15 * (scale - 1.0)).clamp(1.80, 2.40));
     let mut pieces: Vec<CanopyPiece> = Vec::new();
@@ -561,13 +580,15 @@ fn generate_voxel_shell(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLa
                     .wrapping_add((ix as u64).wrapping_mul(17))
                     .wrapping_add((iz as u64).wrapping_mul(31))
                     .wrapping_add(normal_id as u64 * 7);
-                let grid = if rand_unit(seed, grid_seed, 1) > 0.5 {
+                let grid = if !detailed {
+                    1usize
+                } else if rand_unit(seed, grid_seed, 1) > 0.5 {
                     2usize
                 } else {
                     3usize
                 };
                 let panel_size = CUBE / grid as f32;
-                let keep_probability = 0.74;
+                let keep_probability = if detailed { 0.74 } else { 0.88 };
                 let face_key = 600u64
                     .wrapping_add(layer_index as u64 * 1009)
                     .wrapping_add((ix as u64).wrapping_mul(31))
@@ -590,14 +611,18 @@ fn generate_voxel_shell(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLa
                 for (pu, pv) in kept {
                     let u_offset = (pu as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
                     let v_offset = (pv as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
-                    let stagger = pick_step(
-                        seed,
-                        face_key,
-                        1000 + (pu * grid + pv) as u64,
-                        -0.30,
-                        0.15,
-                        5,
-                    );
+                    let stagger = if detailed {
+                        pick_step(
+                            seed,
+                            face_key,
+                            1000 + (pu * grid + pv) as u64,
+                            -0.30,
+                            0.15,
+                            5,
+                        )
+                    } else {
+                        0.0
+                    };
                     let panel_center = face_center + u * u_offset + v * v_offset + normal * stagger;
                     let panel_half_uv = panel_size * 0.42;
                     let piece = if normal_id == 2 || normal_id == 3 {

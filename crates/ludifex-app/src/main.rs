@@ -41,7 +41,7 @@ use bevy::window::WindowPlugin;
 use ludifex_bevy::{
     CanopyPlatform, CharacterInfo, ChunkVisibility, CollisionBox, CollisionCylinder, CollisionRing,
     LudifexCharacters, LudifexConsole, LudifexModes, LudifexObstacles, LudifexPlayer,
-    LudifexPlugin, LudifexWorld, MainMode, MoveAction, PlayerLocomotion,
+    LudifexPlugin, LudifexWorld, MainMode, MoveAction, PlayerLocomotion, StreamedTerrainChunk,
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
@@ -141,6 +141,7 @@ fn main() {
     let asset_root = format!("{}/../../assets", env!("CARGO_MANIFEST_DIR"));
     App::new()
         .insert_resource(DevSeed(seed))
+        .init_resource::<AppliedSeasonGround>()
         .add_plugins(
             DefaultPlugins
                 .set(WindowPlugin {
@@ -174,6 +175,7 @@ fn main() {
             nameplate::LudifexNameplatePlugin,
         ))
         .add_systems(Startup, setup_scene)
+        .add_systems(Update, apply_season_ground)
         .add_systems(
             PostUpdate,
             (
@@ -267,6 +269,20 @@ fn setup_scene(
         scale: 1.0,
         rotation: 0.35,
     });
+    // A few grass clumps around the protagonist / spawn point.
+    for index in 0..12u64 {
+        let angle = std::f32::consts::TAU * index as f32 / 12.0
+            + (lowpoly::rand_unit(seed.0, index, 11) - 0.5) * 0.45;
+        let radius = 1.4 + 2.4 * lowpoly::rand_unit(seed.0, index, 12);
+        let x = spawn_x + angle.cos() * radius;
+        let z = spawn_z + angle.sin() * radius;
+        vegetation.push(VegetationInstance {
+            kind: VegetationKind::GrassTuft,
+            position: [x, map.height_at(x, z), z],
+            scale: 0.85 + 0.35 * lowpoly::rand_unit(seed.0, index, 13),
+            rotation: lowpoly::rand_unit(seed.0, index, 14) * std::f32::consts::TAU,
+        });
+    }
     let face_center = |x: f32, z: f32| -> f32 {
         let dx = center_x - x;
         let dz = center_z - z;
@@ -431,21 +447,23 @@ fn setup_scene(
         let dz = instance.position[2] - center_z;
         let detailed = dx * dx + dz * dz <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS;
         let layout = if detailed {
-            let layout = canopy::generate_layout(
+            canopy::generate_layout(
                 canopy::seed_for(instance.position, seed.0),
                 instance.kind,
                 instance.scale,
-            );
+            )
+        } else {
+            canopy::generate_simple_layout(
+                canopy::seed_for(instance.position, seed.0),
+                instance.kind,
+                instance.scale,
+            )
+        };
+        if detailed {
             obstacles.canopy_platforms.extend(layout.platforms(origin));
             obstacles.canopy_boards.extend(layout.boards(origin));
-            Some(layout)
-        } else {
-            None
-        };
-        let trunk_top = layout
-            .as_ref()
-            .map(|l| l.trunk_top)
-            .unwrap_or_else(|| fallback_trunk_height(instance.kind, instance.scale));
+        }
+        let trunk_top = layout.trunk_top;
         let trunk_width = (base_radius * 2.0 * instance.scale).max(0.28);
         obstacles.static_boxes.push(CollisionBox {
             center: [instance.position[0], instance.position[2]],
@@ -454,7 +472,7 @@ fn setup_scene(
             bottom: instance.position[1],
             top: origin.y + trunk_top,
         });
-        canopy_layouts.push(layout);
+        canopy_layouts.push(Some(layout));
     }
     commands.insert_resource(obstacles);
 
@@ -563,6 +581,9 @@ fn setup_scene(
     let fern_mat = mat(&mut materials, 0.19, 0.47, 0.25);
     let flower_mat = mat(&mut materials, 0.86, 0.72, 0.30);
     let grass_mat = mat(&mut materials, 0.34, 0.60, 0.25);
+    commands.insert_resource(SeasonGroundMaterials {
+        grass: grass_mat.clone(),
+    });
     let kinds = [
         VegetationKind::Reed,
         VegetationKind::Willow,
@@ -638,7 +659,9 @@ fn setup_scene(
             VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
         );
         if is_tree {
-            let layout = canopy_layouts.get(index).cloned().flatten();
+            let Some(layout) = canopy_layouts.get(index).cloned().flatten() else {
+                continue;
+            };
             let origin = Vec3::new(
                 instance.position[0],
                 instance.position[1] + 0.02,
@@ -652,10 +675,7 @@ fn setup_scene(
             } * 2.0
                 * instance.scale;
             let trunk_width = trunk_width.max(0.28);
-            let trunk_top = layout
-                .as_ref()
-                .map(|l| l.trunk_top)
-                .unwrap_or_else(|| fallback_trunk_height(instance.kind, instance.scale));
+            let trunk_top = layout.trunk_top;
             commands.spawn((
                 Mesh3d(unit_trunk_mesh.clone()),
                 MeshMaterial3d(bark_mat.clone()),
@@ -665,22 +685,14 @@ fn setup_scene(
                     trunk_width,
                 )),
             ));
-            if let Some(layout) = layout {
-                canopy::spawn_canopy(
-                    &mut commands,
-                    &mut meshes,
-                    &canopy_materials,
-                    layout,
-                    origin,
-                    *season,
-                );
-            } else {
-                commands.spawn((
-                    Mesh3d(asset.crown.clone()),
-                    MeshMaterial3d(asset.crown_material.clone()),
-                    transform,
-                ));
-            }
+            canopy::spawn_canopy(
+                &mut commands,
+                &mut meshes,
+                &canopy_materials,
+                layout,
+                origin,
+                *season,
+            );
             continue;
         }
         if let Some((trunk_mesh, trunk_material)) = &asset.trunk {
@@ -938,14 +950,49 @@ fn build_fence_ring(map: &HeightMap, center: [f32; 2], radius: f32, posts: usize
 
 const DETAILED_CANOPY_RADIUS: f32 = 20.0;
 
-fn fallback_trunk_height(kind: VegetationKind, scale: f32) -> f32 {
-    let base = match kind {
-        VegetationKind::Willow => 2.2,
-        VegetationKind::Broadleaf => 2.55,
-        VegetationKind::Conifer => 2.0,
-        _ => 1.5,
-    };
-    base * scale
+#[derive(Resource)]
+struct SeasonGroundMaterials {
+    grass: Handle<StandardMaterial>,
+}
+
+#[derive(Resource, Default)]
+struct AppliedSeasonGround(Option<canopy::CanopySeason>);
+
+fn season_ground_palette(season: canopy::CanopySeason) -> ([f32; 3], [f32; 3]) {
+    match season {
+        canopy::CanopySeason::Spring => ([0.90, 0.98, 0.86], [0.40, 0.68, 0.28]),
+        canopy::CanopySeason::Summer => ([1.0, 1.0, 1.0], [0.34, 0.60, 0.25]),
+        canopy::CanopySeason::Autumn => ([0.94, 0.82, 0.62], [0.66, 0.54, 0.24]),
+        canopy::CanopySeason::Winter => ([0.88, 0.93, 1.0], [0.55, 0.52, 0.40]),
+    }
+}
+
+fn apply_season_ground(
+    season: Res<canopy::CanopySeason>,
+    ground: Option<Res<SeasonGroundMaterials>>,
+    mut applied: ResMut<AppliedSeasonGround>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    terrain: Query<&MeshMaterial3d<StandardMaterial>, With<StreamedTerrainChunk>>,
+) {
+    let has_terrain = terrain.iter().next().is_some();
+    let season_changed = applied.0 != Some(*season);
+    if !season_changed && has_terrain {
+        return;
+    }
+    let (ground_tint, grass_color) = season_ground_palette(*season);
+    for material in &terrain {
+        if let Some(mut material) = materials.get_mut(&material.0) {
+            material.base_color = Color::srgb(ground_tint[0], ground_tint[1], ground_tint[2]);
+        }
+    }
+    if let Some(ground) = ground
+        && let Some(mut material) = materials.get_mut(&ground.grass)
+    {
+        material.base_color = Color::srgb(grass_color[0], grass_color[1], grass_color[2]);
+    }
+    if has_terrain {
+        applied.0 = Some(*season);
+    }
 }
 
 /// The protagonist loads the rigged CC0 glTF mannequin; companions use the
