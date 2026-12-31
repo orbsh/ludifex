@@ -659,6 +659,7 @@ mod tests {
                     lit_floor_mesh: Handle::default(),
                     shadow_floor_mesh: Handle::default(),
                     outline_child: child,
+                    outline_floor_child: child,
                     shadow_child: child,
                     lit_child: child,
                     lit_floor_child: child,

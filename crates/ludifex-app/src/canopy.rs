@@ -91,6 +91,43 @@ impl CanopySeason {
     }
 }
 
+/// World weather state; default is snow (winter appearance). Horizontal
+/// winter floor boards stay snow-white in snow, but become outline-only when
+/// winter weather is clear or rain.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(crate) enum Weather {
+    Clear,
+    Rain,
+    #[default]
+    Snow,
+}
+
+impl Weather {
+    pub(crate) fn from_env() -> Self {
+        std::env::var("LUDIFEX_WEATHER")
+            .ok()
+            .and_then(|value| Self::parse(&value))
+            .unwrap_or(Self::Snow)
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "clear" | "sunny" | "sun" | "晴" => Some(Self::Clear),
+            "rain" | "rainy" | "雨" => Some(Self::Rain),
+            "snow" | "snowy" | "雪" => Some(Self::Snow),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::Rain => "rain",
+            Self::Snow => "snow",
+        }
+    }
+}
+
 /// Periodic sunlight check bookkeeping (once per ten game minutes).
 #[derive(Resource, Debug)]
 pub(crate) struct CanopyRuntime {
@@ -194,6 +231,7 @@ pub(crate) struct CanopyMeshes {
     pub lit_floor: BevyMesh,
     pub shadow_floor: BevyMesh,
     pub outline: BevyMesh,
+    pub outline_floor: BevyMesh,
     pub edges: BevyMesh,
 }
 
@@ -205,6 +243,7 @@ pub(crate) struct CanopyVisual {
     pub lit_floor_mesh: Handle<BevyMesh>,
     pub shadow_floor_mesh: Handle<BevyMesh>,
     pub outline_child: Entity,
+    pub outline_floor_child: Entity,
     pub shadow_child: Entity,
     pub lit_child: Entity,
     pub lit_floor_child: Entity,
@@ -1692,6 +1731,7 @@ impl CanopyLayout {
         let mut lit_floor = FlatMesh::default();
         let mut shadow_floor = FlatMesh::default();
         let mut outline = FlatMesh::default();
+        let mut outline_floor = FlatMesh::default();
         let mut edge_lines: Vec<[f32; 3]> = Vec::new();
         for piece in &self.pieces {
             let center = Vec3::from_array(piece.center);
@@ -1713,13 +1753,23 @@ impl CanopyLayout {
                 push_box_faces(&mut lit, &mut shadow, center, half, sun);
             }
             let margin = OUTLINE_MARGIN.min(half.min_element() * 0.5);
-            push_box_faces(
-                &mut FlatMesh::default(),
-                &mut outline,
-                center,
-                half + Vec3::splat(margin),
-                Vec3::ZERO,
-            );
+            if is_floor {
+                push_box_faces(
+                    &mut FlatMesh::default(),
+                    &mut outline_floor,
+                    center,
+                    half + Vec3::splat(margin),
+                    Vec3::ZERO,
+                );
+            } else {
+                push_box_faces(
+                    &mut FlatMesh::default(),
+                    &mut outline,
+                    center,
+                    half + Vec3::splat(margin),
+                    Vec3::ZERO,
+                );
+            }
             push_box_edge_lines(&mut edge_lines, center, half);
         }
         CanopyMeshes {
@@ -1728,6 +1778,7 @@ impl CanopyLayout {
             lit_floor: lit_floor.into_bevy(),
             shadow_floor: shadow_floor.into_bevy(),
             outline: outline.into_bevy(),
+            outline_floor: outline_floor.into_bevy(),
             edges: edge_lines_mesh(&edge_lines),
         }
     }
@@ -1946,6 +1997,7 @@ impl Plugin for LudifexCanopyPlugin {
         app.init_resource::<CanopySun>()
             .init_resource::<CanopyRuntime>()
             .insert_resource(CanopySeason::from_env())
+            .insert_resource(Weather::from_env())
             .add_systems(Update, (check_canopy_sunlight, apply_canopy_season));
     }
 }
@@ -2033,6 +2085,7 @@ pub(crate) fn spawn_canopy(
     layout: CanopyLayout,
     origin: Vec3,
     season: CanopySeason,
+    weather: Weather,
 ) -> Entity {
     let sun = CanopySun::default().normalized();
     let built = layout.build_meshes(sun);
@@ -2057,6 +2110,7 @@ pub(crate) fn spawn_canopy(
     let lit_floor_empty = empty(&built.lit_floor);
     let shadow_floor_empty = empty(&built.shadow_floor);
     let outline_empty = empty(&built.outline);
+    let outline_floor_empty = empty(&built.outline_floor);
     let edges_empty = empty(&built.edges);
     let lit_mesh = if lit_empty {
         Handle::default()
@@ -2083,6 +2137,11 @@ pub(crate) fn spawn_canopy(
     } else {
         meshes.add(built.outline)
     };
+    let outline_floor_mesh = if outline_floor_empty {
+        Handle::default()
+    } else {
+        meshes.add(built.outline_floor)
+    };
     let edges_mesh = if edges_empty {
         Handle::default()
     } else {
@@ -2098,19 +2157,27 @@ pub(crate) fn spawn_canopy(
         .get(&(season, layout.kind))
         .cloned()
         .unwrap_or_else(|| materials.outline.clone());
-    // Winter leafless non-conifers: leaf faces/hull are hidden and only
-    // border edge lines remain, but horizontal floor boards stay visible and
-    // opaque in every season. Pines stay fully rendered green.
-    let leafless = season == CanopySeason::Winter && layout.kind != VegetationKind::Conifer;
-    let hide_surface = if leafless {
+    // Winter leafless non-conifers: vertical leaf faces are hidden and their
+    // outline hull is shown instead (contour, not wireframe edges). Horizontal
+    // floor boards: snow keeps them snow-white and opaque; clear/rain winter
+    // turns them into outlines too. Pines stay fully rendered green.
+    let winter = season == CanopySeason::Winter;
+    let leafless = winter && layout.kind != VegetationKind::Conifer;
+    let leaf_visible = if leafless {
         Visibility::Hidden
     } else {
         Visibility::Inherited
     };
-    let show_edges = if leafless {
-        Visibility::Inherited
-    } else {
+    let floor_snow = winter && weather == Weather::Snow;
+    let floor_visible = if winter && !floor_snow {
         Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    let floor_outline_visible = if winter && floor_snow {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
     };
     let root = commands
         .spawn((
@@ -2138,48 +2205,56 @@ pub(crate) fn spawn_canopy(
     };
     let outline_child = spawn_child(
         commands,
-        outline_mesh,
+        outline_mesh.clone(),
         outline_empty,
         materials.outline.clone(),
-        hide_surface,
+        Visibility::Inherited,
+    );
+    let outline_floor_child = spawn_child(
+        commands,
+        outline_floor_mesh.clone(),
+        outline_floor_empty,
+        materials.outline.clone(),
+        floor_outline_visible,
     );
     let shadow_child = spawn_child(
         commands,
         shadow_mesh.clone(),
         shadow_empty,
         shadow_material.clone(),
-        hide_surface,
+        leaf_visible,
     );
     let lit_child = spawn_child(
         commands,
         lit_mesh.clone(),
         lit_empty,
         lit_material.clone(),
-        hide_surface,
+        leaf_visible,
     );
     let shadow_floor_child = spawn_child(
         commands,
         shadow_floor_mesh.clone(),
         shadow_floor_empty,
         shadow_material.clone(),
-        Visibility::Inherited,
+        floor_visible,
     );
     let lit_floor_child = spawn_child(
         commands,
         lit_floor_mesh.clone(),
         lit_floor_empty,
         lit_material,
-        Visibility::Inherited,
+        floor_visible,
     );
     let edges_child = spawn_child(
         commands,
         edges_mesh,
         edges_empty,
         materials.edges.clone(),
-        show_edges,
+        Visibility::Hidden,
     );
     commands.entity(root).add_children(&[
         outline_child,
+        outline_floor_child,
         shadow_child,
         lit_child,
         lit_floor_child,
@@ -2193,6 +2268,7 @@ pub(crate) fn spawn_canopy(
         lit_floor_mesh,
         shadow_floor_mesh,
         outline_child,
+        outline_floor_child,
         shadow_child,
         lit_child,
         lit_floor_child,
@@ -2204,40 +2280,56 @@ pub(crate) fn spawn_canopy(
 
 fn apply_canopy_season(
     season: Res<CanopySeason>,
+    weather: Res<Weather>,
     materials: Option<Res<CanopyMaterials>>,
     visuals: Query<&CanopyVisual>,
     mut nodes: Query<(&mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
-    if !season.is_changed() {
+    if !season.is_changed() && !weather.is_changed() {
         return;
     }
     let Some(materials) = materials else {
         return;
     };
+    let winter = *season == CanopySeason::Winter;
+    let floor_snow = winter && *weather == Weather::Snow;
     for visual in &visuals {
-        let leafless =
-            *season == CanopySeason::Winter && visual.layout.kind != VegetationKind::Conifer;
-        let surface_visibility = if leafless {
+        let leafless = winter && visual.layout.kind != VegetationKind::Conifer;
+        let leaf_visibility = if leafless {
             Visibility::Hidden
         } else {
             Visibility::Inherited
         };
-        let edges_visibility = if leafless {
-            Visibility::Inherited
-        } else {
+        let floor_visibility = if winter && !floor_snow {
             Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        let floor_outline_visibility = if winter && floor_snow {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
         };
         if let Ok((mut visibility, _)) = nodes.get_mut(visual.edges_child) {
-            *visibility = edges_visibility;
+            *visibility = Visibility::Hidden;
+        }
+        if let Ok((mut visibility, _)) = nodes.get_mut(visual.outline_child) {
+            *visibility = Visibility::Inherited;
+        }
+        if let Ok((mut visibility, _)) = nodes.get_mut(visual.outline_floor_child) {
+            *visibility = floor_outline_visibility;
         }
         for child in [visual.outline_child, visual.shadow_child, visual.lit_child] {
+            if child == visual.outline_child {
+                continue;
+            }
             if let Ok((mut visibility, _)) = nodes.get_mut(child) {
-                *visibility = surface_visibility;
+                *visibility = leaf_visibility;
             }
         }
         for child in [visual.lit_floor_child, visual.shadow_floor_child] {
             if let Ok((mut visibility, _)) = nodes.get_mut(child) {
-                *visibility = Visibility::Inherited;
+                *visibility = floor_visibility;
             }
         }
         let lit_material = materials.lit.get(&(*season, visual.layout.kind)).cloned();
@@ -2257,7 +2349,6 @@ fn apply_canopy_season(
                 mesh_material.0 = material.clone();
             }
         }
-        // Horizontal floors stay opaque and visible even in winter.
         if let Some(material) = &lit_material
             && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.lit_floor_child)
         {
@@ -2588,11 +2679,30 @@ mod tests {
                 .attribute(BevyMesh::ATTRIBUTE_POSITION)
                 .is_some()
         );
+        assert!(
+            a.outline_floor
+                .attribute(BevyMesh::ATTRIBUTE_POSITION)
+                .is_some(),
+            "floor boards have their own outline mesh for winter clear weather"
+        );
         assert!(a.edges.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
         assert!(b.lit.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
         assert!(a.outline.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some());
         assert!(!layout.platforms(Vec3::ZERO).is_empty());
         assert!(layout.boards(Vec3::ZERO).is_empty());
+    }
+
+    #[test]
+    fn weather_defaults_to_snow_and_parses_console_tokens() {
+        assert_eq!(Weather::default(), Weather::Snow);
+        assert_eq!(Weather::parse("clear"), Some(Weather::Clear));
+        assert_eq!(Weather::parse("sunny"), Some(Weather::Clear));
+        assert_eq!(Weather::parse("rain"), Some(Weather::Rain));
+        assert_eq!(Weather::parse("snow"), Some(Weather::Snow));
+        assert_eq!(Weather::parse("晴"), Some(Weather::Clear));
+        assert_eq!(Weather::parse("雨"), Some(Weather::Rain));
+        assert_eq!(Weather::parse("雪"), Some(Weather::Snow));
+        assert_eq!(Weather::parse("hail"), None);
     }
 
     #[test]

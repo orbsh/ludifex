@@ -81,9 +81,11 @@ and large random holes can drop a walker to a lower tier.
    the sun. Canopy materials are unlit and the shadow palette is only slightly
    darker than the lit palette (about 86–88%) instead of going black. Spring is
    lighter green, summer green, autumn yellow. In winter non-conifer plants are
-   leafless: leaf faces and outline-hull meshes are hidden (pure transparent)
-   and only the dark border edge lines remain, while horizontal floor boards
-   stay visible as opaque platforms; pines stay evergreen green all year. The same winter rule applies to all understory plants because every
+   leafless: vertical leaf faces are hidden and the leaf outline hull is shown
+   (contour, not wireframe edge lines); horizontal floor boards keep their
+   white opaque surface in default snow weather, while clear/rain winter turns
+   horizontal floor boards into outline hulls too; pines stay evergreen green
+   all year. The same winter rule applies to all understory plants because every
    map plant now uses the block layout and the same material system. Ground
    receives the same seasonal tint. Console `set season 1|2|3|4` switches it.
 6. **Overlap is not resolved.** Canopies are drawn as generated and may
@@ -104,16 +106,23 @@ and large random holes can drop a walker to a lower tier.
    cached clones for character/animal materials). This affects presentation
    only, never collision or world state, and restores opacity when the sight
    line clears.
-10. **Horizontal floor boards are opaque.** In every season (including
-    winter), canopy horizontal floor boards live in separate mesh/material
-    child entities using opaque material (`AlphaMode::Opaque`, alpha 1), and
-    remain visible when winter hides leaf faces and outline hulls. A player
-    deep inside a tree cannot look down through the floor at players below,
-    avoiding a one-sided fight where the lower player is only hit without a way
-    to strike back; from inside, the sequence of opaque platforms reads
-    clearly. Camera line-of-sight fade applies only to leaf faces, outline hull
-    and border edges, never to horizontal floor boards, so board opacity does
-    not change with camera position.
+10. **Horizontal floor boards are opaque.** Canopy horizontal floor boards
+    live in separate mesh/material child entities; whenever their surface is
+    rendered it uses opaque material (`AlphaMode::Opaque`, alpha 1) and is
+    unaffected by camera line-of-sight fade. In winter snow (default) they keep
+    their white opaque surface; in winter clear/rain they are rendered as a
+    separate outline hull instead (no opaque surface), so a clear winter has no
+    snow-covered white boards. A player deep inside a tree cannot look down
+    through the floor at players below, avoiding a one-sided fight where the
+    lower player is only hit without a way to strike back; from inside, the
+    sequence of opaque platforms reads clearly.
+11. **Weather.** A `Weather` resource has `Clear`, `Rain` and `Snow`, defaulting
+    to `Snow` (overridable with `LUDIFEX_WEATHER`). The console command
+    `weather clear|rain|snow` (also `set weather ...`, with `晴`/`雨`/`雪`
+    aliases) switches it. Weather combines with season for winter appearance:
+    winter snow keeps white opaque horizontal boards; winter clear or rain
+    renders horizontal boards as outline hulls; vertical leaves always render
+    their outline hull in winter regardless of weather.
 
 ## Why not
 
@@ -163,7 +172,7 @@ and large random holes can drop a walker to a lower tier.
   horizontal floors on both detailed and far layouts, clustered big holes that
   always leave part of the layer solid, BSP size/aspect bounds, one-foot
   vertical edge clearance, doubled default gap and opaque floor materials
-  (app 49 tests, bevy plugin 35).
+  (app 50 tests, bevy plugin 35).
 - ADR-0026 remains the platform-mechanics ruling (one-way support,
   non-colliding vertical boards); this ADR is the consolidated tree-design
   ruling and takes precedence where they overlap.

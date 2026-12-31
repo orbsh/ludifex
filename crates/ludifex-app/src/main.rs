@@ -218,6 +218,7 @@ fn setup_scene(
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
     mut modes: ResMut<LudifexModes>,
     season: Res<canopy::CanopySeason>,
+    weather: Res<canopy::Weather>,
 ) {
     if let Ok(name) = std::env::var("LUDIFEX_START_MODE")
         && let Some(mode) = MainMode::parse(&name)
@@ -704,6 +705,7 @@ fn setup_scene(
             layout,
             origin,
             *season,
+            *weather,
         );
         if let Some(tree_index) = tree_index {
             commands

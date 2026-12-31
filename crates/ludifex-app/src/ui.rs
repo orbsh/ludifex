@@ -135,6 +135,7 @@ fn handle_ui_keys(
     mut pointer: ResMut<LudifexPointerMode>,
     mut modes: ResMut<LudifexModes>,
     mut season: ResMut<crate::canopy::CanopySeason>,
+    mut weather: ResMut<crate::canopy::Weather>,
     mut trees: ResMut<crate::tree_lifecycle::TreeRequests>,
     anchor: Res<crate::ProtagonistAnchor>,
 ) {
@@ -152,6 +153,9 @@ fn handle_ui_keys(
                 KeyCode::Enter | KeyCode::NumpadEnter => {
                     let line = std::mem::take(&mut console.input);
                     if handle_set_season(&line, &mut season, &mut console) {
+                        continue;
+                    }
+                    if handle_weather(&line, &mut weather, &mut console) {
                         continue;
                     }
                     if handle_tree_command(&line, &mut trees, anchor.0, &mut console) {
@@ -564,11 +568,15 @@ fn run_command(
     pointer: &mut LudifexPointerMode,
     modes: &mut LudifexModes,
     season: &mut crate::canopy::CanopySeason,
+    weather: &mut crate::canopy::Weather,
     trees: &mut crate::tree_lifecycle::TreeRequests,
     anchor: Vec3,
     line: &str,
 ) {
     if handle_set_season(line, season, console) {
+        return;
+    }
+    if handle_weather(line, weather, console) {
         return;
     }
     if handle_tree_command(line, trees, anchor, console) {
@@ -662,6 +670,35 @@ fn handle_set_season(
     true
 }
 
+fn handle_weather(
+    line: &str,
+    weather: &mut crate::canopy::Weather,
+    console: &mut LudifexConsole,
+) -> bool {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    let token = if parts.first() == Some(&"weather") {
+        parts.get(1).copied()
+    } else if parts.first() == Some(&"set") && parts.get(1) == Some(&"weather") {
+        parts.get(2).copied()
+    } else {
+        return false;
+    };
+    let reply = if let Some(value) = token.and_then(crate::canopy::Weather::parse) {
+        *weather = value;
+        format!("weather = {} ({})", value.name(), value.name())
+    } else {
+        "usage: weather clear|rain|snow (or set weather clear|rain|snow)".to_string()
+    };
+    console.output.push(format!("> {}", line.trim()));
+    console.output.push(reply);
+    if console.output.len() > 120 {
+        let drop = console.output.len() - 120;
+        console.output.drain(0..drop);
+    }
+    console.revision = console.revision.wrapping_add(1);
+    true
+}
+
 fn spawn_command_button(
     parent: &mut ChildSpawnerCommands,
     label: &'static str,
@@ -699,6 +736,7 @@ fn spawn_command_button(
                   mut pointer: ResMut<LudifexPointerMode>,
                   mut modes: ResMut<LudifexModes>,
                   mut season: ResMut<crate::canopy::CanopySeason>,
+                  mut weather: ResMut<crate::canopy::Weather>,
                   mut trees: ResMut<crate::tree_lifecycle::TreeRequests>,
                   anchor: Res<crate::ProtagonistAnchor>| {
                 run_command(
@@ -711,6 +749,7 @@ fn spawn_command_button(
                     &mut pointer,
                     &mut modes,
                     &mut season,
+                    &mut weather,
                     &mut trees,
                     anchor.0,
                     command,
