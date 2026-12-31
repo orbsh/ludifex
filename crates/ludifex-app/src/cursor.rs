@@ -23,10 +23,10 @@ const LINE_THICKNESS: f32 = 1.8;
 /// Self-drawn pointer image (`assets/ui/cursor-ss.png`): the Grab3D reference
 /// was the arrow/plane, horizontally flipped so its tip points upper-left.
 const POINTER_IMAGE_PATH: &str = "ui/cursor-ss.png";
-const POINTER_IMAGE_WIDTH: f32 = 40.0;
-const POINTER_IMAGE_HEIGHT: f32 = 37.0;
+const POINTER_IMAGE_WIDTH: f32 = 44.0;
+const POINTER_IMAGE_HEIGHT: f32 = 41.0;
 /// Hotspot (tip) inside the cursor image, in logical pixels.
-const POINTER_HOTSPOT: Vec2 = Vec2::new(1.0, 1.0);
+const POINTER_HOTSPOT: Vec2 = Vec2::new(2.6, 2.6);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PointerShape {

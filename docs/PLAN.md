@@ -590,6 +590,7 @@ Commit: `feat(assets): god-only asset management mode with amiibo drop cursor`.
 - Vegetation.
 - UI unification (context virtual keyboard already landed in Phase 31).
 - Asset management.
+- Build stage model refactor (decision recorded 2026-12-31, not started): open-ended extension — `trait BuildKind` + registry at the build-kind boundary, with each kind's stages as enum variants (no cross-stage visual leakage, each stage carries only its own data/rendering). Wait until remaining questions are discussed before starting.
 
 ## Numbers to capture (no optimisation before these exist)
 
