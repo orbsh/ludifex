@@ -3,16 +3,20 @@
 //! Double-random algorithm:
 //! 1. A coarse silhouette is stacked from 6-foot cubes in connected random
 //!    layers (species differ mainly in layer count).
-//! 2. Every exposed cube face is split into 4 or 9 sub-panels, some omitted,
-//!    with gaps and random normal-direction stagger. Horizontal panels are
-//!    one-way platforms (pass upward, solid from above); vertical panels are
-//!    passable in all directions and only occlude sight.
+//! 2. Every exposed cube face is cut into non-uniform BSP sub-panels with
+//!    bounded visible size and aspect ratio, gaps (default 0.20 m, tunable
+//!    with `LUDIFEX_CANOPY_LEAF_GAP`), random normal stagger and 20%
+//!    cross-cell merging; 12–14% of small pieces are omitted. Horizontal
+//!    panels are opaque one-way platforms (pass upward, solid from above);
+//!    vertical panels are passable in all directions and only occlude sight,
+//!    and leave at least one foot (tunable `LUDIFEX_CANOPY_TIER_CLEARANCE`)
+//!    above and below the tier floor planes.
 //!
 //! Sunlight only changes face colours (lit / shadow), not passability and not
 //! the collision shape. Sun direction is checked every ten game minutes for a
-//! future moving sun. Seasons: autumn is yellow; winter renders only the plank
-//! edges. Later trees cancel overlapping pieces generated earlier (time order,
-//! no global consistency required).
+//! future moving sun. Seasons: autumn is yellow; winter hides all faces/hulls
+//! of non-conifers and shows only border edges. Later trees cancel overlapping
+//! pieces generated earlier (time order, no global consistency required).
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Mesh as BevyMesh, PrimitiveTopology, VertexAttributeValues};
@@ -21,6 +25,7 @@ use bevy::render::render_resource::Face;
 use ludifex_bevy::{CanopyBoard, CanopyPlatform};
 use ludifex_world::VegetationKind;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 use crate::grass::GrassCluster;
 use crate::lowpoly::{FlatMesh, rand_signed, rand_unit};
@@ -329,9 +334,8 @@ pub(crate) fn palette(season: CanopySeason, kind: VegetationKind) -> ([f32; 3], 
         return (lit, [lit[0] * 0.86, lit[1] * 0.88, lit[2] * 0.86]);
     }
     if season == CanopySeason::Winter {
-        // Leafless: faces are clear-white translucent planes; overlapping
-        // layers accumulate into a white haze while the normal dark outline
-        // hull keeps its usual thickness.
+        // Leafless: faces and hull are hidden at render time; only border
+        // edge lines remain. Winter palette is kept for any leftover samples.
         let lit = [0.98, 0.99, 1.0];
         let shadow = [0.86, 0.90, 0.96];
         return (lit, shadow);
@@ -626,14 +630,64 @@ fn conifer_layers() -> Vec<CellSet> {
     layers
 }
 
-const LEAF_GAP_HALF: f32 = 0.05;
+/// Default edge-to-edge gap between leaf boards (meters). The previous gap
+/// was 0.10 m; it is doubled here and can be overridden with
+/// `LUDIFEX_CANOPY_LEAF_GAP`.
+const DEFAULT_LEAF_GAP: f32 = 0.20;
+/// Default vertical clearance between vertical leaf boards and the horizontal
+/// tier floor boards, ~1 foot (0.30 m). Override with
+/// `LUDIFEX_CANOPY_TIER_CLEARANCE`.
+const DEFAULT_TIER_CLEARANCE: f32 = 0.30;
 /// Non-uniform BSP split ratios (asymmetric Mondrian-like rectangles).
 const BSP_RATIOS: [f32; 4] = [0.33, 0.40, 0.60, 0.67];
 /// Upper bound on sub-panels produced from one face / merged floor region.
-const BSP_MAX_PIECES: usize = 6;
-/// Minimum region dimension before BSP stops cutting (after gap inset the
-/// smallest board is ~0.14 m wide).
-const BSP_MIN_DIM: f32 = 0.24;
+const BSP_MAX_PIECES: usize = 12;
+/// Smallest visible board side after gap inset; BSP never creates a region
+/// whose remaining board would be narrower than this.
+const MIN_VISIBLE_DIM: f32 = 0.22;
+/// No visible leaf board may stay larger than this in either direction;
+/// oversized regions keep splitting even after the random cut count is met.
+const BSP_MAX_PANEL_DIM: f32 = 1.05;
+/// Ordinary trees may not keep long narrow strips; elongated regions are
+/// cut across their long axis until the visible aspect ratio drops below
+/// this bound.
+const BSP_MAX_ASPECT: f32 = 1.60;
+
+fn env_f32(name: &str, default: f32) -> f32 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .unwrap_or(default)
+}
+
+/// Full edge-to-edge leaf-board gap; tunable via `LUDIFEX_CANOPY_LEAF_GAP`.
+pub(crate) fn leaf_gap() -> f32 {
+    static VALUE: OnceLock<f32> = OnceLock::new();
+    *VALUE.get_or_init(|| env_f32("LUDIFEX_CANOPY_LEAF_GAP", DEFAULT_LEAF_GAP).min(0.60))
+}
+
+fn leaf_gap_half() -> f32 {
+    leaf_gap() * 0.5
+}
+
+/// Vertical gap between vertical leaf boards and tier floor boards; tunable
+/// via `LUDIFEX_CANOPY_TIER_CLEARANCE` (default one foot / 0.30 m).
+pub(crate) fn tier_clearance() -> f32 {
+    static VALUE: OnceLock<f32> = OnceLock::new();
+    *VALUE.get_or_init(|| {
+        env_f32("LUDIFEX_CANOPY_TIER_CLEARANCE", DEFAULT_TIER_CLEARANCE).clamp(0.0, CUBE * 0.35)
+    })
+}
+
+/// Vertical extent of a vertical leaf-board region inside one cube layer:
+/// the region itself is inset so that after the edge-gap inset the visible
+/// board leaves `tier_clearance()` above and below to the floor planes.
+fn vertical_leaf_span() -> f32 {
+    let clearance = tier_clearance();
+    let gap_half = leaf_gap_half();
+    (CUBE - 2.0 * (clearance - gap_half).max(0.0)).clamp(CUBE * 0.35, CUBE)
+}
 /// Chance that two adjacent cells on the same plane merge into one wider
 /// region before BSP cutting.
 const CROSS_CELL_MERGE_CHANCE: f32 = 0.20;
@@ -667,14 +721,7 @@ impl PanelRect {
 /// Asymmetric recursive BSP cut of a rectangular leaf face. Each cut picks
 /// one of the non-half ratios {0.33,0.40,0.60,0.67}, stops on area/size
 /// limits and caps at `BSP_MAX_PIECES`; no regular N×N grid is used.
-fn bsp_rects(
-    seed: u64,
-    key: u64,
-    width_u: f32,
-    width_v: f32,
-    detailed: bool,
-    prefer_tangent_u: bool,
-) -> Vec<PanelRect> {
+fn bsp_rects(seed: u64, key: u64, width_u: f32, width_v: f32, detailed: bool) -> Vec<PanelRect> {
     let mut rects = vec![PanelRect {
         u0: -width_u * 0.5,
         u1: width_u * 0.5,
@@ -684,40 +731,107 @@ fn bsp_rects(
     if !detailed {
         return rects;
     }
-    let max_cuts = if width_u > CUBE * 1.2 { 4usize } else { 3usize };
-    let target_cuts = 1 + (rand_unit(seed, key, 1) * max_cuts as f32).floor() as usize;
-    for cut in 0..target_cuts {
+    let gap = leaf_gap();
+    let min_region = gap + MIN_VISIBLE_DIM;
+    let target_cuts = 1 + (rand_unit(seed, key, 1) * 3.0).floor() as usize;
+    let mut cuts = 0usize;
+    loop {
         if rects.len() >= BSP_MAX_PIECES {
             break;
         }
+        let visible_dims = |rect: PanelRect| -> (f32, f32) {
+            (
+                (rect.width_u() - gap).max(0.01),
+                (rect.width_v() - gap).max(0.01),
+            )
+        };
+        let needs_fix = |rect: PanelRect| {
+            let (w, h) = visible_dims(rect);
+            let max = w.max(h);
+            let min = w.min(h);
+            max > BSP_MAX_PANEL_DIM || max / min > BSP_MAX_ASPECT
+        };
+        if cuts >= target_cuts && !rects.iter().any(|rect| needs_fix(*rect)) {
+            break;
+        }
         let mut order: Vec<usize> = (0..rects.len()).collect();
-        order.sort_by(|a, b| rects[*b].area().total_cmp(&rects[*a].area()));
+        order.sort_by(|a, b| {
+            needs_fix(rects[*b])
+                .cmp(&needs_fix(rects[*a]))
+                .then_with(|| rects[*b].area().total_cmp(&rects[*a].area()))
+        });
         let mut split_done = false;
         for index in order {
             let rect = rects[index];
-            let can_u = rect.width_u() * BSP_RATIOS[0] >= BSP_MIN_DIM;
-            let can_v = rect.width_v() * BSP_RATIOS[0] >= BSP_MIN_DIM;
+            let valid_ratios = |length: f32| -> Vec<usize> {
+                BSP_RATIOS
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, ratio)| {
+                        length * **ratio >= min_region - 1e-4
+                            && length * (1.0 - **ratio) >= min_region - 1e-4
+                    })
+                    .map(|(idx, _)| idx)
+                    .collect()
+            };
+            let mut ratios_u = valid_ratios(rect.width_u());
+            let mut ratios_v = valid_ratios(rect.width_v());
+            if ratios_u.is_empty() && rect.width_u() * 0.5 >= min_region - 1e-4 {
+                ratios_u.push(4);
+            }
+            if ratios_v.is_empty() && rect.width_v() * 0.5 >= min_region - 1e-4 {
+                ratios_v.push(4);
+            }
+            let can_u = !ratios_u.is_empty();
+            let can_v = !ratios_v.is_empty();
             if !can_u && !can_v {
                 continue;
             }
+            let (vis_w, vis_h) = visible_dims(rect);
+            let long_is_u = vis_w >= vis_h;
+            let must_split_long = vis_w.max(vis_h) > BSP_MAX_PANEL_DIM
+                || vis_w.max(vis_h) / vis_w.min(vis_h) > BSP_MAX_ASPECT;
             let cut_u = match (can_u, can_v) {
                 (true, false) => true,
                 (false, true) => false,
                 (true, true) => {
-                    let roll = rand_unit(seed, key, 300 + cut as u64 * 17 + index as u64 * 3);
-                    if prefer_tangent_u {
-                        roll < 0.65
+                    if must_split_long {
+                        long_is_u
                     } else {
-                        roll < 0.5
+                        rand_unit(seed, key, 300 + cuts as u64 * 17 + index as u64 * 3) < 0.5
                     }
                 }
                 (false, false) => unreachable!(),
             };
-            let ratio_index = ((rand_unit(seed, key, 400 + cut as u64 * 13 + index as u64 * 5)
-                * 4.0)
-                .floor() as usize)
-                .min(3);
-            let ratio = BSP_RATIOS[ratio_index];
+            let ratios = if cut_u { &ratios_u } else { &ratios_v };
+            let ratio = if must_split_long {
+                // Repair cuts break long strips / oversized blocks in the
+                // middle so the resulting boards stay compact.
+                if ratios.contains(&4) {
+                    0.5
+                } else {
+                    let best = ratios
+                        .iter()
+                        .copied()
+                        .min_by(|a, b| {
+                            (BSP_RATIOS[*a] - 0.5)
+                                .abs()
+                                .total_cmp(&(BSP_RATIOS[*b] - 0.5).abs())
+                        })
+                        .unwrap();
+                    BSP_RATIOS[best]
+                }
+            } else {
+                let pick = ((rand_unit(seed, key, 400 + cuts as u64 * 13 + index as u64 * 5)
+                    * ratios.len() as f32)
+                    .floor() as usize)
+                    .min(ratios.len() - 1);
+                if ratios[pick] == 4 {
+                    0.5
+                } else {
+                    BSP_RATIOS[ratios[pick]]
+                }
+            };
             if cut_u {
                 let split = rect.u0 + rect.width_u() * ratio;
                 rects[index] = PanelRect {
@@ -751,6 +865,7 @@ fn bsp_rects(
         if !split_done {
             break;
         }
+        cuts += 1;
     }
     rects
 }
@@ -849,7 +964,7 @@ fn push_floor_panels(
         });
         return;
     }
-    let rects = bsp_rects(seed, key, width_u, width_v, detailed, false);
+    let rects = bsp_rects(seed, key, width_u, width_v, detailed);
     let largest = rects
         .iter()
         .enumerate()
@@ -861,8 +976,8 @@ fn push_floor_panels(
         if rects.len() > 1 && index != largest && rand_unit(seed, key, 40 + index as u64) < 0.14 {
             continue;
         }
-        let half_u = rect.width_u() * 0.5 - LEAF_GAP_HALF;
-        let half_v = rect.width_v() * 0.5 - LEAF_GAP_HALF;
+        let half_u = rect.width_u() * 0.5 - leaf_gap_half();
+        let half_v = rect.width_v() * 0.5 - leaf_gap_half();
         if half_u <= 0.02 || half_v <= 0.02 {
             continue;
         }
@@ -879,8 +994,8 @@ fn push_floor_panels(
         emitted += 1;
     }
     if emitted == 0 {
-        let half_u = (width_u * 0.5 - LEAF_GAP_HALF).max(0.05);
-        let half_v = (width_v * 0.5 - LEAF_GAP_HALF).max(0.05);
+        let half_u = (width_u * 0.5 - leaf_gap_half()).max(0.05);
+        let half_v = (width_v * 0.5 - leaf_gap_half()).max(0.05);
         pieces.push(CanopyPiece {
             kind: PieceKind::Horizontal,
             center: [center_x, top - CANOPY_PLANK_THICKNESS * 0.5, center_z],
@@ -954,6 +1069,7 @@ fn generate_broadleaf(
         let center_y = base_y + layer_index as f32 * CUBE;
         let layer_top = center_y + CUBE * 0.5;
         let hole = make_big_hole(seed, layer_index, cells);
+        let vertical_span = vertical_leaf_span();
 
         // Leaf faces: pair adjacent exposed faces into wider regions with a
         // 20% merge chance, then cut each region with asymmetric BSP. Each
@@ -1010,8 +1126,8 @@ fn generate_broadleaf(
                 if !detailed {
                     // Far LOD keeps one elongated narrow plank per exposed
                     // face instead of a full face-sized square.
-                    let panel_half_u = CUBE * 0.18;
-                    let panel_half_v = CUBE * 0.42;
+                    let panel_half_u = CUBE * 0.22;
+                    let panel_half_v = vertical_span * 0.5 - leaf_gap_half();
                     let face_center = Vec3::new(cell_x, center_y, cell_z) + normal * HALF_CUBE;
                     let piece = if normal_id == 0 || normal_id == 1 {
                         CanopyPiece {
@@ -1035,7 +1151,7 @@ fn generate_broadleaf(
                 } else {
                     (iz as f32 + if merge { 1.0 } else { 0.0 }) * HALF_CUBE
                 };
-                let rects = bsp_rects(seed, face_key, width_u, CUBE, detailed, true);
+                let rects = bsp_rects(seed, face_key, width_u, vertical_span, detailed);
                 let largest = rects
                     .iter()
                     .enumerate()
@@ -1049,8 +1165,8 @@ fn generate_broadleaf(
                     {
                         continue;
                     }
-                    let half_u = rect.width_u() * 0.5 - LEAF_GAP_HALF;
-                    let half_v = rect.width_v() * 0.5 - LEAF_GAP_HALF;
+                    let half_u = rect.width_u() * 0.5 - leaf_gap_half();
+                    let half_v = rect.width_v() * 0.5 - leaf_gap_half();
                     if half_u <= 0.02 || half_v <= 0.02 {
                         continue;
                     }
@@ -1202,11 +1318,12 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod)
                     } else {
                         0.0
                     };
-                    let height = CUBE + stagger;
+                    let clearance = tier_clearance();
+                    let height = (CUBE - 2.0 * clearance + stagger).max(BAR_SIZE * 2.0);
                     let half_y = height * 0.5;
                     pieces.push(CanopyPiece {
                         kind: PieceKind::Vertical,
-                        center: [x, layer_bottom + half_y, z],
+                        center: [x, layer_bottom + clearance + half_y, z],
                         half: [bar_size * 0.5, half_y, bar_size * 0.5],
                     });
                 }
@@ -2162,9 +2279,9 @@ mod tests {
 
     #[test]
     fn bsp_leaf_panels_are_asymmetric_varied_and_bounded() {
-        let rects = bsp_rects(17, 900, CUBE, CUBE, true, true);
+        let rects = bsp_rects(17, 900, CUBE, CUBE, true);
         assert!(!rects.is_empty() && rects.len() <= BSP_MAX_PIECES);
-        assert_eq!(rects, bsp_rects(17, 900, CUBE, CUBE, true, true));
+        assert_eq!(rects, bsp_rects(17, 900, CUBE, CUBE, true));
         let areas: Vec<f32> = rects.iter().map(|rect| rect.area()).collect();
         let largest = areas.iter().copied().fold(0.0, f32::max);
         let smallest = areas.iter().copied().fold(f32::INFINITY, f32::min);
@@ -2177,8 +2294,78 @@ mod tests {
             assert!(rect.v0 >= -CUBE * 0.5 - 1e-4 && rect.v1 <= CUBE * 0.5 + 1e-4);
             assert!(rect.width_u() > 0.0 && rect.width_v() > 0.0);
         }
-        let lod = bsp_rects(17, 900, CUBE, CUBE, false, true);
+        let lod = bsp_rects(17, 900, CUBE, CUBE, false);
         assert_eq!(lod.len(), 1);
+    }
+
+    #[test]
+    fn leaf_gap_tier_clearance_and_panel_bounds_are_respected() {
+        assert!(
+            (leaf_gap() - 0.20).abs() < 1e-4,
+            "leaf gap defaults to doubled 0.20 m"
+        );
+        assert!(
+            (tier_clearance() - 0.30).abs() < 1e-4,
+            "vertical/horizontal clearance defaults to 1 foot"
+        );
+        let layout = generate_layout(19, VegetationKind::Broadleaf, 1.0);
+        let base_y = snap(5.10f32.clamp(4.40, 5.80));
+        let mut vertical_count = 0usize;
+        for piece in &layout.pieces {
+            let (w, h) = if piece.kind == PieceKind::Vertical {
+                (piece.half[0].max(piece.half[2]) * 2.0, piece.half[1] * 2.0)
+            } else {
+                (piece.half[0] * 2.0, piece.half[2] * 2.0)
+            };
+            assert!(
+                w.max(h) <= BSP_MAX_PANEL_DIM + 0.18,
+                "board stays bounded: {w} x {h}"
+            );
+            let aspect = (w / h).max(h / w);
+            assert!(
+                aspect <= 2.5,
+                "ordinary trees avoid long narrow strips: {w} x {h}"
+            );
+            if piece.kind == PieceKind::Vertical {
+                vertical_count += 1;
+                let layer = ((piece.center[1] - base_y) / CUBE).round();
+                let center_y = base_y + layer * CUBE;
+                let top = piece.center[1] + piece.half[1];
+                let bottom = piece.center[1] - piece.half[1];
+                assert!(
+                    top <= center_y + HALF_CUBE - tier_clearance() + 1e-3,
+                    "vertical board leaves at least one foot below the upper floor: top {top}, layer {center_y}"
+                );
+                assert!(
+                    bottom >= center_y - HALF_CUBE + tier_clearance() - 1e-3,
+                    "vertical board leaves at least one foot above the lower floor: bottom {bottom}, layer {center_y}"
+                );
+            }
+        }
+        assert!(vertical_count > 0);
+    }
+
+    #[test]
+    fn horizontal_floor_materials_are_opaque() {
+        let mut assets = Assets::<StandardMaterial>::default();
+        let canopy = make_canopy_materials(&mut assets);
+        for season in [
+            CanopySeason::Spring,
+            CanopySeason::Summer,
+            CanopySeason::Autumn,
+        ] {
+            for maps in [&canopy.lit, &canopy.shadow] {
+                let material = assets
+                    .get(&maps[&(season, VegetationKind::Broadleaf)])
+                    .expect("canopy material exists");
+                assert_eq!(
+                    material.alpha_mode,
+                    AlphaMode::Opaque,
+                    "tree floor surfaces stay opaque in {season:?}"
+                );
+                assert!(material.base_color.to_srgba().alpha >= 0.999);
+            }
+        }
     }
 
     #[test]
@@ -2199,8 +2386,8 @@ mod tests {
             })
             .fold(0.0f32, f32::max);
         assert!(
-            max_aspect >= 1.6,
-            "BSP produces tall/wide strips, max aspect {max_aspect}"
+            (1.6..=2.5).contains(&max_aspect),
+            "BSP produces varied but bounded aspects, max aspect {max_aspect}"
         );
         let widths: Vec<f32> = vertical
             .iter()

@@ -23,26 +23,32 @@ and large random holes can drop a walker to a lower tier.
      silhouette; its leaf layer itself forms the tiers.
    - *Leaf layer* (树叶层) is generated on that surface and is species-specific:
      broadleaf uses asymmetric BSP cuts instead of a regular grid — each cut
-     picks one of {0.33, 0.40, 0.60, 0.67}, 1–4 cuts per face/region, at most 6
-     pieces per region, minimum region dimension 0.24 m, stopping by area;
-     12–14% small pieces are randomly omitted, gaps are 0.05 m, plank thickness
-     is 0.15 m, vertical panels get a wider normal stagger of −0.45..+0.45 m,
-     and the cut axis prefers the tangent direction (65%) for tall narrow
-     strips around 1:3. Adjacent same-plane cells merge with 20% probability
-     into a width-doubled region before cutting, producing large colour blocks
-     crossing voxel boundaries. Conifer fills its ring cells with randomly
-     staggered 1/2-foot square vertical sticks at random density (at least one
-     per cell in detailed mode); palm uses only horizontal narrow strips
-     (1.2 × 0.3 m) in 2–3 stacked tiers and never vertical panels.
+     picks one of {0.33, 0.40, 0.60, 0.67} (a repair cut may use 0.5), starts
+     with 1–3 random cuts and keeps cutting while any board exceeds a bound;
+     at most 12 pieces per region, the cut axis is random and a repair cuts
+     along the long axis. 12–14% small pieces are randomly omitted, plank
+     thickness is 0.15 m, and vertical panels get a normal stagger of
+     −0.45..+0.45 m. Visible-board bounds (measured after gap inset): minimum
+     side 0.22 m, maximum side 1.05 m, target aspect ratio ≤ 1.60 — no huge
+     blocks and no long narrow strips such as 1:3; elongated pieces are
+     randomly cut across the long axis and offset. The edge gap defaults to
+     0.20 m (twice the old 0.10 m) via `DEFAULT_LEAF_GAP`, tunable through
+     `LUDIFEX_CANOPY_LEAF_GAP`. Adjacent same-plane cells merge with 20%
+     probability into a width-doubled region before cutting, producing large
+     colour blocks crossing voxel boundaries. Conifer fills its ring cells with
+     randomly staggered 1/2-foot square vertical sticks at random density (at
+     least one per cell in detailed mode); palm uses only horizontal narrow
+     strips (1.2 × 0.3 m) in 2–3 stacked tiers and never vertical panels.
 2. **Every multi-layer tier is a floor layer.** Horizontal separations are
    mandatory and may not be omitted, including those hidden inside the canopy
    between stacked layers. Every layer cell gets discrete horizontal boards on
    its top face: asymmetric BSP cuts in detailed mode (adjacent cells may
-   merge with 20% probability before cutting, at most 6 pieces per region,
-   varied large/small boards, random omissions/gaps, at least one board per
-   cell; no regular 2×2 or 3×3 grid). Conifer tier floors span the whole square
-   tier footprint (including cells inside the stick ring), not just the ring;
-   broadleaf floors span every occupied cell of the layer.
+   merge with 20% probability before cutting, at most 12 pieces per region,
+   varied large/small boards under the same visible bounds: min side 0.22 m,
+   max side 1.05 m, aspect ratio ≤ 1.60, random omissions/gaps, at least one
+   board per cell; no regular 2×2 or 3×3 grid). Conifer tier floors span the
+   whole square tier footprint (including cells inside the stick ring), not
+   just the ring; broadleaf floors span every occupied cell of the layer.
 3. **Tier floors are deliberately uneven and can have big holes.**
    - Board tops are staggered in 0.15 m steps over −0.30..+0.30 m, so adjacent
      boards differ by up to 0.60 m and some steps require a jump. Boards are
@@ -61,7 +67,15 @@ and large random holes can drop a walker to a lower tier.
    sticks are passable in all directions and only occlude sight. Trunks are
    square prisms reaching from the ground into the canopy interior and are
    fully collidable. Detailed trees (within 48 m of the clearing) carry the
-   collision platforms; LOD trees are visual only.
+   collision platforms; LOD trees are visual only. Vertical leaf boards and
+   horizontal floor boards keep at least one foot (1 尺, default
+   `DEFAULT_TIER_CLEARANCE = 0.30 m`, tunable via
+   `LUDIFEX_CANOPY_TIER_CLEARANCE`) of vertical empty space above and below:
+   the vertical board region is inset so visible boards sit about one foot
+   from both the upper and lower tier planes; conifer sticks are likewise
+   inset by `tier_clearance` at top and bottom. From below, an observer can
+   see the feet of someone standing near a tier edge through the open band,
+   and the tree reads as separate layers from outside.
 5. **Sun, light and seasons.** The sun is fixed at a 45° elevation and only
    classifies faces into lit/shadow; passability and collision never depend on
    the sun. Canopy materials are unlit and the shadow palette is only slightly
@@ -80,12 +94,24 @@ and large random holes can drop a walker to a lower tier.
    trees reduce every leaf plank to a single zero-thickness face (both-sided
    material, no outline hull). Trees beyond 90 m show only the first random
    silhouette layer with single-face planks. There is no blob-crown fallback.
-8. **Camera line-of-sight transparency.** When a tree canopy, trunk, built
+8. **Broadleaf canopy height zones.** Most broadleaf canopies sit high (canopy
+   bottom about 4 m above ground); a low grove adjacent to the camp (12 m
+   radius centred 9 m outside the clearing on the gate side) lets its broadleaf
+   canopies reach the ground.
+9. **Camera line-of-sight transparency.** When a tree canopy, trunk, built
    structure or non-protagonist animal lies between the camera and the
    protagonist, it switches to a translucent material (shared for canopy parts,
    cached clones for character/animal materials). This affects presentation
    only, never collision or world state, and restores opacity when the sight
    line clears.
+10. **Horizontal floor boards are opaque.** In every non-winter season, all
+    canopy horizontal floor boards use opaque material (`AlphaMode::Opaque`,
+    alpha 1). A player deep inside a tree cannot look down through the floor
+    at players below, avoiding a one-sided fight where the lower player is only
+    hit without a way to strike back; from inside, the sequence of opaque
+    platforms reads clearly. Camera line-of-sight fade is a separate camera
+    presentation overlay and does not change the board opacity rule. In winter,
+    non-conifers hide faces and hull and show border lines only.
 
 ## Why not
 
@@ -97,8 +123,13 @@ and large random holes can drop a walker to a lower tier.
   player cannot treat tiers as walkable levels.
 - *Fixed 2×2 / 3×3 grids:* uniform sub-panels read as a mechanical square
   grid, missing the Mondrian-like tension of mixed large/small pieces; BSP
-  plus cross-cell merging keeps the piece-count budget while producing both
-  dominant platforms and narrow strips.
+  plus cross-cell merging keeps the piece-count budget while producing
+  varied boards.
+- *Keeping oversized blocks or 1:3+ narrow strips:* huge boards block sight
+  lines, and narrow strips look like fence bars; visible bounds (max side
+  1.05 m, target aspect ≤ 1.60, min side 0.22 m) plus repair cuts along the
+  long axis (prefer 0.5 when valid) constrain both; regression allows a worst
+  observed aspect ≤ 2.5.
 - *Rotating vertical boards in geometry:* vertical boards do not collide, but
   rotation would complicate AABB overlap rejection, single-face LOD and
   outline/border meshes; polarized BSP aspect ratios plus wider normal stagger
@@ -117,14 +148,20 @@ and large random holes can drop a walker to a lower tier.
 
 ## Consequences
 
-- `crates/ludifex-app/src/canopy.rs`: `push_floor_panels` generates uneven
-  discrete tier boards; `make_big_hole` implements the 32% clustered big-hole
-  rule; `generate_broadleaf`, `generate_conifer` and `generate_palm` implement
-  the three leaf idioms; supports are derived from horizontal floor boards so
-  each board is its own one-way platform and holes are real gaps.
+- `crates/ludifex-app/src/canopy.rs`: `bsp_rects` implements constrained
+  asymmetric splitting (ratios, bounds, repair cuts, at most 12 pieces);
+  `merge_floor_cells` implements 20% cross-cell merging; `push_floor_panels`
+  generates uneven discrete tier boards; `make_big_hole` implements the 32%
+  clustered big-hole rule; `generate_broadleaf`, `generate_conifer` and
+  `generate_palm` implement the three leaf idioms; `leaf_gap()` and
+  `tier_clearance()` read `LUDIFEX_CANOPY_LEAF_GAP` and
+  `LUDIFEX_CANOPY_TIER_CLEARANCE`; supports are derived from horizontal floor
+  boards so each board is its own one-way platform and holes are real gaps.
 - Regression tests cover layer connectivity, species leaf styles, mandatory
-  horizontal floors on both detailed and far layouts, and clustered big holes
-  that always leave part of the layer solid (app 36 tests, bevy plugin 35).
+  horizontal floors on both detailed and far layouts, clustered big holes that
+  always leave part of the layer solid, BSP size/aspect bounds, one-foot
+  vertical edge clearance, doubled default gap and opaque floor materials
+  (app 49 tests, bevy plugin 35).
 - ADR-0026 remains the platform-mechanics ruling (one-way support,
   non-colliding vertical boards); this ADR is the consolidated tree-design
   ruling and takes precedence where they overlap.
