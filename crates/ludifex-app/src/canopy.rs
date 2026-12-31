@@ -626,69 +626,264 @@ fn conifer_layers() -> Vec<CellSet> {
     layers
 }
 
-/// Discrete horizontal floor boards filling one cube cell on a flat layer
-/// level. Detailed mode uses a random 2/3 x 2/3 grid with omissions and gaps;
-/// far LOD keeps one elongated horizontal plank per cell. No vertical stagger:
-/// every layer is a flat level.
+const LEAF_GAP_HALF: f32 = 0.05;
+/// Non-uniform BSP split ratios (asymmetric Mondrian-like rectangles).
+const BSP_RATIOS: [f32; 4] = [0.33, 0.40, 0.60, 0.67];
+/// Upper bound on sub-panels produced from one face / merged floor region.
+const BSP_MAX_PIECES: usize = 6;
+/// Minimum region dimension before BSP stops cutting (after gap inset the
+/// smallest board is ~0.14 m wide).
+const BSP_MIN_DIM: f32 = 0.24;
+/// Chance that two adjacent cells on the same plane merge into one wider
+/// region before BSP cutting.
+const CROSS_CELL_MERGE_CHANCE: f32 = 0.20;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PanelRect {
+    u0: f32,
+    u1: f32,
+    v0: f32,
+    v1: f32,
+}
+
+impl PanelRect {
+    fn width_u(self) -> f32 {
+        self.u1 - self.u0
+    }
+    fn width_v(self) -> f32 {
+        self.v1 - self.v0
+    }
+    fn center_u(self) -> f32 {
+        (self.u0 + self.u1) * 0.5
+    }
+    fn center_v(self) -> f32 {
+        (self.v0 + self.v1) * 0.5
+    }
+    fn area(self) -> f32 {
+        self.width_u() * self.width_v()
+    }
+}
+
+/// Asymmetric recursive BSP cut of a rectangular leaf face. Each cut picks
+/// one of the non-half ratios {0.33,0.40,0.60,0.67}, stops on area/size
+/// limits and caps at `BSP_MAX_PIECES`; no regular N×N grid is used.
+fn bsp_rects(
+    seed: u64,
+    key: u64,
+    width_u: f32,
+    width_v: f32,
+    detailed: bool,
+    prefer_tangent_u: bool,
+) -> Vec<PanelRect> {
+    let mut rects = vec![PanelRect {
+        u0: -width_u * 0.5,
+        u1: width_u * 0.5,
+        v0: -width_v * 0.5,
+        v1: width_v * 0.5,
+    }];
+    if !detailed {
+        return rects;
+    }
+    let max_cuts = if width_u > CUBE * 1.2 { 4usize } else { 3usize };
+    let target_cuts = 1 + (rand_unit(seed, key, 1) * max_cuts as f32).floor() as usize;
+    for cut in 0..target_cuts {
+        if rects.len() >= BSP_MAX_PIECES {
+            break;
+        }
+        let mut order: Vec<usize> = (0..rects.len()).collect();
+        order.sort_by(|a, b| rects[*b].area().total_cmp(&rects[*a].area()));
+        let mut split_done = false;
+        for index in order {
+            let rect = rects[index];
+            let can_u = rect.width_u() * BSP_RATIOS[0] >= BSP_MIN_DIM;
+            let can_v = rect.width_v() * BSP_RATIOS[0] >= BSP_MIN_DIM;
+            if !can_u && !can_v {
+                continue;
+            }
+            let cut_u = match (can_u, can_v) {
+                (true, false) => true,
+                (false, true) => false,
+                (true, true) => {
+                    let roll = rand_unit(seed, key, 300 + cut as u64 * 17 + index as u64 * 3);
+                    if prefer_tangent_u {
+                        roll < 0.65
+                    } else {
+                        roll < 0.5
+                    }
+                }
+                (false, false) => unreachable!(),
+            };
+            let ratio_index = ((rand_unit(seed, key, 400 + cut as u64 * 13 + index as u64 * 5)
+                * 4.0)
+                .floor() as usize)
+                .min(3);
+            let ratio = BSP_RATIOS[ratio_index];
+            if cut_u {
+                let split = rect.u0 + rect.width_u() * ratio;
+                rects[index] = PanelRect {
+                    u0: rect.u0,
+                    u1: split,
+                    ..rect
+                };
+                rects.push(PanelRect {
+                    u0: split,
+                    u1: rect.u1,
+                    v0: rect.v0,
+                    v1: rect.v1,
+                });
+            } else {
+                let split = rect.v0 + rect.width_v() * ratio;
+                rects[index] = PanelRect {
+                    v0: rect.v0,
+                    v1: split,
+                    ..rect
+                };
+                rects.push(PanelRect {
+                    u0: rect.u0,
+                    u1: rect.u1,
+                    v0: split,
+                    v1: rect.v1,
+                });
+            }
+            split_done = true;
+            break;
+        }
+        if !split_done {
+            break;
+        }
+    }
+    rects
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FloorRegion {
+    center_x: f32,
+    center_z: f32,
+    width_u: f32,
+    width_v: f32,
+}
+
+/// Build floor regions from available cells, merging a 20% subset of
+/// adjacent cell pairs across the cube boundary so some boards span two
+/// cells instead of always stopping at the voxel grid.
+fn merge_floor_cells(
+    seed: u64,
+    layer_index: usize,
+    cells: &CellSet,
+    hole: &CellSet,
+) -> Vec<FloorRegion> {
+    let available: CellSet = cells.difference(hole).copied().collect();
+    let mut consumed = CellSet::new();
+    let mut regions = Vec::new();
+    for &(ix, iz) in &available {
+        if consumed.contains(&(ix, iz)) {
+            continue;
+        }
+        consumed.insert((ix, iz));
+        let mut merge_x = false;
+        let mut merge_z = false;
+        let key = 0x9000u64
+            .wrapping_add(layer_index as u64 * 4099)
+            .wrapping_add((ix as u64).wrapping_mul(97))
+            .wrapping_add((iz as u64).wrapping_mul(193));
+        if rand_unit(seed, key, 1) < CROSS_CELL_MERGE_CHANCE {
+            let neighbor_x = (ix + 2, iz);
+            let neighbor_z = (ix, iz + 2);
+            let can_x = available.contains(&neighbor_x) && !consumed.contains(&neighbor_x);
+            let can_z = available.contains(&neighbor_z) && !consumed.contains(&neighbor_z);
+            if can_x && can_z {
+                if rand_unit(seed, key, 2) < 0.5 {
+                    merge_x = true;
+                } else {
+                    merge_z = true;
+                }
+            } else if can_x {
+                merge_x = true;
+            } else if can_z {
+                merge_z = true;
+            }
+        }
+        if merge_x {
+            consumed.insert((ix + 2, iz));
+        }
+        if merge_z {
+            consumed.insert((ix, iz + 2));
+        }
+        regions.push(FloorRegion {
+            center_x: (ix as f32 + if merge_x { 1.0 } else { 0.0 }) * HALF_CUBE,
+            center_z: (iz as f32 + if merge_z { 1.0 } else { 0.0 }) * HALF_CUBE,
+            width_u: if merge_x { CUBE * 2.0 } else { CUBE },
+            width_v: if merge_z { CUBE * 2.0 } else { CUBE },
+        });
+    }
+    regions
+}
+
+/// Discrete horizontal floor boards filling a region on a flat layer level.
+/// Detailed mode cuts the region with asymmetric BSP (varied large/small
+/// boards, gaps and uneven heights); far LOD keeps one narrow horizontal
+/// plank per region. No vertical stagger: every layer is a flat level.
+#[allow(clippy::too_many_arguments)]
 fn push_floor_panels(
     seed: u64,
     key: u64,
-    cell_x: f32,
-    cell_z: f32,
+    center_x: f32,
+    center_z: f32,
+    width_u: f32,
+    width_v: f32,
     top: f32,
     detailed: bool,
     pieces: &mut Vec<CanopyPiece>,
 ) {
-    let grid = if detailed {
-        if rand_unit(seed, key, 1) > 0.5 {
-            2usize
-        } else {
-            3usize
-        }
-    } else {
-        1usize
-    };
-    let panel_size = CUBE / grid as f32;
-    let keep_probability = if detailed { 0.74 } else { 1.0 };
-    let mut kept = Vec::new();
-    for pu in 0..grid {
-        for pv in 0..grid {
-            let b = (pu * grid + pv) as u64 + 1;
-            if rand_unit(seed, key, b) < keep_probability {
-                kept.push((pu, pv));
-            }
-        }
-    }
-    if kept.is_empty() {
-        let pick = (rand_unit(seed, key, 99) * (grid * grid) as f32).floor() as usize;
-        kept.push((pick / grid, pick % grid));
-    }
-    let far_wide_x = rand_unit(seed, key, 77) > 0.5;
-    for (pu, pv) in kept {
-        let b = (pu * grid + pv) as u64 + 1;
-        let u_offset = (pu as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
-        let v_offset = (pv as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
-        let (half_u, half_v) = if detailed {
-            (panel_size * 0.42, panel_size * 0.42)
-        } else if far_wide_x {
+    if !detailed {
+        let far_wide_x = rand_unit(seed, key, 77) > 0.5;
+        let (half_u, half_v) = if far_wide_x {
             (CUBE * 0.42, CUBE * 0.18)
         } else {
             (CUBE * 0.18, CUBE * 0.42)
         };
-        // Boards are uneven: adjacent boards differ by 0.15 m steps, up to
-        // 0.60 m between extremes, so some gaps need a jump.
-        let stagger = if detailed {
-            pick_step(seed, key, 300 + b, -0.30, 0.15, 5)
-        } else {
-            0.0
-        };
+        pieces.push(CanopyPiece {
+            kind: PieceKind::Horizontal,
+            center: [center_x, top - CANOPY_PLANK_THICKNESS * 0.5, center_z],
+            half: [half_u, CANOPY_PLANK_THICKNESS * 0.5, half_v],
+        });
+        return;
+    }
+    let rects = bsp_rects(seed, key, width_u, width_v, detailed, false);
+    let largest = rects
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.area().total_cmp(&b.1.area()))
+        .map(|(index, _)| index)
+        .unwrap_or(0);
+    let mut emitted = 0usize;
+    for (index, rect) in rects.iter().enumerate() {
+        if rects.len() > 1 && index != largest && rand_unit(seed, key, 40 + index as u64) < 0.14 {
+            continue;
+        }
+        let half_u = rect.width_u() * 0.5 - LEAF_GAP_HALF;
+        let half_v = rect.width_v() * 0.5 - LEAF_GAP_HALF;
+        if half_u <= 0.02 || half_v <= 0.02 {
+            continue;
+        }
+        let stagger = pick_step(seed, key, 300 + index as u64, -0.30, 0.15, 5);
         pieces.push(CanopyPiece {
             kind: PieceKind::Horizontal,
             center: [
-                snap(cell_x + u_offset),
+                center_x + rect.center_u(),
                 top - CANOPY_PLANK_THICKNESS * 0.5 + stagger,
-                snap(cell_z + v_offset),
+                center_z + rect.center_v(),
             ],
+            half: [half_u, CANOPY_PLANK_THICKNESS * 0.5, half_v],
+        });
+        emitted += 1;
+    }
+    if emitted == 0 {
+        let half_u = (width_u * 0.5 - LEAF_GAP_HALF).max(0.05);
+        let half_v = (width_v * 0.5 - LEAF_GAP_HALF).max(0.05);
+        pieces.push(CanopyPiece {
+            kind: PieceKind::Horizontal,
+            center: [center_x, top - CANOPY_PLANK_THICKNESS * 0.5, center_z],
             half: [half_u, CANOPY_PLANK_THICKNESS * 0.5, half_v],
         });
     }
@@ -759,142 +954,173 @@ fn generate_broadleaf(
         let center_y = base_y + layer_index as f32 * CUBE;
         let layer_top = center_y + CUBE * 0.5;
         let hole = make_big_hole(seed, layer_index, cells);
-        for &(ix, iz) in cells {
-            let cell_x = ix as f32 * HALF_CUBE;
-            let cell_z = iz as f32 * HALF_CUBE;
-            let center = Vec3::new(cell_x, center_y, cell_z);
-            for (normal, normal_id) in normals {
-                // Horizontal faces are generated uniformly below as discrete
-                // tier floor boards (including internal separations).
-                if normal_id == 2 || normal_id == 3 {
+
+        // Leaf faces: pair adjacent exposed faces into wider regions with a
+        // 20% merge chance, then cut each region with asymmetric BSP. Each
+        // face gets 1–4 cuts with ratios {0.33, 0.40, 0.60, 0.67}, so a
+        // cell mixes a dominant platform with narrow strips instead of a
+        // regular 2×2 / 3×3 grid.
+        for (normal, normal_id) in normals {
+            if normal_id == 2 || normal_id == 3 {
+                continue;
+            }
+            let tangent_x = normal_id == 4 || normal_id == 5;
+            let exposed: CellSet = cells
+                .iter()
+                .copied()
+                .filter(|&(ix, iz)| {
+                    let neighbor_present = match normal_id {
+                        0 => cells.contains(&(ix + 2, iz)),
+                        1 => cells.contains(&(ix - 2, iz)),
+                        4 => cells.contains(&(ix, iz + 2)),
+                        _ => cells.contains(&(ix, iz - 2)),
+                    };
+                    !neighbor_present
+                })
+                .collect();
+            if exposed.is_empty() {
+                continue;
+            }
+            let mut consumed = CellSet::new();
+            let ordered: Vec<(i32, i32)> = exposed.iter().copied().collect();
+            for (ix, iz) in ordered {
+                if consumed.contains(&(ix, iz)) {
                     continue;
                 }
-                let neighbor_present = match normal_id {
-                    0 => cells.contains(&(ix + 2, iz)),
-                    1 => cells.contains(&(ix - 2, iz)),
-                    2 => layers
-                        .get(layer_index + 1)
-                        .is_some_and(|next| next.contains(&(ix, iz))),
-                    3 => layer_index > 0 && layers[layer_index - 1].contains(&(ix, iz)),
-                    4 => cells.contains(&(ix, iz + 2)),
-                    _ => cells.contains(&(ix, iz - 2)),
-                };
-                if neighbor_present {
-                    continue;
-                }
-                let face_center = center + normal * HALF_CUBE;
-                let (u, v) = if normal_id == 2 || normal_id == 3 {
-                    (Vec3::X, Vec3::Z)
-                } else if normal_id == 0 || normal_id == 1 {
-                    (Vec3::Z, Vec3::Y)
-                } else {
-                    (Vec3::X, Vec3::Y)
-                };
-                let grid_seed = 500u64
-                    .wrapping_add(layer_index as u64)
-                    .wrapping_add((ix as u64).wrapping_mul(17))
-                    .wrapping_add((iz as u64).wrapping_mul(31))
-                    .wrapping_add(normal_id as u64 * 7);
-                let grid = if !detailed {
-                    1usize
-                } else if rand_unit(seed, grid_seed, 1) > 0.5 {
-                    2usize
-                } else {
-                    3usize
-                };
-                let panel_size = CUBE / grid as f32;
-                let keep_probability = if detailed { 0.74 } else { 0.88 };
+                consumed.insert((ix, iz));
+                let cell_x = ix as f32 * HALF_CUBE;
+                let cell_z = iz as f32 * HALF_CUBE;
                 let face_key = 600u64
                     .wrapping_add(layer_index as u64 * 1009)
                     .wrapping_add((ix as u64).wrapping_mul(31))
                     .wrapping_add((iz as u64).wrapping_mul(131))
                     .wrapping_add(normal_id as u64 * 7);
-                let mut kept = Vec::new();
-                for pu in 0..grid {
-                    for pv in 0..grid {
-                        let b = (pu * grid + pv) as u64 + 1;
-                        if rand_unit(seed, face_key, b) < keep_probability {
-                            kept.push((pu, pv));
-                        }
-                    }
+                let neighbor = if tangent_x {
+                    (ix + 2, iz)
+                } else {
+                    (ix, iz + 2)
+                };
+                let merge = detailed
+                    && exposed.contains(&neighbor)
+                    && !consumed.contains(&neighbor)
+                    && rand_unit(seed, face_key, 1) < CROSS_CELL_MERGE_CHANCE;
+                if merge {
+                    consumed.insert(neighbor);
                 }
-                if kept.is_empty() {
-                    let pick =
-                        (rand_unit(seed, face_key, 99) * (grid * grid) as f32).floor() as usize;
-                    kept.push((pick / grid, pick % grid));
-                }
-                for (pu, pv) in kept {
-                    let u_offset = (pu as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
-                    let v_offset = (pv as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
-                    let stagger = if detailed && normal_id != 2 && normal_id != 3 {
-                        pick_step(
-                            seed,
-                            face_key,
-                            1000 + (pu * grid + pv) as u64,
-                            -0.30,
-                            0.15,
-                            5,
-                        )
-                    } else {
-                        0.0
-                    };
-                    let panel_center = face_center + u * u_offset + v * v_offset + normal * stagger;
-                    // Far LOD uses one elongated narrow plank per face instead
-                    // of a full face-sized square, so canopies do not read as
-                    // solid cubes from a distance.
-                    let panel_half_u = if detailed {
-                        panel_size * 0.42
-                    } else {
-                        CUBE * 0.18
-                    };
-                    let panel_half_v = if detailed {
-                        panel_size * 0.42
-                    } else {
-                        CUBE * 0.42
-                    };
-                    let piece = if normal_id == 2 || normal_id == 3 {
-                        CanopyPiece {
-                            kind: PieceKind::Horizontal,
-                            center: [snap(panel_center.x), panel_center.y, snap(panel_center.z)],
-                            half: [panel_half_u, CANOPY_PLANK_THICKNESS * 0.5, panel_half_v],
-                        }
-                    } else if normal_id == 0 || normal_id == 1 {
+                if !detailed {
+                    // Far LOD keeps one elongated narrow plank per exposed
+                    // face instead of a full face-sized square.
+                    let panel_half_u = CUBE * 0.18;
+                    let panel_half_v = CUBE * 0.42;
+                    let face_center = Vec3::new(cell_x, center_y, cell_z) + normal * HALF_CUBE;
+                    let piece = if normal_id == 0 || normal_id == 1 {
                         CanopyPiece {
                             kind: PieceKind::Vertical,
-                            center: [panel_center.x, panel_center.y, snap(panel_center.z)],
+                            center: [face_center.x, face_center.y, cell_z],
                             half: [CANOPY_PLANK_THICKNESS * 0.5, panel_half_v, panel_half_u],
                         }
                     } else {
                         CanopyPiece {
                             kind: PieceKind::Vertical,
-                            center: [snap(panel_center.x), panel_center.y, panel_center.z],
+                            center: [cell_x, face_center.y, face_center.z],
                             half: [panel_half_u, panel_half_v, CANOPY_PLANK_THICKNESS * 0.5],
                         }
                     };
-                    if detailed && pieces.iter().any(|other| piece.overlaps_3d(other)) {
+                    pieces.push(piece);
+                    continue;
+                }
+                let width_u = if merge { CUBE * 2.0 } else { CUBE };
+                let tangent_center = if tangent_x {
+                    (ix as f32 + if merge { 1.0 } else { 0.0 }) * HALF_CUBE
+                } else {
+                    (iz as f32 + if merge { 1.0 } else { 0.0 }) * HALF_CUBE
+                };
+                let rects = bsp_rects(seed, face_key, width_u, CUBE, detailed, true);
+                let largest = rects
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.area().total_cmp(&b.1.area()))
+                    .map(|(index, _)| index)
+                    .unwrap_or(0);
+                for (r_index, rect) in rects.iter().enumerate() {
+                    if rects.len() > 1
+                        && r_index != largest
+                        && rand_unit(seed, face_key, 500 + r_index as u64) < 0.12
+                    {
+                        continue;
+                    }
+                    let half_u = rect.width_u() * 0.5 - LEAF_GAP_HALF;
+                    let half_v = rect.width_v() * 0.5 - LEAF_GAP_HALF;
+                    if half_u <= 0.02 || half_v <= 0.02 {
+                        continue;
+                    }
+                    let stagger = pick_step(seed, face_key, 1000 + r_index as u64, -0.45, 0.15, 7);
+                    let center = if tangent_x {
+                        Vec3::new(
+                            tangent_center + rect.center_u(),
+                            center_y + rect.center_v(),
+                            cell_z + normal.z * (HALF_CUBE + stagger),
+                        )
+                    } else {
+                        Vec3::new(
+                            cell_x + normal.x * (HALF_CUBE + stagger),
+                            center_y + rect.center_v(),
+                            tangent_center + rect.center_u(),
+                        )
+                    };
+                    let piece = if normal_id == 0 || normal_id == 1 {
+                        CanopyPiece {
+                            kind: PieceKind::Vertical,
+                            center: [center.x, center.y, center.z],
+                            half: [CANOPY_PLANK_THICKNESS * 0.5, half_v, half_u],
+                        }
+                    } else {
+                        CanopyPiece {
+                            kind: PieceKind::Vertical,
+                            center: [center.x, center.y, center.z],
+                            half: [half_u, half_v, CANOPY_PLANK_THICKNESS * 0.5],
+                        }
+                    };
+                    if pieces.iter().any(|other| piece.overlaps_3d(other)) {
                         continue;
                     }
                     pieces.push(piece);
                 }
             }
-            // Each tier is a floor layer: uneven discrete horizontal boards
-            // on top of every cell (exposed or internal), except random big
-            // hole cells that let a walker fall through to a lower tier.
-            if !hole.contains(&(ix, iz)) {
-                let floor_key = 950u64
-                    .wrapping_add(layer_index as u64 * 2003)
-                    .wrapping_add((ix as u64).wrapping_mul(37))
-                    .wrapping_add((iz as u64).wrapping_mul(173));
-                push_floor_panels(
-                    seed,
-                    floor_key,
-                    cell_x,
-                    cell_z,
-                    layer_top,
-                    detailed,
-                    &mut pieces,
-                );
-            }
+        }
+
+        // Tier floor: available cells are paired across boundaries with a
+        // 20% chance, then each single/merged region is BSP-cut into uneven
+        // boards (never a regular grid). Big-hole cells stay empty.
+        let regions = if detailed {
+            merge_floor_cells(seed, layer_index, cells, &hole)
+        } else {
+            cells
+                .difference(&hole)
+                .map(|&(ix, iz)| FloorRegion {
+                    center_x: ix as f32 * HALF_CUBE,
+                    center_z: iz as f32 * HALF_CUBE,
+                    width_u: CUBE,
+                    width_v: CUBE,
+                })
+                .collect()
+        };
+        for region in regions {
+            let floor_key = 950u64
+                .wrapping_add(layer_index as u64 * 2003)
+                .wrapping_add((region.center_x.to_bits() as u64).wrapping_mul(37))
+                .wrapping_add((region.center_z.to_bits() as u64).wrapping_mul(173));
+            push_floor_panels(
+                seed,
+                floor_key,
+                region.center_x,
+                region.center_z,
+                region.width_u,
+                region.width_v,
+                layer_top,
+                detailed,
+                &mut pieces,
+            );
         }
     }
     let supports = pieces
@@ -1017,6 +1243,8 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod)
                 floor_key,
                 cell_x,
                 cell_z,
+                CUBE,
+                CUBE,
                 floor_top,
                 detailed,
                 &mut pieces,
@@ -1930,6 +2158,71 @@ mod tests {
                 assert!(connected(cells, 2));
             }
         }
+    }
+
+    #[test]
+    fn bsp_leaf_panels_are_asymmetric_varied_and_bounded() {
+        let rects = bsp_rects(17, 900, CUBE, CUBE, true, true);
+        assert!(!rects.is_empty() && rects.len() <= BSP_MAX_PIECES);
+        assert_eq!(rects, bsp_rects(17, 900, CUBE, CUBE, true, true));
+        let areas: Vec<f32> = rects.iter().map(|rect| rect.area()).collect();
+        let largest = areas.iter().copied().fold(0.0, f32::max);
+        let smallest = areas.iter().copied().fold(f32::INFINITY, f32::min);
+        assert!(
+            largest > smallest * 1.4,
+            "asymmetric BSP panels differ in area: {areas:?}"
+        );
+        for rect in &rects {
+            assert!(rect.u0 >= -CUBE * 0.5 - 1e-4 && rect.u1 <= CUBE * 0.5 + 1e-4);
+            assert!(rect.v0 >= -CUBE * 0.5 - 1e-4 && rect.v1 <= CUBE * 0.5 + 1e-4);
+            assert!(rect.width_u() > 0.0 && rect.width_v() > 0.0);
+        }
+        let lod = bsp_rects(17, 900, CUBE, CUBE, false, true);
+        assert_eq!(lod.len(), 1);
+    }
+
+    #[test]
+    fn broadleaf_leaf_layer_has_varied_aspects_and_cross_cell_merges() {
+        let broadleaf = generate_layout(19, VegetationKind::Broadleaf, 1.0);
+        let vertical: Vec<&CanopyPiece> = broadleaf
+            .pieces
+            .iter()
+            .filter(|piece| piece.kind == PieceKind::Vertical)
+            .collect();
+        assert!(!vertical.is_empty());
+        let max_aspect = vertical
+            .iter()
+            .map(|piece| {
+                let width = piece.half[0].max(piece.half[2]) * 2.0;
+                let height = piece.half[1] * 2.0;
+                (height / width).max(width / height)
+            })
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_aspect >= 1.6,
+            "BSP produces tall/wide strips, max aspect {max_aspect}"
+        );
+        let widths: Vec<f32> = vertical
+            .iter()
+            .map(|piece| piece.half[0].max(piece.half[2]) * 2.0)
+            .collect();
+        let widest = widths.iter().copied().fold(0.0, f32::max);
+        let narrowest = widths.iter().copied().fold(f32::INFINITY, f32::min);
+        assert!(
+            widest > narrowest * 1.8,
+            "leaf panels have varied widths: {widest} vs {narrowest}"
+        );
+        let cells: CellSet = (-2..=2)
+            .step_by(2)
+            .flat_map(|ix| (-2..=2).step_by(2).map(move |iz| (ix, iz)))
+            .collect();
+        let hole = CellSet::new();
+        let merged = (0..64u64).any(|layer| {
+            merge_floor_cells(layer + 1, layer as usize, &cells, &hole)
+                .iter()
+                .any(|region| region.width_u > CUBE * 1.5 || region.width_v > CUBE * 1.5)
+        });
+        assert!(merged, "cross-cell floor merging triggers for some seed");
     }
 
     #[test]
