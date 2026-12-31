@@ -41,8 +41,6 @@ const CONIFER_SLOPE_HALF: i32 = 1;
 const ARM_LENGTH: f32 = 0.60;
 const OUTLINE_MARGIN: f32 = 0.022;
 const SUN_CHECK_INTERVAL: f32 = 600.0;
-const GAP_MIN: f32 = 0.15;
-const GAP_MAX: f32 = 1.15;
 
 #[derive(Resource, Debug, Clone, Copy)]
 pub(crate) struct CanopySun {
@@ -124,7 +122,6 @@ pub(crate) enum PieceKind {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CanopyPiece {
-    #[allow(dead_code)]
     pub kind: PieceKind,
     /// Tree-local centre; y is measured from the tree ground.
     pub center: [f32; 3],
@@ -155,20 +152,6 @@ struct Rect {
     cz: f32,
     hx: f32,
     hz: f32,
-}
-
-impl Rect {
-    fn gap(&self, other: &Rect) -> f32 {
-        let dx = (self.cx - other.cx).abs() - (self.hx + other.hx);
-        let dz = (self.cz - other.cz).abs() - (self.hz + other.hz);
-        dx.max(0.0).hypot(dz.max(0.0))
-    }
-
-    fn overlaps_trunk(&self, hole: f32) -> bool {
-        let dx = self.cx.abs() - self.hx;
-        let dz = self.cz.abs() - self.hz;
-        dx < hole && dz < hole
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -286,6 +269,11 @@ fn snap(value: f32) -> f32 {
     (value / SNAP).round() * SNAP
 }
 
+fn pick_step(seed: u64, a: u64, b: u64, base: f32, step: f32, count: usize) -> f32 {
+    let index = (rand_unit(seed, a, b) * count as f32).floor() as usize;
+    snap(base + step * index.min(count - 1) as f32)
+}
+
 fn cardinal(index: usize) -> (f32, f32) {
     match index % 4 {
         0 => (1.0, 0.0),
@@ -303,134 +291,21 @@ fn horizontal(rect: Rect, top: f32) -> CanopyPiece {
     }
 }
 
-fn rect_available(pieces: &[CanopyPiece], platform_rects: &[Rect], rect: Rect, hole: f32) -> bool {
-    if rect.overlaps_trunk(hole) {
-        return false;
-    }
-    if platform_rects
-        .iter()
-        .any(|other| rect.gap(other) < GAP_MIN - 1e-3)
-    {
-        return false;
-    }
-    let probe = horizontal(rect, 0.0);
-    !pieces.iter().any(|piece| piece.overlaps_3d(&probe))
-}
-
 pub(crate) fn generate_layout(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
-    if kind == VegetationKind::Willow {
-        return generate_sparse(seed, kind, scale);
+    match kind {
+        VegetationKind::Willow => generate_palm(seed, kind, scale),
+        VegetationKind::Conifer => generate_conifer(seed, kind, scale, true),
+        _ => generate_broadleaf(seed, kind, scale, true),
     }
-    generate_voxel_shell(seed, kind, scale, true)
 }
 
-/// Coarse LOD using the same voxel-shell silhouette and one plank per exposed
-/// cube face instead of the 4/9 panel subdivision.
+/// Coarse far-tree LOD in the same species idiom: broadleaf keeps one random
+/// panel per exposed face; conifer uses one coarse bar per ring cell.
 pub(crate) fn generate_simple_layout(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
-    if kind == VegetationKind::Willow {
-        return generate_sparse(seed, kind, scale);
-    }
-    generate_voxel_shell(seed, kind, scale, false)
-}
-
-/// Sparse-leaf trees (palm-like): four elongated flat platforms only.
-fn generate_sparse(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
-    let base_top = snap((2.25 + 0.15 * (scale - 1.0)).clamp(2.0, 2.6));
-    let hole = snap((0.22 * scale.clamp(0.85, 1.25) + 0.15).max(0.30));
-    let step_height = base_top / 5.0;
-    let trunk_rect = Rect {
-        cx: 0.0,
-        cz: 0.0,
-        hx: hole,
-        hz: hole,
-    };
-    let mut pieces = Vec::new();
-    let mut platform_rects: Vec<Rect> = Vec::new();
-    for level in 0..4usize {
-        let top = snap(step_height * (level + 1) as f32);
-        let anchor = platform_rects.last().copied();
-        for attempt in 0..240u64 {
-            let a = 5000 + level as u64 * 100 + attempt;
-            let long_axis_x = rand_unit(seed, a, 1) > 0.5;
-            let length = ARM_LENGTH * 2.0;
-            let width = ARM_LENGTH;
-            let size_x = if long_axis_x { length } else { width };
-            let size_z = if long_axis_x { width } else { length };
-            let rect = if let Some(anchor) = anchor {
-                let (dx, dz) = cardinal(attempt as usize);
-                let gap = snap(GAP_MIN + 0.15 * (attempt % 3) as f32);
-                let along = if dx != 0.0 { anchor.hx } else { anchor.hz };
-                let reach = (if dx != 0.0 { size_x } else { size_z }) * 0.5 + gap;
-                let lateral = if attempt < 4 {
-                    0.0
-                } else {
-                    (rand_signed(seed, a, 6) * 0.6 / SNAP).round() * SNAP
-                };
-                Rect {
-                    cx: snap(
-                        anchor.cx + dx * (along + reach) + if dx == 0.0 { lateral } else { 0.0 },
-                    ),
-                    cz: snap(
-                        anchor.cz + dz * (along + reach) + if dz == 0.0 { lateral } else { 0.0 },
-                    ),
-                    hx: size_x * 0.5,
-                    hz: size_z * 0.5,
-                }
-            } else {
-                let (dx, dz) = cardinal(attempt as usize);
-                let reach = (if dx != 0.0 { size_x } else { size_z }) * 0.5
-                    + hole
-                    + 0.15
-                    + 0.30 * (attempt % 3) as f32;
-                let lateral = (rand_signed(seed, a, 6) * 0.5 / SNAP).round() * SNAP;
-                Rect {
-                    cx: snap(dx * reach + if dx == 0.0 { lateral } else { 0.0 }),
-                    cz: snap(dz * reach + if dz == 0.0 { lateral } else { 0.0 }),
-                    hx: size_x * 0.5,
-                    hz: size_z * 0.5,
-                }
-            };
-            if rect.gap(&trunk_rect) < GAP_MIN - 1e-3 {
-                continue;
-            }
-            if !rect_available(&pieces, &platform_rects, rect, hole) {
-                continue;
-            }
-            let probe = horizontal(rect, top);
-            if pieces.iter().any(|piece| probe.overlaps_3d(piece)) {
-                continue;
-            }
-            if let Some(anchor) = anchor {
-                let gap = rect.gap(&anchor);
-                if !(GAP_MIN - 1e-3..=GAP_MAX).contains(&gap) {
-                    continue;
-                }
-            }
-            pieces.push(probe);
-            platform_rects.push(rect);
-            break;
-        }
-    }
-    let trunk_top = pieces
-        .iter()
-        .map(|piece| piece.center[1] + piece.half[1])
-        .fold(2.0, f32::max)
-        + 0.45;
-    let supports = pieces
-        .iter()
-        .map(|piece| CanopySupport {
-            x: piece.center[0],
-            z: piece.center[2],
-            hx: piece.half[0],
-            hz: piece.half[2],
-            top: piece.center[1] + piece.half[1],
-        })
-        .collect();
-    CanopyLayout {
-        kind,
-        pieces,
-        supports,
-        trunk_top,
+    match kind {
+        VegetationKind::Willow => generate_palm(seed, kind, scale),
+        VegetationKind::Conifer => generate_conifer(seed, kind, scale, false),
+        _ => generate_broadleaf(seed, kind, scale, false),
     }
 }
 
@@ -539,19 +414,23 @@ fn grow_layer(seed: u64, layer: usize, previous: Option<&CellSet>) -> CellSet {
     cells
 }
 
-fn outer_ring(cells: &CellSet) -> CellSet {
-    cells
-        .iter()
-        .copied()
-        .filter(|&(cx, cz)| {
-            [(cx + 2, cz), (cx - 2, cz), (cx, cz + 2), (cx, cz - 2)]
-                .iter()
-                .any(|neighbor| !cells.contains(neighbor))
-        })
-        .collect()
+fn broadleaf_layers(seed: u64) -> Vec<CellSet> {
+    let min_layers = 3usize;
+    let max_layers = 5usize;
+    let span = max_layers - min_layers + 1;
+    let layer_count = min_layers + (rand_unit(seed, 1, 1) * span as f32).floor() as usize;
+    let mut layers = Vec::with_capacity(layer_count);
+    let mut previous: Option<CellSet> = None;
+    for layer in 0..layer_count {
+        let full = grow_layer(seed, layer, previous.as_ref());
+        let scaled: CellSet = full.iter().map(|&(x, z)| (x * 2, z * 2)).collect();
+        layers.push(scaled);
+        previous = Some(full);
+    }
+    layers
 }
 
-/// Conifer silhouette: regular square rings in half-cube coordinates, each
+/// Conifer canopy layer: regular square rings in half-cube coordinates, each
 /// layer's radius shrinking by CONIFER_SLOPE_HALF half-cubes; ends at one cell.
 fn conifer_layers() -> Vec<CellSet> {
     let mut layers = Vec::new();
@@ -580,33 +459,147 @@ fn conifer_layers() -> Vec<CellSet> {
     layers
 }
 
-fn voxel_layers(seed: u64, kind: VegetationKind) -> Vec<CellSet> {
-    if kind == VegetationKind::Conifer {
-        return conifer_layers();
+/// Broadleaf leaf layer: the previous random panel scheme on the outer surface
+/// of the cotton-ball canopy layer (4/9 sub-panels with gaps and stagger).
+fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, detailed: bool) -> CanopyLayout {
+    let layers = broadleaf_layers(seed);
+    let base_y = snap((2.10 + 0.15 * (scale - 1.0)).clamp(1.80, 2.40));
+    let normals = [
+        (Vec3::X, 0usize),
+        (Vec3::NEG_X, 1),
+        (Vec3::Y, 2),
+        (Vec3::NEG_Y, 3),
+        (Vec3::Z, 4),
+        (Vec3::NEG_Z, 5),
+    ];
+    let mut pieces: Vec<CanopyPiece> = Vec::new();
+    for (layer_index, cells) in layers.iter().enumerate() {
+        let center_y = base_y + layer_index as f32 * CUBE;
+        for &(ix, iz) in cells {
+            let center = Vec3::new(ix as f32 * HALF_CUBE, center_y, iz as f32 * HALF_CUBE);
+            for (normal, normal_id) in normals {
+                let neighbor_present = match normal_id {
+                    0 => cells.contains(&(ix + 2, iz)),
+                    1 => cells.contains(&(ix - 2, iz)),
+                    2 => layers
+                        .get(layer_index + 1)
+                        .is_some_and(|next| next.contains(&(ix, iz))),
+                    3 => layer_index > 0 && layers[layer_index - 1].contains(&(ix, iz)),
+                    4 => cells.contains(&(ix, iz + 2)),
+                    _ => cells.contains(&(ix, iz - 2)),
+                };
+                if neighbor_present {
+                    continue;
+                }
+                let face_center = center + normal * HALF_CUBE;
+                let (u, v) = if normal_id == 2 || normal_id == 3 {
+                    (Vec3::X, Vec3::Z)
+                } else if normal_id == 0 || normal_id == 1 {
+                    (Vec3::Z, Vec3::Y)
+                } else {
+                    (Vec3::X, Vec3::Y)
+                };
+                let grid_seed = 500u64
+                    .wrapping_add(layer_index as u64)
+                    .wrapping_add((ix as u64).wrapping_mul(17))
+                    .wrapping_add((iz as u64).wrapping_mul(31))
+                    .wrapping_add(normal_id as u64 * 7);
+                let grid = if !detailed {
+                    1usize
+                } else if rand_unit(seed, grid_seed, 1) > 0.5 {
+                    2usize
+                } else {
+                    3usize
+                };
+                let panel_size = CUBE / grid as f32;
+                let keep_probability = if detailed { 0.74 } else { 0.88 };
+                let face_key = 600u64
+                    .wrapping_add(layer_index as u64 * 1009)
+                    .wrapping_add((ix as u64).wrapping_mul(31))
+                    .wrapping_add((iz as u64).wrapping_mul(131))
+                    .wrapping_add(normal_id as u64 * 7);
+                let mut kept = Vec::new();
+                for pu in 0..grid {
+                    for pv in 0..grid {
+                        let b = (pu * grid + pv) as u64 + 1;
+                        if rand_unit(seed, face_key, b) < keep_probability {
+                            kept.push((pu, pv));
+                        }
+                    }
+                }
+                if kept.is_empty() {
+                    let pick =
+                        (rand_unit(seed, face_key, 99) * (grid * grid) as f32).floor() as usize;
+                    kept.push((pick / grid, pick % grid));
+                }
+                for (pu, pv) in kept {
+                    let u_offset = (pu as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
+                    let v_offset = (pv as f32 + 0.5 - grid as f32 * 0.5) * panel_size;
+                    let stagger = if detailed {
+                        pick_step(
+                            seed,
+                            face_key,
+                            1000 + (pu * grid + pv) as u64,
+                            -0.30,
+                            0.15,
+                            5,
+                        )
+                    } else {
+                        0.0
+                    };
+                    let panel_center = face_center + u * u_offset + v * v_offset + normal * stagger;
+                    let panel_half_uv = panel_size * 0.42;
+                    let piece = if normal_id == 2 || normal_id == 3 {
+                        CanopyPiece {
+                            kind: PieceKind::Horizontal,
+                            center: [snap(panel_center.x), panel_center.y, snap(panel_center.z)],
+                            half: [panel_half_uv, CANOPY_PLANK_THICKNESS * 0.5, panel_half_uv],
+                        }
+                    } else if normal_id == 0 || normal_id == 1 {
+                        CanopyPiece {
+                            kind: PieceKind::Vertical,
+                            center: [panel_center.x, panel_center.y, snap(panel_center.z)],
+                            half: [CANOPY_PLANK_THICKNESS * 0.5, panel_half_uv, panel_half_uv],
+                        }
+                    } else {
+                        CanopyPiece {
+                            kind: PieceKind::Vertical,
+                            center: [snap(panel_center.x), panel_center.y, panel_center.z],
+                            half: [panel_half_uv, panel_half_uv, CANOPY_PLANK_THICKNESS * 0.5],
+                        }
+                    };
+                    if detailed && pieces.iter().any(|other| piece.overlaps_3d(other)) {
+                        continue;
+                    }
+                    pieces.push(piece);
+                }
+            }
+        }
     }
-    let min_layers = 3usize;
-    let max_layers = 5usize;
-    let span = max_layers - min_layers + 1;
-    let layer_count = min_layers + (rand_unit(seed, 1, 1) * span as f32).floor() as usize;
-    let mut layers = Vec::with_capacity(layer_count);
-    let mut previous: Option<CellSet> = None;
-    for layer in 0..layer_count {
-        let full = grow_layer(seed, layer, previous.as_ref());
-        let scaled: CellSet = full.iter().map(|&(x, z)| (x * 2, z * 2)).collect();
-        let ring = outer_ring(&scaled);
-        layers.push(if ring.is_empty() { scaled } else { ring });
-        previous = Some(full);
+    let supports = pieces
+        .iter()
+        .filter(|piece| piece.kind == PieceKind::Horizontal)
+        .map(|piece| CanopySupport {
+            x: piece.center[0],
+            z: piece.center[2],
+            hx: piece.half[0],
+            hz: piece.half[2],
+            top: piece.center[1] + piece.half[1],
+        })
+        .collect();
+    let trunk_top = base_y + (layers.len() as f32 - 0.75) * CUBE;
+    CanopyLayout {
+        kind,
+        pieces,
+        supports,
+        trunk_top,
     }
-    layers
 }
 
-fn generate_voxel_shell(
-    seed: u64,
-    kind: VegetationKind,
-    scale: f32,
-    detailed: bool,
-) -> CanopyLayout {
-    let layers = voxel_layers(seed, kind);
+/// Conifer leaf layer: 1/2-foot square vertical sticks with random density and
+/// stagger, no horizontal top/bottom panels; layer tops supply support.
+fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, detailed: bool) -> CanopyLayout {
+    let layers = conifer_layers();
     let base_y = snap((2.10 + 0.15 * (scale - 1.0)).clamp(1.80, 2.40));
     let bar_size = if detailed { BAR_SIZE } else { CUBE };
     let density = if detailed { 0.20 } else { 1.0 };
@@ -660,6 +653,69 @@ fn generate_voxel_shell(
         }
     }
     let trunk_top = base_y + (layers.len() as f32 - 0.75) * CUBE;
+    CanopyLayout {
+        kind,
+        pieces,
+        supports,
+        trunk_top,
+    }
+}
+
+/// Palm leaf layer: horizontal narrow strips only, stacked in multiple tiers;
+/// never any vertical panels.
+fn generate_palm(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
+    let base_top = snap((2.25 + 0.15 * (scale - 1.0)).clamp(2.0, 2.6));
+    let tiers = 2 + (rand_unit(seed, 77, 1) * 2.0).floor() as usize; // 2 or 3
+    let tier_gap = 1.05;
+    let length = ARM_LENGTH * 2.0;
+    let width = ARM_LENGTH * 0.5;
+    let hole = snap((0.22 * scale.clamp(0.85, 1.25) + 0.15).max(0.30));
+    let mut pieces = Vec::new();
+    let mut supports = Vec::new();
+    for tier in 0..tiers {
+        let top = snap(base_top + tier as f32 * tier_gap);
+        let phase = if rand_unit(seed, 80 + tier as u64, 1) > 0.5 {
+            0usize
+        } else {
+            1usize
+        };
+        for arm in 0..4usize {
+            let (dx, dz) = cardinal((arm + phase) % 4);
+            let long_axis_x = dx != 0.0;
+            let reach = hole + length * 0.5 + 0.20 + 0.15 * tier as f32;
+            let lateral = snap(rand_signed(seed, 100 + tier as u64 * 10 + arm as u64, 1) * 0.25);
+            let cx = snap(dx * reach + if dx == 0.0 { lateral } else { 0.0 });
+            let cz = snap(dz * reach + if dz == 0.0 { lateral } else { 0.0 });
+            let rect = Rect {
+                cx,
+                cz,
+                hx: if long_axis_x {
+                    length * 0.5
+                } else {
+                    width * 0.5
+                },
+                hz: if long_axis_x {
+                    width * 0.5
+                } else {
+                    length * 0.5
+                },
+            };
+            let piece = horizontal(rect, top);
+            supports.push(CanopySupport {
+                x: rect.cx,
+                z: rect.cz,
+                hx: rect.hx,
+                hz: rect.hz,
+                top,
+            });
+            pieces.push(piece);
+        }
+    }
+    let trunk_top = pieces
+        .iter()
+        .map(|piece| piece.center[1] + piece.half[1])
+        .fold(2.0, f32::max)
+        + 0.45;
     CanopyLayout {
         kind,
         pieces,
@@ -1030,65 +1086,80 @@ mod tests {
     }
 
     #[test]
-    fn voxel_layers_are_connected_and_stacked() {
+    fn canopy_silhouettes_are_connected_and_stacked() {
         for seed in [1u64, 7, 42, 2026] {
-            let conifer = voxel_layers(seed, VegetationKind::Conifer);
+            let conifer = conifer_layers();
             assert_eq!(conifer.len(), 5);
             assert_eq!(conifer.last().unwrap().len(), 1);
             assert!(conifer.last().unwrap().contains(&(0, 0)));
             for layer in &conifer {
                 assert!(connected(layer, 2));
             }
-            let broadleaf = voxel_layers(seed, VegetationKind::Broadleaf);
+            let broadleaf = broadleaf_layers(seed);
             assert!((3..=5).contains(&broadleaf.len()));
             for cells in &broadleaf {
                 assert!(!cells.is_empty());
                 assert!(!cells.contains(&(0, 0)));
                 assert!(connected(cells, 2));
-                for &(cx, cz) in cells {
-                    assert!(
-                        [(cx + 2, cz), (cx - 2, cz), (cx, cz + 2), (cx, cz - 2)]
-                            .iter()
-                            .any(|n| !cells.contains(n)),
-                        "interior cell in outer ring"
-                    );
-                }
             }
         }
     }
 
     #[test]
-    fn canopy_is_vertical_bars_not_horizontal_planks() {
-        for kind in [VegetationKind::Broadleaf, VegetationKind::Conifer] {
-            let detailed = generate_layout(19, kind, 1.0);
-            assert!(detailed.pieces.len() > 20);
-            assert!(!detailed.supports.is_empty());
-            for bar in &detailed.pieces {
-                assert_eq!(bar.kind, PieceKind::Vertical);
-                assert!((bar.half[0] * 2.0 - BAR_SIZE).abs() < 1e-4);
-                assert!((bar.half[2] * 2.0 - BAR_SIZE).abs() < 1e-4);
-                assert!(bar.half[1] > bar.half[0]);
-            }
-            let coarse = generate_simple_layout(19, kind, 1.0);
-            assert!(!coarse.pieces.is_empty());
-            for bar in &coarse.pieces {
-                assert_eq!(bar.kind, PieceKind::Vertical);
-                assert!((bar.half[0] * 2.0 - CUBE).abs() < 1e-4);
-            }
+    fn species_leaf_layers_use_their_own_piece_style() {
+        // Broadleaf: previous random horizontal/vertical panels.
+        let broadleaf = generate_layout(19, VegetationKind::Broadleaf, 1.0);
+        assert!(broadleaf.pieces.len() > 20);
+        assert!(
+            broadleaf
+                .pieces
+                .iter()
+                .any(|piece| piece.kind == PieceKind::Horizontal)
+        );
+        assert!(
+            broadleaf
+                .pieces
+                .iter()
+                .any(|piece| piece.kind == PieceKind::Vertical)
+        );
+        for piece in &broadleaf.pieces {
+            let thin = piece.half[0].min(piece.half[1].min(piece.half[2]));
+            assert!((thin * 2.0 - CANOPY_PLANK_THICKNESS).abs() < 1e-4);
         }
-    }
-
-    #[test]
-    fn sparse_tree_uses_four_elongated_flat_platforms() {
-        let layout = generate_layout(11, VegetationKind::Willow, 1.0);
-        assert_eq!(layout.pieces.len(), 4);
-        for piece in &layout.pieces {
+        // Conifer: vertical sticks only, half-foot square in detailed mode.
+        let conifer = generate_layout(19, VegetationKind::Conifer, 1.0);
+        assert!(conifer.pieces.len() > 20);
+        for bar in &conifer.pieces {
+            assert_eq!(bar.kind, PieceKind::Vertical);
+            assert!((bar.half[0] * 2.0 - BAR_SIZE).abs() < 1e-4);
+            assert!((bar.half[2] * 2.0 - BAR_SIZE).abs() < 1e-4);
+            assert!(bar.half[1] > bar.half[0]);
+        }
+        let coarse = generate_simple_layout(19, VegetationKind::Conifer, 1.0);
+        assert!(!coarse.pieces.is_empty());
+        for bar in &coarse.pieces {
+            assert_eq!(bar.kind, PieceKind::Vertical);
+            assert!((bar.half[0] * 2.0 - CUBE).abs() < 1e-4);
+        }
+        // Palm: only horizontal narrow strips across multiple tiers.
+        let palm = generate_layout(11, VegetationKind::Willow, 1.0);
+        assert!(palm.pieces.len() >= 8);
+        assert_eq!(palm.pieces.len() % 4, 0);
+        for piece in &palm.pieces {
             assert_eq!(piece.kind, PieceKind::Horizontal);
+            assert!(!layout_has_vertical(&palm));
             let long = piece.half[0].max(piece.half[2]) * 2.0;
             let short = piece.half[0].min(piece.half[2]) * 2.0;
             assert!((long - 1.2).abs() < 1e-3, "length {long}");
-            assert!((short - 0.6).abs() < 1e-3, "width {short}");
+            assert!((short - 0.3).abs() < 1e-3, "width {short}");
         }
+    }
+
+    fn layout_has_vertical(layout: &CanopyLayout) -> bool {
+        layout
+            .pieces
+            .iter()
+            .any(|piece| piece.kind == PieceKind::Vertical)
     }
 
     #[test]
