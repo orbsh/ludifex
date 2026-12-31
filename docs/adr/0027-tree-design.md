@@ -40,8 +40,8 @@ and large random holes can drop a walker to a lower tier.
      probability into a width-doubled region before cutting, producing large
      colour blocks crossing voxel boundaries. Conifer places 0.05 m diameter short vertical sticks (one third of the old
      0.15 m) around each tier's square perimeter: detailed LOD uses 0.15 m
-     spacing (double density), keep chance 0.78, in two concentric square rings
-     separated by 0.15 m; sticks are 0.40 m tall — one third of the old ~1.2 m
+     spacing (double density), keep chance 0.78, in one ring (the two-ring
+     trial was too dense); sticks are 0.40 m tall — one third of the old ~1.2 m
      sticks — centred between tier floors; mid/far LOD keeps one coarser ring
      to control geometry cost; palm uses only horizontal narrow strips
      (1.2 × 0.3 m) in 2–3 stacked tiers and never vertical panels.
@@ -53,8 +53,9 @@ and large random holes can drop a walker to a lower tier.
    varied large/small boards under the same visible bounds: min side 0.22 m,
    max side 1.05 m, aspect ratio ≤ 1.60, random omissions/gaps, at least one
    board per cell; no regular 2×2 or 3×3 grid). Conifer has an independent floor for
-   every 2-foot sub-tier, with board edges strictly inside the innermost stick
-   ring (board half-extent = innermost radius − stick diameter); broadleaf floors span every
+   every 2-foot sub-tier, 0.05 m thick (same as the stick diameter), with board
+   edges strictly inside the stick ring (board half-extent = tier radius −
+   stick diameter); other species keep 0.15 m thick horizontal boards; broadleaf floors span every
    occupied cell of the layer.
 3. **Tier floors are deliberately uneven and can have big holes.**
    - Board tops are staggered in 0.15 m steps over −0.30..+0.30 m, so adjacent

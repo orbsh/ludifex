@@ -36,6 +36,15 @@ type CellSet = BTreeSet<(i32, i32)>;
 
 const SNAP: f32 = 0.15;
 pub(crate) const CANOPY_PLANK_THICKNESS: f32 = 0.15;
+
+/// Conifer tier boards are as thin as the conifer sticks; other species keep
+/// the heavier canopy plank thickness.
+fn platform_thickness(kind: VegetationKind) -> f32 {
+    match kind {
+        VegetationKind::Conifer => CONIFER_STICK_SIZE,
+        _ => CANOPY_PLANK_THICKNESS,
+    }
+}
 /// 6 feet (1 尺 = 0.30 m): coarse silhouette cube edge.
 const CUBE: f32 = 1.80;
 const HALF_CUBE: f32 = CUBE * 0.5;
@@ -49,13 +58,15 @@ const CONIFER_TIER_SPACING: f32 = CUBE / 3.0;
 const CONIFER_BASE_RADIUS: f32 = 2.10;
 const CONIFER_TOP_RADIUS: f32 = 0.15;
 /// Short conifer sticks: one third of the old 1.2 m sticks, diameter one
-/// third of BAR_SIZE (0.05 m), dense perimeter placement in two concentric
-/// rings at detailed LOD (spacing 0.15 m = double density).
+/// third of BAR_SIZE (0.05 m), dense perimeter placement at detailed LOD
+/// (spacing 0.15 m = double density; one ring after two rings looked dense).
 const CONIFER_STICK_HEIGHT: f32 = 0.40;
 const CONIFER_STICK_SIZE: f32 = BAR_SIZE / 3.0;
 const CONIFER_STICK_SPACING: f32 = BAR_SIZE;
 const CONIFER_STICK_KEEP_CHANCE: f32 = 0.78;
-const CONIFER_RING_LAYERS: usize = 2;
+/// One ring after the two-ring trial looked too dense in game; keep the
+/// constant so the ring count stays a single tunable.
+const CONIFER_RING_LAYERS: usize = 1;
 const CONIFER_RING_GAP: f32 = BAR_SIZE;
 /// Approximate human arm length; plank dimensions are 1-2 arm lengths.
 const ARM_LENGTH: f32 = 0.60;
@@ -1137,6 +1148,7 @@ fn push_floor_panels(
     width_v: f32,
     top: f32,
     detailed: bool,
+    thickness: f32,
     pieces: &mut Vec<CanopyPiece>,
 ) {
     if !detailed {
@@ -1150,8 +1162,8 @@ fn push_floor_panels(
         };
         pieces.push(CanopyPiece {
             kind: PieceKind::Horizontal,
-            center: [center_x, top - CANOPY_PLANK_THICKNESS * 0.5, center_z],
-            half: [half_u, CANOPY_PLANK_THICKNESS * 0.5, half_v],
+            center: [center_x, top - thickness * 0.5, center_z],
+            half: [half_u, thickness * 0.5, half_v],
         });
         return;
     }
@@ -1177,10 +1189,10 @@ fn push_floor_panels(
             kind: PieceKind::Horizontal,
             center: [
                 center_x + rect.center_u(),
-                top - CANOPY_PLANK_THICKNESS * 0.5 + stagger,
+                top - thickness * 0.5 + stagger,
                 center_z + rect.center_v(),
             ],
-            half: [half_u, CANOPY_PLANK_THICKNESS * 0.5, half_v],
+            half: [half_u, thickness * 0.5, half_v],
         });
         emitted += 1;
     }
@@ -1189,8 +1201,8 @@ fn push_floor_panels(
         let half_v = (width_v * 0.5 - leaf_gap_half()).max(0.05);
         pieces.push(CanopyPiece {
             kind: PieceKind::Horizontal,
-            center: [center_x, top - CANOPY_PLANK_THICKNESS * 0.5, center_z],
-            half: [half_u, CANOPY_PLANK_THICKNESS * 0.5, half_v],
+            center: [center_x, top - thickness * 0.5, center_z],
+            half: [half_u, thickness * 0.5, half_v],
         });
     }
 }
@@ -1426,6 +1438,7 @@ fn generate_broadleaf(
                 region.width_v,
                 layer_top,
                 detailed,
+                platform_thickness(kind),
                 &mut pieces,
             );
         }
@@ -1470,8 +1483,8 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod)
         let floor_top = base_y + tier as f32 * spacing;
         let tier_key = 9000u64.wrapping_add(tier as u64 * 7919);
 
-        // Short vertical sticks around the square perimeter in two concentric
-        // rings at detailed LOD; far LOD keeps one coarse ring for performance.
+        // Short vertical sticks around the square perimeter (one ring at
+        // current tuning); far LOD keeps one coarse ring for performance.
         let ring_layers = if detailed { CONIFER_RING_LAYERS } else { 1 };
         let stick_size = if detailed {
             CONIFER_STICK_SIZE
@@ -1546,6 +1559,7 @@ fn generate_conifer(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod)
                     cell,
                     floor_top,
                     detailed,
+                    platform_thickness(kind),
                     &mut pieces,
                 );
             }
@@ -2938,7 +2952,7 @@ mod tests {
                     );
                 }
                 PieceKind::Horizontal => {
-                    assert!((piece.half[1] * 2.0 - CANOPY_PLANK_THICKNESS).abs() < 1e-4);
+                    assert!((piece.half[1] * 2.0 - CONIFER_STICK_SIZE).abs() < 1e-4);
                 }
             }
         }
@@ -3238,7 +3252,7 @@ mod tests {
                 for piece in &horizontal {
                     if detailed {
                         assert!(
-                            (piece.half[1] * 2.0 - CANOPY_PLANK_THICKNESS).abs() < 1e-4,
+                            (piece.half[1] * 2.0 - platform_thickness(kind)).abs() < 1e-4,
                             "detailed horizontal floor boards are thin and solid"
                         );
                     } else {
