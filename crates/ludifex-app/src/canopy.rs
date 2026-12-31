@@ -20,8 +20,10 @@
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Mesh as BevyMesh, PrimitiveTopology, VertexAttributeValues};
+use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
-use bevy::render::render_resource::Face;
+use bevy::render::render_resource::{AsBindGroup, BlendState, Face};
+use bevy::shader::ShaderRef;
 use ludifex_bevy::{CanopyBoard, CanopyPlatform};
 use ludifex_world::VegetationKind;
 use std::collections::{BTreeSet, HashMap};
@@ -135,10 +137,12 @@ impl Weather {
 pub(crate) struct CanopyLook {
     pub leaf_faces: bool,
     pub leaf_outline: bool,
+    pub leaf_haze: bool,
     pub leaf_contour: bool,
     pub floor_faces: bool,
     pub floor_outline: bool,
     pub floor_contour: bool,
+    pub snow_floor: bool,
     pub edges: bool,
 }
 
@@ -151,21 +155,20 @@ pub(crate) fn canopy_look(
     let leafless = winter && kind != VegetationKind::Conifer;
     let snow = winter && weather == Weather::Snow;
     CanopyLook {
-        // Winter leafless trees do not render their vertical leaf geometry at
-        // all (no green faces, no outline hull, no wireframe): only the
-        // horizontal floor boards remain.
+        // Winter leafless trees render normally (normal outline hull) but the
+        // green leaf faces are replaced by the white high-transparency depth-
+        // writing haze material; normal opaque leaf faces are hidden.
         leaf_faces: !leafless,
-        // Winter leafless trees show a hollow outline shell (contour bars)
-        // instead of the filled hull: the filled hull alone renders as a solid
-        // black blob because its back faces cover the whole silhouette.
-        leaf_outline: !winter || kind == VegetationKind::Conifer,
-        leaf_contour: leafless,
-        // Snow keeps white opaque floor boards; clear/rain winter turns floor
-        // boards into their outline hulls. Non-winter always renders boards
-        // (opaque surface + normal outline).
+        leaf_outline: true,
+        leaf_haze: leafless,
+        leaf_contour: false,
+        // Snow keeps near-opaque white floor boards; clear/rain winter turns
+        // floor boards into hollow contour shells. Non-winter always renders
+        // opaque boards with normal outline.
         floor_faces: !winter || snow,
         floor_outline: !winter,
         floor_contour: winter && !snow,
+        snow_floor: snow,
         edges: false,
     }
 }
@@ -274,6 +277,7 @@ pub(crate) struct CanopyMeshes {
     pub shadow_floor: BevyMesh,
     pub outline: BevyMesh,
     pub outline_floor: BevyMesh,
+    pub winter_leaf: BevyMesh,
     pub contour: BevyMesh,
     pub contour_floor: BevyMesh,
     pub edges: BevyMesh,
@@ -288,6 +292,7 @@ pub(crate) struct CanopyVisual {
     pub shadow_floor_mesh: Handle<BevyMesh>,
     pub outline_child: Entity,
     pub outline_floor_child: Entity,
+    pub winter_leaf_child: Entity,
     pub contour_child: Entity,
     pub contour_floor_child: Entity,
     pub shadow_child: Entity,
@@ -297,9 +302,50 @@ pub(crate) struct CanopyVisual {
     pub edges_child: Entity,
 }
 
+/// Translucent white winter leaf material. It is intentionally classified as
+/// an opaque-phase material and given alpha blending in `specialize`, so it
+/// writes depth. That depth lets the normal inverted-hull outline (rendered
+/// afterwards in the transparent phase) appear only on the silhouette instead
+/// of filling the whole tree with dark back faces.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub(crate) struct WinterLeafMaterial {
+    #[uniform(0)]
+    pub color: LinearRgba,
+}
+
+impl Material for WinterLeafMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/winter_leaf.wgsl".into()
+    }
+
+    fn alpha_mode(&self) -> bevy::material::AlphaMode {
+        bevy::material::AlphaMode::Opaque
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::render::mesh::MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        if let Some(target) = descriptor
+            .fragment
+            .as_mut()
+            .and_then(|fragment| fragment.targets.get_mut(0))
+            .and_then(|target| target.as_mut())
+        {
+            target.blend = Some(BlendState::ALPHA_BLENDING);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Resource, Clone)]
 pub(crate) struct CanopyMaterials {
     pub outline: Handle<StandardMaterial>,
+    pub outline_winter: Handle<StandardMaterial>,
+    pub winter_leaf: Handle<WinterLeafMaterial>,
+    pub floor_snow: Handle<StandardMaterial>,
     pub contour: Handle<StandardMaterial>,
     pub edges: Handle<StandardMaterial>,
     pub lit: HashMap<(CanopySeason, VegetationKind), Handle<StandardMaterial>>,
@@ -310,7 +356,10 @@ pub(crate) struct CanopyMaterials {
     pub faded_shadow: HashMap<(CanopySeason, VegetationKind), Handle<StandardMaterial>>,
 }
 
-pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) -> CanopyMaterials {
+pub(crate) fn make_canopy_materials(
+    materials: &mut Assets<StandardMaterial>,
+    leaf_materials: &mut Assets<WinterLeafMaterial>,
+) -> CanopyMaterials {
     use bevy::material::AlphaMode;
     let opaque_mat = |materials: &mut Assets<StandardMaterial>, rgb: [f32; 3]| {
         materials.add(StandardMaterial {
@@ -349,6 +398,26 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
         unlit: true,
         cull_mode: None,
         ..default()
+    });
+    // Transparent-phase outline material: rendered after the depth-writing
+    // winter leaf haze so only the silhouette band survives the depth test.
+    let outline_winter = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.055, 0.045, 0.035, 1.0),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        cull_mode: Some(Face::Front),
+        ..default()
+    });
+    let winter_leaf = leaf_materials.add(WinterLeafMaterial {
+        color: LinearRgba::new(0.98, 0.99, 1.0, 0.08),
+    });
+    // Snow-covered horizontal boards: near opaque white (slight translucency).
+    let floor_snow = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.98, 0.99, 1.0, 0.90),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        cull_mode: None,
+        ..Default::default()
     });
     let edges = materials.add(StandardMaterial {
         base_color: Color::srgb(0.16, 0.13, 0.10),
@@ -411,6 +480,9 @@ pub(crate) fn make_canopy_materials(materials: &mut Assets<StandardMaterial>) ->
     }
     CanopyMaterials {
         outline,
+        outline_winter,
+        winter_leaf,
+        floor_snow,
         contour,
         edges,
         lit,
@@ -1815,7 +1887,6 @@ impl CanopyLayout {
                 push_box_contour(&mut contour_floor, center, half, OUTLINE_MARGIN * 1.3);
             } else {
                 push_box_faces(&mut lit, &mut shadow, center, half, sun);
-                push_box_contour(&mut contour, center, half, OUTLINE_MARGIN * 1.3);
             }
             let margin = OUTLINE_MARGIN.min(half.min_element() * 0.5);
             if is_floor {
@@ -1837,6 +1908,8 @@ impl CanopyLayout {
             }
             push_box_edge_lines(&mut edge_lines, center, half);
         }
+        let mut winter_leaf = lit.clone();
+        winter_leaf.append(shadow.clone());
         CanopyMeshes {
             lit: lit.into_bevy(),
             shadow: shadow.into_bevy(),
@@ -1844,6 +1917,7 @@ impl CanopyLayout {
             shadow_floor: shadow_floor.into_bevy(),
             outline: outline.into_bevy(),
             outline_floor: outline_floor.into_bevy(),
+            winter_leaf: winter_leaf.into_bevy(),
             contour: contour.into_bevy(),
             contour_floor: contour_floor.into_bevy(),
             edges: edge_lines_mesh(&edge_lines),
@@ -2149,7 +2223,8 @@ pub(crate) struct LudifexCanopyPlugin;
 
 impl Plugin for LudifexCanopyPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CanopySun>()
+        app.add_plugins(bevy::pbr::MaterialPlugin::<WinterLeafMaterial>::default())
+            .init_resource::<CanopySun>()
             .init_resource::<CanopyRuntime>()
             .insert_resource(CanopySeason::from_env())
             .insert_resource(Weather::from_env())
@@ -2268,6 +2343,7 @@ pub(crate) fn spawn_canopy(
     let outline_floor_empty = empty(&built.outline_floor);
     let contour_empty = empty(&built.contour);
     let contour_floor_empty = empty(&built.contour_floor);
+    let winter_leaf_empty = empty(&built.winter_leaf);
     let edges_empty = empty(&built.edges);
     let lit_mesh = if lit_empty {
         Handle::default()
@@ -2309,6 +2385,11 @@ pub(crate) fn spawn_canopy(
     } else {
         meshes.add(built.contour_floor)
     };
+    let winter_leaf_mesh = if winter_leaf_empty {
+        Handle::default()
+    } else {
+        meshes.add(built.winter_leaf)
+    };
     let edges_mesh = if edges_empty {
         Handle::default()
     } else {
@@ -2335,10 +2416,26 @@ pub(crate) fn spawn_canopy(
     };
     let leaf_visible = vis(look.leaf_faces);
     let leaf_outline_visible = vis(look.leaf_outline);
+    let leaf_haze_visible = vis(look.leaf_haze);
     let leaf_contour_visible = vis(look.leaf_contour);
     let floor_visible = vis(look.floor_faces);
     let floor_outline_visible = vis(look.floor_outline);
     let floor_contour_visible = vis(look.floor_contour);
+    let outline_material = if look.leaf_haze {
+        materials.outline_winter.clone()
+    } else {
+        materials.outline.clone()
+    };
+    let lit_floor_material = if look.snow_floor {
+        materials.floor_snow.clone()
+    } else {
+        lit_material.clone()
+    };
+    let shadow_floor_material = if look.snow_floor {
+        materials.floor_snow.clone()
+    } else {
+        shadow_material.clone()
+    };
     let root = commands
         .spawn((
             Transform::from_translation(origin),
@@ -2367,7 +2464,7 @@ pub(crate) fn spawn_canopy(
         commands,
         outline_mesh.clone(),
         outline_empty,
-        materials.outline.clone(),
+        outline_material,
         leaf_outline_visible,
     );
     let outline_floor_child = spawn_child(
@@ -2384,6 +2481,17 @@ pub(crate) fn spawn_canopy(
         materials.contour.clone(),
         leaf_contour_visible,
     );
+    let winter_leaf_child = if winter_leaf_empty {
+        commands.spawn((leaf_haze_visible,)).id()
+    } else {
+        commands
+            .spawn((
+                Mesh3d(winter_leaf_mesh.clone()),
+                MeshMaterial3d(materials.winter_leaf.clone()),
+                leaf_haze_visible,
+            ))
+            .id()
+    };
     let contour_floor_child = spawn_child(
         commands,
         contour_floor_mesh,
@@ -2409,14 +2517,14 @@ pub(crate) fn spawn_canopy(
         commands,
         shadow_floor_mesh.clone(),
         shadow_floor_empty,
-        shadow_material.clone(),
+        shadow_floor_material,
         floor_visible,
     );
     let lit_floor_child = spawn_child(
         commands,
         lit_floor_mesh.clone(),
         lit_floor_empty,
-        lit_material,
+        lit_floor_material,
         floor_visible,
     );
     let edges_child = spawn_child(
@@ -2429,6 +2537,7 @@ pub(crate) fn spawn_canopy(
     commands.entity(root).add_children(&[
         outline_child,
         outline_floor_child,
+        winter_leaf_child,
         contour_child,
         contour_floor_child,
         shadow_child,
@@ -2445,6 +2554,7 @@ pub(crate) fn spawn_canopy(
         shadow_floor_mesh,
         outline_child,
         outline_floor_child,
+        winter_leaf_child,
         contour_child,
         contour_floor_child,
         shadow_child,
@@ -2461,7 +2571,8 @@ fn apply_canopy_season(
     weather: Res<Weather>,
     materials: Option<Res<CanopyMaterials>>,
     visuals: Query<&CanopyVisual>,
-    mut nodes: Query<(&mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
+    mut visibility_nodes: Query<&mut Visibility>,
+    mut material_nodes: Query<&mut MeshMaterial3d<StandardMaterial>>,
 ) {
     if !season.is_changed() && !weather.is_changed() {
         return;
@@ -2478,50 +2589,94 @@ fn apply_canopy_season(
     };
     for visual in &visuals {
         let look = canopy_look(*season, *weather, visual.layout.kind);
-        let set_vis =
-            |nodes: &mut Query<(&mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
-             entity: Entity,
-             shown: bool| {
-                if let Ok((mut visibility, _)) = nodes.get_mut(entity) {
-                    *visibility = vis(shown);
-                }
-            };
-        set_vis(&mut nodes, visual.outline_child, look.leaf_outline);
-        set_vis(&mut nodes, visual.outline_floor_child, look.floor_outline);
-        set_vis(&mut nodes, visual.contour_child, look.leaf_contour);
-        set_vis(&mut nodes, visual.contour_floor_child, look.floor_contour);
-        set_vis(&mut nodes, visual.shadow_child, look.leaf_faces);
-        set_vis(&mut nodes, visual.lit_child, look.leaf_faces);
-        set_vis(&mut nodes, visual.lit_floor_child, look.floor_faces);
-        set_vis(&mut nodes, visual.shadow_floor_child, look.floor_faces);
-        set_vis(&mut nodes, visual.edges_child, look.edges);
+        let set_vis = |nodes: &mut Query<&mut Visibility>, entity: Entity, shown: bool| {
+            if let Ok(mut visibility) = nodes.get_mut(entity) {
+                *visibility = vis(shown);
+            }
+        };
+        set_vis(
+            &mut visibility_nodes,
+            visual.outline_child,
+            look.leaf_outline,
+        );
+        set_vis(
+            &mut visibility_nodes,
+            visual.outline_floor_child,
+            look.floor_outline,
+        );
+        set_vis(
+            &mut visibility_nodes,
+            visual.winter_leaf_child,
+            look.leaf_haze,
+        );
+        set_vis(
+            &mut visibility_nodes,
+            visual.contour_child,
+            look.leaf_contour,
+        );
+        set_vis(
+            &mut visibility_nodes,
+            visual.contour_floor_child,
+            look.floor_contour,
+        );
+        set_vis(&mut visibility_nodes, visual.shadow_child, look.leaf_faces);
+        set_vis(&mut visibility_nodes, visual.lit_child, look.leaf_faces);
+        set_vis(
+            &mut visibility_nodes,
+            visual.lit_floor_child,
+            look.floor_faces,
+        );
+        set_vis(
+            &mut visibility_nodes,
+            visual.shadow_floor_child,
+            look.floor_faces,
+        );
+        set_vis(&mut visibility_nodes, visual.edges_child, look.edges);
 
-        let lit_material = materials.lit.get(&(*season, visual.layout.kind)).cloned();
-        let shadow_material = materials
-            .shadow
-            .get(&(*season, visual.layout.kind))
-            .cloned();
-        if look.leaf_faces {
-            if let Some(material) = &lit_material
-                && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.lit_child)
-            {
+        let set_mat = |nodes: &mut Query<&mut MeshMaterial3d<StandardMaterial>>,
+                       entity: Entity,
+                       material: &Handle<StandardMaterial>| {
+            if let Ok(mut mesh_material) = nodes.get_mut(entity) {
                 mesh_material.0 = material.clone();
             }
-            if let Some(material) = &shadow_material
-                && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.shadow_child)
-            {
-                mesh_material.0 = material.clone();
+        };
+        let outline = if look.leaf_haze {
+            &materials.outline_winter
+        } else {
+            &materials.outline
+        };
+        set_mat(&mut material_nodes, visual.outline_child, outline);
+        set_mat(
+            &mut material_nodes,
+            visual.outline_floor_child,
+            &materials.outline,
+        );
+        let lit_material = materials.lit.get(&(*season, visual.layout.kind));
+        let shadow_material = materials.shadow.get(&(*season, visual.layout.kind));
+        if let Some(material) = lit_material {
+            set_mat(&mut material_nodes, visual.lit_child, material);
+        }
+        if let Some(material) = shadow_material {
+            set_mat(&mut material_nodes, visual.shadow_child, material);
+        }
+        if look.snow_floor {
+            set_mat(
+                &mut material_nodes,
+                visual.lit_floor_child,
+                &materials.floor_snow,
+            );
+            set_mat(
+                &mut material_nodes,
+                visual.shadow_floor_child,
+                &materials.floor_snow,
+            );
+        } else {
+            if let Some(material) = lit_material {
+                set_mat(&mut material_nodes, visual.lit_floor_child, material);
             }
-        }
-        if let Some(material) = &lit_material
-            && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.lit_floor_child)
-        {
-            mesh_material.0 = material.clone();
-        }
-        if let Some(material) = &shadow_material
-            && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.shadow_floor_child)
-        {
-            mesh_material.0 = material.clone();
+            if let Some(material) = shadow_material {
+                set_mat(&mut material_nodes, visual.shadow_floor_child, material);
+            }
         }
     }
 }
@@ -2679,27 +2834,37 @@ mod tests {
     }
 
     #[test]
-    fn horizontal_floor_materials_are_opaque() {
+    fn floor_materials_are_opaque_in_summer_and_near_opaque_snow_in_winter() {
         let mut assets = Assets::<StandardMaterial>::default();
-        let canopy = make_canopy_materials(&mut assets);
+        let mut leaf_assets = Assets::<WinterLeafMaterial>::default();
+        let canopy = make_canopy_materials(&mut assets, &mut leaf_assets);
         for season in [
             CanopySeason::Spring,
             CanopySeason::Summer,
             CanopySeason::Autumn,
-            CanopySeason::Winter,
         ] {
             for maps in [&canopy.lit, &canopy.shadow] {
                 let material = assets
                     .get(&maps[&(season, VegetationKind::Broadleaf)])
                     .expect("canopy material exists");
-                assert_eq!(
-                    material.alpha_mode,
-                    AlphaMode::Opaque,
-                    "tree floor surfaces stay opaque in {season:?}"
-                );
+                assert_eq!(material.alpha_mode, AlphaMode::Opaque);
                 assert!(material.base_color.to_srgba().alpha >= 0.999);
             }
         }
+        let snow = assets.get(&canopy.floor_snow).expect("snow floor material");
+        assert_eq!(snow.alpha_mode, AlphaMode::Blend);
+        let alpha = snow.base_color.to_srgba().alpha;
+        assert!(
+            (0.85..1.0).contains(&alpha),
+            "snow floor is near opaque, got {alpha}"
+        );
+        let winter_leaf = leaf_assets
+            .get(&canopy.winter_leaf)
+            .expect("winter leaf material");
+        assert!(
+            winter_leaf.color.alpha <= 0.12,
+            "winter leaf is close to fully transparent"
+        );
     }
 
     #[test]
@@ -2850,8 +3015,10 @@ mod tests {
             "floor boards have their own outline mesh for winter clear weather"
         );
         assert!(
-            a.contour.attribute(BevyMesh::ATTRIBUTE_POSITION).is_some(),
-            "leaf contour shell exists for winter"
+            a.winter_leaf
+                .attribute(BevyMesh::ATTRIBUTE_POSITION)
+                .is_some(),
+            "winter haze mesh exists"
         );
         assert!(
             a.contour_floor
@@ -2885,7 +3052,8 @@ mod tests {
             Weather::Snow,
             VegetationKind::Broadleaf,
         );
-        assert!(!snow.leaf_faces && !snow.leaf_outline && snow.leaf_contour && !snow.edges);
+        assert!(!snow.leaf_faces && snow.leaf_outline && snow.leaf_haze && !snow.leaf_contour);
+        assert!(!snow.edges && snow.snow_floor);
         assert!(snow.floor_faces && !snow.floor_outline && !snow.floor_contour);
 
         let clear = canopy_look(
@@ -2893,7 +3061,8 @@ mod tests {
             Weather::Clear,
             VegetationKind::Broadleaf,
         );
-        assert!(!clear.leaf_faces && !clear.leaf_outline && clear.leaf_contour && !clear.edges);
+        assert!(!clear.leaf_faces && clear.leaf_outline && clear.leaf_haze && !clear.leaf_contour);
+        assert!(!clear.edges && !clear.snow_floor);
         assert!(!clear.floor_faces && !clear.floor_outline && clear.floor_contour);
 
         let rain = canopy_look(
@@ -2912,7 +3081,10 @@ mod tests {
             Weather::Rain,
             VegetationKind::Broadleaf,
         );
-        assert!(summer.leaf_faces && summer.leaf_outline && !summer.leaf_contour);
+        assert!(
+            summer.leaf_faces && summer.leaf_outline && !summer.leaf_haze && !summer.leaf_contour
+        );
+        assert!(!summer.snow_floor);
         assert!(summer.floor_faces && summer.floor_outline && !summer.floor_contour);
     }
 

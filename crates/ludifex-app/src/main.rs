@@ -212,6 +212,7 @@ fn setup_scene(
     mut console: ResMut<LudifexConsole>,
     mut meshes: ResMut<Assets<BevyMesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut leaf_materials: ResMut<Assets<canopy::WinterLeafMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut visibility: ResMut<ChunkVisibility>,
     asset_server: Res<AssetServer>,
@@ -652,7 +653,7 @@ fn setup_scene(
         reflectance: 0.0,
         ..default()
     });
-    let canopy_materials = canopy::make_canopy_materials(&mut materials);
+    let canopy_materials = canopy::make_canopy_materials(&mut materials, &mut leaf_materials);
     commands.insert_resource(canopy_materials.clone());
 
     let unit_trunk_mesh = meshes.add(canopy::square_trunk_mesh(1.0, 1.0));

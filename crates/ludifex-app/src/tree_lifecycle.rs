@@ -621,6 +621,9 @@ mod tests {
     fn test_canopy_materials() -> CanopyMaterials {
         CanopyMaterials {
             outline: Handle::default(),
+            outline_winter: Handle::default(),
+            winter_leaf: Handle::default(),
+            floor_snow: Handle::default(),
             contour: Handle::default(),
             edges: Handle::default(),
             lit: std::collections::HashMap::new(),
@@ -661,6 +664,7 @@ mod tests {
                     shadow_floor_mesh: Handle::default(),
                     outline_child: child,
                     outline_floor_child: child,
+                    winter_leaf_child: child,
                     contour_child: child,
                     contour_floor_child: child,
                     shadow_child: child,
