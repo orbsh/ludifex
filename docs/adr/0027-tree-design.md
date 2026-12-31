@@ -22,19 +22,27 @@ and large random holes can drop a walker to a lower tier.
      default 0.5 cube), ending in a single-cell top. Palm has no voxel
      silhouette; its leaf layer itself forms the tiers.
    - *Leaf layer* (树叶层) is generated on that surface and is species-specific:
-     broadleaf keeps the previous random panel scheme on the outer vertical
-     faces (4/9 sub-panels, omissions, gaps, normal-direction stagger, 0.15 m
-     planks); conifer fills its ring cells with randomly staggered 1/2-foot
-     square vertical sticks at random density (at least one per cell in
-     detailed mode); palm uses only horizontal narrow strips (1.2 × 0.3 m) in
-     2–3 stacked tiers and never vertical panels.
+     broadleaf uses asymmetric BSP cuts instead of a regular grid — each cut
+     picks one of {0.33, 0.40, 0.60, 0.67}, 1–4 cuts per face/region, at most 6
+     pieces per region, minimum region dimension 0.24 m, stopping by area;
+     12–14% small pieces are randomly omitted, gaps are 0.05 m, plank thickness
+     is 0.15 m, vertical panels get a wider normal stagger of −0.45..+0.45 m,
+     and the cut axis prefers the tangent direction (65%) for tall narrow
+     strips around 1:3. Adjacent same-plane cells merge with 20% probability
+     into a width-doubled region before cutting, producing large colour blocks
+     crossing voxel boundaries. Conifer fills its ring cells with randomly
+     staggered 1/2-foot square vertical sticks at random density (at least one
+     per cell in detailed mode); palm uses only horizontal narrow strips
+     (1.2 × 0.3 m) in 2–3 stacked tiers and never vertical panels.
 2. **Every multi-layer tier is a floor layer.** Horizontal separations are
    mandatory and may not be omitted, including those hidden inside the canopy
    between stacked layers. Every layer cell gets discrete horizontal boards on
-   its top face: random 2/3 × 2/3 sub-panel grids with omissions and gaps in
-   detailed mode (at least one board per cell). Conifer tier floors span the
-   whole square tier footprint (including cells inside the stick ring), not
-   just the ring; broadleaf floors span every occupied cell of the layer.
+   its top face: asymmetric BSP cuts in detailed mode (adjacent cells may
+   merge with 20% probability before cutting, at most 6 pieces per region,
+   varied large/small boards, random omissions/gaps, at least one board per
+   cell; no regular 2×2 or 3×3 grid). Conifer tier floors span the whole square
+   tier footprint (including cells inside the stick ring), not just the ring;
+   broadleaf floors span every occupied cell of the layer.
 3. **Tier floors are deliberately uneven and can have big holes.**
    - Board tops are staggered in 0.15 m steps over −0.30..+0.30 m, so adjacent
      boards differ by up to 0.60 m and some steps require a jump. Boards are
@@ -87,6 +95,14 @@ and large random holes can drop a walker to a lower tier.
 - *Omitting hidden internal horizontal separations:* saves geometry but makes a
   multi-layer canopy a hollow vertical shaft instead of stacked floors, so the
   player cannot treat tiers as walkable levels.
+- *Fixed 2×2 / 3×3 grids:* uniform sub-panels read as a mechanical square
+  grid, missing the Mondrian-like tension of mixed large/small pieces; BSP
+  plus cross-cell merging keeps the piece-count budget while producing both
+  dominant platforms and narrow strips.
+- *Rotating vertical boards in geometry:* vertical boards do not collide, but
+  rotation would complicate AABB overlap rejection, single-face LOD and
+  outline/border meshes; polarized BSP aspect ratios plus wider normal stagger
+  remove the rigidity while keeping the axis-aligned pipeline.
 - *Making every floor a single flat plane:* simple, but contradicts the intent
   that boards are discrete, uneven and occasionally missing; some gaps should
   require a jump or a fall.
