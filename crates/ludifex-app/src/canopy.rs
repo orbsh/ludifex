@@ -14,7 +14,8 @@
 //! edges. Later trees cancel overlapping pieces generated earlier (time order,
 //! no global consistency required).
 
-use bevy::mesh::Mesh as BevyMesh;
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Mesh as BevyMesh, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::render::render_resource::Face;
 use ludifex_bevy::{CanopyBoard, CanopyPlatform};
@@ -32,7 +33,6 @@ const CUBE: f32 = 1.80;
 /// Approximate human arm length; plank dimensions are 1-2 arm lengths.
 const ARM_LENGTH: f32 = 0.60;
 const OUTLINE_MARGIN: f32 = 0.022;
-const EDGE_THICKNESS: f32 = 0.035;
 const SUN_CHECK_INTERVAL: f32 = 600.0;
 const GAP_MIN: f32 = 0.15;
 const GAP_MAX: f32 = 1.15;
@@ -642,35 +642,56 @@ fn generate_voxel_shell(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLa
     }
 }
 
-/// Later canopy loses pieces overlapping any earlier canopy (time order; no
-/// global consistency needed). Accepted pieces are appended to `claimed`.
-pub(crate) fn carve_overlaps(
-    layout: &mut CanopyLayout,
-    origin: Vec3,
-    claimed: &mut Vec<WorldPiece>,
-) {
-    layout.pieces.retain(|piece| {
-        let world = WorldPiece {
-            center: [
-                piece.center[0] + origin.x,
-                piece.center[1] + origin.y,
-                piece.center[2] + origin.z,
-            ],
-            half: piece.half,
-        };
-        !claimed
-            .iter()
-            .any(|other| overlap_aabb(world.center, world.half, other.center, other.half))
-    });
-    for piece in &layout.pieces {
-        claimed.push(WorldPiece {
-            center: [
-                piece.center[0] + origin.x,
-                piece.center[1] + origin.y,
-                piece.center[2] + origin.z,
-            ],
-            half: piece.half,
-        });
+/// Spatial hash of accepted pieces so later canopies only test nearby cells.
+#[derive(Debug, Default)]
+pub(crate) struct OverlapIndex {
+    cells: HashMap<(i32, i32), Vec<WorldPiece>>,
+}
+
+const OVERLAP_CELL: f32 = 2.0;
+
+impl OverlapIndex {
+    /// Later canopy loses pieces overlapping any earlier canopy (time order;
+    /// no global consistency needed). Accepted pieces are indexed in place.
+    pub(crate) fn carve_overlaps(&mut self, layout: &mut CanopyLayout, origin: Vec3) {
+        let mut kept = Vec::with_capacity(layout.pieces.len());
+        for piece in layout.pieces.drain(..) {
+            let world = WorldPiece {
+                center: [
+                    piece.center[0] + origin.x,
+                    piece.center[1] + origin.y,
+                    piece.center[2] + origin.z,
+                ],
+                half: piece.half,
+            };
+            let x0 = ((world.center[0] - world.half[0]) / OVERLAP_CELL).floor() as i32;
+            let x1 = ((world.center[0] + world.half[0]) / OVERLAP_CELL).floor() as i32;
+            let z0 = ((world.center[2] - world.half[2]) / OVERLAP_CELL).floor() as i32;
+            let z1 = ((world.center[2] + world.half[2]) / OVERLAP_CELL).floor() as i32;
+            let mut collides = false;
+            'probe: for cx in x0..=x1 {
+                for cz in z0..=z1 {
+                    if let Some(list) = self.cells.get(&(cx, cz)) {
+                        for other in list {
+                            if overlap_aabb(world.center, world.half, other.center, other.half) {
+                                collides = true;
+                                break 'probe;
+                            }
+                        }
+                    }
+                }
+            }
+            if collides {
+                continue;
+            }
+            for cx in x0..=x1 {
+                for cz in z0..=z1 {
+                    self.cells.entry((cx, cz)).or_default().push(world);
+                }
+            }
+            kept.push(piece);
+        }
+        layout.pieces = kept;
     }
 }
 
@@ -680,7 +701,7 @@ impl CanopyLayout {
         let mut lit = FlatMesh::default();
         let mut shadow = FlatMesh::default();
         let mut outline = FlatMesh::default();
-        let mut edges = FlatMesh::default();
+        let mut edge_lines: Vec<[f32; 3]> = Vec::new();
         for piece in &self.pieces {
             let center = Vec3::from_array(piece.center);
             let half = Vec3::from_array(piece.half);
@@ -692,13 +713,13 @@ impl CanopyLayout {
                 half + Vec3::splat(OUTLINE_MARGIN),
                 Vec3::ZERO,
             );
-            push_box_edges(&mut edges, center, half);
+            push_box_edge_lines(&mut edge_lines, center, half);
         }
         CanopyMeshes {
             lit: lit.into_bevy(),
             shadow: shadow.into_bevy(),
             outline: outline.into_bevy(),
-            edges: edges.into_bevy(),
+            edges: edge_lines_mesh(&edge_lines),
         }
     }
 
@@ -806,43 +827,46 @@ fn push_box_faces(lit: &mut FlatMesh, shadow: &mut FlatMesh, center: Vec3, half:
     }
 }
 
-/// Twelve thin rods along a box's edges, used for leafless winter trees.
-fn push_box_edges(edges: &mut FlatMesh, center: Vec3, half: Vec3) {
-    let t = Vec3::splat(EDGE_THICKNESS * 0.5);
+/// Twelve thin line pairs along a box's edges, used for leafless winter trees.
+fn push_box_edge_lines(lines: &mut Vec<[f32; 3]>, center: Vec3, half: Vec3) {
     let x0 = center.x - half.x;
     let x1 = center.x + half.x;
     let y0 = center.y - half.y;
     let y1 = center.y + half.y;
     let z0 = center.z - half.z;
     let z1 = center.z + half.z;
-    let mut unused = FlatMesh::default();
     for (y, z) in [(y0, z0), (y0, z1), (y1, z0), (y1, z1)] {
-        push_box_faces(
-            &mut unused,
-            edges,
-            Vec3::new(center.x, y, z),
-            Vec3::new(half.x + t.x, t.y, t.z),
-            Vec3::ZERO,
-        );
+        lines.push([x0, y, z]);
+        lines.push([x1, y, z]);
     }
     for (x, z) in [(x0, z0), (x0, z1), (x1, z0), (x1, z1)] {
-        push_box_faces(
-            &mut unused,
-            edges,
-            Vec3::new(x, center.y, z),
-            Vec3::new(t.x, half.y + t.y, t.z),
-            Vec3::ZERO,
-        );
+        lines.push([x, y0, z]);
+        lines.push([x, y1, z]);
     }
     for (x, y) in [(x0, y0), (x0, y1), (x1, y0), (x1, y1)] {
-        push_box_faces(
-            &mut unused,
-            edges,
-            Vec3::new(x, y, center.z),
-            Vec3::new(t.x, t.y, half.z + t.z),
-            Vec3::ZERO,
+        lines.push([x, y, z0]);
+        lines.push([x, y, z1]);
+    }
+}
+
+fn edge_lines_mesh(lines: &[[f32; 3]]) -> BevyMesh {
+    let mut mesh = BevyMesh::new(PrimitiveTopology::LineList, RenderAssetUsages::default());
+    if !lines.is_empty() {
+        let count = lines.len();
+        mesh.insert_attribute(
+            BevyMesh::ATTRIBUTE_POSITION,
+            VertexAttributeValues::Float32x3(lines.to_vec()),
+        );
+        mesh.insert_attribute(
+            BevyMesh::ATTRIBUTE_NORMAL,
+            VertexAttributeValues::Float32x3(vec![[0.0, 1.0, 0.0]; count]),
+        );
+        mesh.insert_attribute(
+            BevyMesh::ATTRIBUTE_UV_0,
+            VertexAttributeValues::Float32x2(vec![[0.0, 0.0]; count]),
         );
     }
+    mesh
 }
 
 pub(crate) struct LudifexCanopyPlugin;
@@ -1118,15 +1142,14 @@ mod tests {
 
     #[test]
     fn later_canopy_cancels_overlapping_pieces() {
+        let mut index = OverlapIndex::default();
         let mut first = generate_layout(3, VegetationKind::Broadleaf, 1.0);
-        let mut claimed = Vec::new();
-        carve_overlaps(&mut first, Vec3::ZERO, &mut claimed);
+        index.carve_overlaps(&mut first, Vec3::ZERO);
         let first_count = first.pieces.len();
         assert!(first_count > 0);
-        assert!(!claimed.is_empty());
         let mut second = generate_layout(3, VegetationKind::Broadleaf, 1.0);
         let second_before = second.pieces.len();
-        carve_overlaps(&mut second, Vec3::ZERO, &mut claimed);
+        index.carve_overlaps(&mut second, Vec3::ZERO);
         assert!(
             second.pieces.len() < second_before,
             "overlapping second canopy should lose pieces"

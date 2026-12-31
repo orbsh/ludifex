@@ -361,7 +361,7 @@ fn setup_scene(
     let mut canopy_layouts: Vec<Option<canopy::CanopyLayout>> =
         Vec::with_capacity(vegetation.len());
     let mut grass_layouts: Vec<Option<grass::GrassCluster>> = Vec::with_capacity(vegetation.len());
-    let mut claimed_canopy: Vec<canopy::WorldPiece> = Vec::new();
+    let mut claimed_canopy = canopy::OverlapIndex::default();
     // Fence ring blocks crossing outside/inside while below its top.
     obstacles.rings.push(CollisionRing {
         center: [center_x, center_z],
@@ -406,8 +406,9 @@ fn setup_scene(
             grass_layouts.push(None);
         }
     }
-    // Trees: square trunks extending into the canopy (full collision); canopy
-    // planks are generated in vegetation order and later ones lose overlaps.
+    // Trees: square trunks extending into the canopy (full collision). The
+    // detailed plank shell is a LOD for trees near the clearing; distant trees
+    // keep a cheap shared crown so 1700+ trees do not build millions of planks.
     for instance in &vegetation {
         if instance.kind == VegetationKind::GrassTuft {
             canopy_layouts.push(None);
@@ -422,28 +423,40 @@ fn setup_scene(
                 continue;
             }
         };
-        let mut layout = canopy::generate_layout(
-            canopy::seed_for(instance.position, seed.0),
-            instance.kind,
-            instance.scale,
-        );
         let origin = Vec3::new(
             instance.position[0],
             instance.position[1] + 0.02,
             instance.position[2],
         );
-        canopy::carve_overlaps(&mut layout, origin, &mut claimed_canopy);
-        obstacles.canopy_platforms.extend(layout.platforms(origin));
-        obstacles.canopy_boards.extend(layout.boards(origin));
+        let dx = instance.position[0] - center_x;
+        let dz = instance.position[2] - center_z;
+        let detailed = dx * dx + dz * dz <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS;
+        let layout = if detailed {
+            let mut layout = canopy::generate_layout(
+                canopy::seed_for(instance.position, seed.0),
+                instance.kind,
+                instance.scale,
+            );
+            claimed_canopy.carve_overlaps(&mut layout, origin);
+            obstacles.canopy_platforms.extend(layout.platforms(origin));
+            obstacles.canopy_boards.extend(layout.boards(origin));
+            Some(layout)
+        } else {
+            None
+        };
+        let trunk_top = layout
+            .as_ref()
+            .map(|l| l.trunk_top)
+            .unwrap_or_else(|| fallback_trunk_height(instance.kind, instance.scale));
         let trunk_width = (base_radius * 2.0 * instance.scale).max(0.28);
         obstacles.static_boxes.push(CollisionBox {
             center: [instance.position[0], instance.position[2]],
             half: [trunk_width * 0.5, trunk_width * 0.5],
             rotation: 0.0,
             bottom: instance.position[1],
-            top: origin.y + layout.trunk_top,
+            top: origin.y + trunk_top,
         });
-        canopy_layouts.push(Some(layout));
+        canopy_layouts.push(layout);
     }
     commands.insert_resource(obstacles);
 
@@ -590,6 +603,7 @@ fn setup_scene(
         plant_assets.insert(kind, variants);
     }
 
+    let unit_trunk_mesh = meshes.add(canopy::square_trunk_mesh(1.0, 1.0));
     for (index, instance) in vegetation.into_iter().enumerate() {
         let Some(variants) = plant_assets.get(&instance.kind) else {
             continue;
@@ -621,7 +635,12 @@ fn setup_scene(
             ));
             continue;
         }
-        if let Some(Some(layout)) = canopy_layouts.get(index).cloned() {
+        let is_tree = matches!(
+            instance.kind,
+            VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
+        );
+        if is_tree {
+            let layout = canopy_layouts.get(index).cloned().flatten();
             let origin = Vec3::new(
                 instance.position[0],
                 instance.position[1] + 0.02,
@@ -634,37 +653,50 @@ fn setup_scene(
                 _ => 0.24,
             } * 2.0
                 * instance.scale;
-            let trunk_mesh = meshes.add(canopy::square_trunk_mesh(
-                trunk_width.max(0.28),
-                layout.trunk_top,
-            ));
+            let trunk_width = trunk_width.max(0.28);
+            let trunk_top = layout
+                .as_ref()
+                .map(|l| l.trunk_top)
+                .unwrap_or_else(|| fallback_trunk_height(instance.kind, instance.scale));
             commands.spawn((
-                Mesh3d(trunk_mesh),
+                Mesh3d(unit_trunk_mesh.clone()),
                 MeshMaterial3d(bark_mat.clone()),
-                Transform::from_xyz(origin.x, origin.y, origin.z),
+                Transform::from_xyz(origin.x, origin.y, origin.z).with_scale(Vec3::new(
+                    trunk_width,
+                    trunk_top,
+                    trunk_width,
+                )),
             ));
-            canopy::spawn_canopy(
-                &mut commands,
-                &mut meshes,
-                &canopy_materials,
-                layout,
-                origin,
-                *season,
-            );
-        } else {
-            if let Some((trunk_mesh, trunk_material)) = &asset.trunk {
+            if let Some(layout) = layout {
+                canopy::spawn_canopy(
+                    &mut commands,
+                    &mut meshes,
+                    &canopy_materials,
+                    layout,
+                    origin,
+                    *season,
+                );
+            } else {
                 commands.spawn((
-                    Mesh3d(trunk_mesh.clone()),
-                    MeshMaterial3d(trunk_material.clone()),
+                    Mesh3d(asset.crown.clone()),
+                    MeshMaterial3d(asset.crown_material.clone()),
                     transform,
                 ));
             }
+            continue;
+        }
+        if let Some((trunk_mesh, trunk_material)) = &asset.trunk {
             commands.spawn((
-                Mesh3d(asset.crown.clone()),
-                MeshMaterial3d(asset.crown_material.clone()),
+                Mesh3d(trunk_mesh.clone()),
+                MeshMaterial3d(trunk_material.clone()),
                 transform,
             ));
         }
+        commands.spawn((
+            Mesh3d(asset.crown.clone()),
+            MeshMaterial3d(asset.crown_material.clone()),
+            transform,
+        ));
     }
 
     let mannequin_assets = mannequin::MannequinAssets::load(&asset_server, &mut animation_graphs);
@@ -904,6 +936,18 @@ fn build_fence_ring(map: &HeightMap, center: [f32; 2], radius: f32, posts: usize
         }
     }
     mesh.into_bevy()
+}
+
+const DETAILED_CANOPY_RADIUS: f32 = 20.0;
+
+fn fallback_trunk_height(kind: VegetationKind, scale: f32) -> f32 {
+    let base = match kind {
+        VegetationKind::Willow => 2.2,
+        VegetationKind::Broadleaf => 2.55,
+        VegetationKind::Conifer => 2.0,
+        _ => 1.5,
+    };
+    base * scale
 }
 
 /// The protagonist loads the rigged CC0 glTF mannequin; companions use the
