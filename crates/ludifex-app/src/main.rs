@@ -142,11 +142,17 @@ fn main() {
         .init_resource::<AppliedSeasonGround>()
         .add_plugins(
             DefaultPlugins
+                // Keep the window title, but don't print Bevy's "Creating new
+                // window ..." banner line on every launch.
+                .set(bevy::log::LogPlugin {
+                    filter: format!("{},bevy_winit::system=warn", bevy::log::DEFAULT_FILTER),
+                    ..default()
+                })
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        title: format!(
-                            "ludifex — seed {seed} | WASD walk, F roam/fly, B build, Ctrl-B terrain edit, ? help, : command, Esc release"
-                        ),
+                        // Keep the operational help in the ? overlay and console;
+                        // the window title only names the run.
+                        title: format!("ludifex — seed {seed}"),
                         resolution: (1280, 720).into(),
                         ..default()
                     }),
