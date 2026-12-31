@@ -361,7 +361,6 @@ fn setup_scene(
     let mut canopy_layouts: Vec<Option<canopy::CanopyLayout>> =
         Vec::with_capacity(vegetation.len());
     let mut grass_layouts: Vec<Option<grass::GrassCluster>> = Vec::with_capacity(vegetation.len());
-    let mut claimed_canopy = canopy::OverlapIndex::default();
     // Fence ring blocks crossing outside/inside while below its top.
     obstacles.rings.push(CollisionRing {
         center: [center_x, center_z],
@@ -432,12 +431,11 @@ fn setup_scene(
         let dz = instance.position[2] - center_z;
         let detailed = dx * dx + dz * dz <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS;
         let layout = if detailed {
-            let mut layout = canopy::generate_layout(
+            let layout = canopy::generate_layout(
                 canopy::seed_for(instance.position, seed.0),
                 instance.kind,
                 instance.scale,
             );
-            claimed_canopy.carve_overlaps(&mut layout, origin);
             obstacles.canopy_platforms.extend(layout.platforms(origin));
             obstacles.canopy_boards.extend(layout.boards(origin));
             Some(layout)

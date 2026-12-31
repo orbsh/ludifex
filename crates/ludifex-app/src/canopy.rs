@@ -141,13 +141,6 @@ fn overlap_aabb(
         && (a_center[2] - b_center[2]).abs() < a_half[2] + b_half[2] - eps
 }
 
-/// World-space AABB used to cancel overlapping pieces of later canopies.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct WorldPiece {
-    pub center: [f32; 3],
-    pub half: [f32; 3],
-}
-
 #[derive(Debug, Clone, Copy)]
 struct Rect {
     cx: f32,
@@ -642,59 +635,6 @@ fn generate_voxel_shell(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLa
     }
 }
 
-/// Spatial hash of accepted pieces so later canopies only test nearby cells.
-#[derive(Debug, Default)]
-pub(crate) struct OverlapIndex {
-    cells: HashMap<(i32, i32), Vec<WorldPiece>>,
-}
-
-const OVERLAP_CELL: f32 = 2.0;
-
-impl OverlapIndex {
-    /// Later canopy loses pieces overlapping any earlier canopy (time order;
-    /// no global consistency needed). Accepted pieces are indexed in place.
-    pub(crate) fn carve_overlaps(&mut self, layout: &mut CanopyLayout, origin: Vec3) {
-        let mut kept = Vec::with_capacity(layout.pieces.len());
-        for piece in layout.pieces.drain(..) {
-            let world = WorldPiece {
-                center: [
-                    piece.center[0] + origin.x,
-                    piece.center[1] + origin.y,
-                    piece.center[2] + origin.z,
-                ],
-                half: piece.half,
-            };
-            let x0 = ((world.center[0] - world.half[0]) / OVERLAP_CELL).floor() as i32;
-            let x1 = ((world.center[0] + world.half[0]) / OVERLAP_CELL).floor() as i32;
-            let z0 = ((world.center[2] - world.half[2]) / OVERLAP_CELL).floor() as i32;
-            let z1 = ((world.center[2] + world.half[2]) / OVERLAP_CELL).floor() as i32;
-            let mut collides = false;
-            'probe: for cx in x0..=x1 {
-                for cz in z0..=z1 {
-                    if let Some(list) = self.cells.get(&(cx, cz)) {
-                        for other in list {
-                            if overlap_aabb(world.center, world.half, other.center, other.half) {
-                                collides = true;
-                                break 'probe;
-                            }
-                        }
-                    }
-                }
-            }
-            if collides {
-                continue;
-            }
-            for cx in x0..=x1 {
-                for cz in z0..=z1 {
-                    self.cells.entry((cx, cz)).or_default().push(world);
-                }
-            }
-            kept.push(piece);
-        }
-        layout.pieces = kept;
-    }
-}
-
 impl CanopyLayout {
     pub(crate) fn build_meshes(&self, sun: Vec3) -> CanopyMeshes {
         let sun = sun.try_normalize().unwrap_or(Vec3::Y);
@@ -1138,25 +1078,6 @@ mod tests {
             assert!((long - 1.2).abs() < 1e-3, "length {long}");
             assert!((short - 0.6).abs() < 1e-3, "width {short}");
         }
-    }
-
-    #[test]
-    fn later_canopy_cancels_overlapping_pieces() {
-        let mut index = OverlapIndex::default();
-        let mut first = generate_layout(3, VegetationKind::Broadleaf, 1.0);
-        index.carve_overlaps(&mut first, Vec3::ZERO);
-        let first_count = first.pieces.len();
-        assert!(first_count > 0);
-        let mut second = generate_layout(3, VegetationKind::Broadleaf, 1.0);
-        let second_before = second.pieces.len();
-        index.carve_overlaps(&mut second, Vec3::ZERO);
-        assert!(
-            second.pieces.len() < second_before,
-            "overlapping second canopy should lose pieces"
-        );
-        assert!(second.pieces.is_empty());
-        // Unrelated earlier canopy is not modified.
-        assert_eq!(first.pieces.len(), first_count);
     }
 
     #[test]
