@@ -2136,9 +2136,9 @@ fn build_wall_wire(mesh: &mut LineSegments, wall: &WallPlan, map: &HeightMap) {
     if sampled.is_empty() {
         return;
     }
-    // Stage 1 (and the reference line while the frame is being adjusted):
-    // the curve itself is a thin ground line following the terrain.
-    if wall.stage <= 1 {
+    // Stage 1 only: the curve itself is a thin ground line following the
+    // terrain. Later stages never draw the previous stage's curve.
+    if wall.stage == 0 {
         if sampled.len() == 1 {
             let point = sampled[0];
             push_ground_line(
@@ -2704,6 +2704,30 @@ mod tests {
             &house.foundations[1]
         ));
         assert!(house.foundations[0].partition && house.foundations[1].partition);
+    }
+
+    #[test]
+    fn wall_frame_stage_renders_only_its_own_wire() {
+        let map = HeightMap::dev(3);
+        let mut wall = WallPlan::new();
+        wall.route = vec![
+            CurvePoint {
+                point: [40.0, 40.0],
+                handle: [0.0, 0.0],
+            },
+            CurvePoint {
+                point: [44.0, 41.0],
+                handle: [0.0, 0.0],
+            },
+        ];
+        wall.stage = 1;
+        let mut frame_stage = LineSegments::default();
+        build_wall_wire(&mut frame_stage, &wall, &map);
+        wall.stage = 2;
+        let mut volume_stage = LineSegments::default();
+        build_wall_wire(&mut volume_stage, &wall, &map);
+        assert_eq!(frame_stage.segments.len(), volume_stage.segments.len());
+        assert_eq!(frame_stage.segments, volume_stage.segments);
     }
 
     #[test]
