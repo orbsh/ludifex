@@ -599,7 +599,7 @@ Commit: `feat(canopy): interactive one-way tree canopy plank platforms`.
 - Vegetation.
 - UI unification (context virtual keyboard already landed in Phase 31).
 - Asset management.
-- Build stage model refactor (decision recorded 2026-12-31, not started): open-ended extension — `trait BuildKind` + registry at the build-kind boundary, with each kind's stages as enum variants (no cross-stage visual leakage, each stage carries only its own data/rendering). Wait until remaining questions are discussed before starting.
+- [x] Build stage model refactor landed 2026-12-31 (ADR-0028): dynamic `BuildRegistry` of `BuildKind` factories + `BuildPlan` trait objects; stages are enums carrying only their own data/rendering (wall Curve/Frame/Volume/Filled, house Outline/Frame/Hollow/Hollowed, select Empty/Box). `build_kind.rs` traits/registry, `build_wall.rs`/`build_house.rs`/`build_select.rs` kinds, `build.rs` generic pointer/mesh/wire/obstacle/handle/HUD orchestration; test-only `PingKind` proves extension without core edits.
 
 ## Numbers to capture (no optimisation before these exist)
 

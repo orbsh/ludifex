@@ -594,7 +594,7 @@ Commit: `feat(canopy): interactive one-way tree canopy plank platforms`。
 - UI 统一（上下文虚拟键盘已在 Phase 31 落地）。
 - 资产管理。
 
-- 建造阶段模型重构（2026-12-31 已记决策，未开工）：开放式扩展——建造种类边界用 `trait BuildKind` + 注册表，每种建造内部阶段用 Enum 变体（不跨阶段显示，每阶段只携带自己的数据与渲染）。等下面问题讨论完再开工。
+- [x] 建造阶段模型重构已落地 2026-12-31（ADR-0028）：动态 `BuildRegistry`（`BuildKind` 工厂）+ `BuildPlan` trait 对象；阶段是只携带自身数据和渲染的枚举（城墙 Curve/Frame/Volume/Filled，房屋 Outline/Frame/Hollow/Hollowed，选择 Empty/Box）。`build_kind.rs` 放 trait/注册表，`build_wall.rs`/`build_house.rs`/`build_select.rs` 放各建造，`build.rs` 通用编排指针/网格/线网/碰撞/手柄/HUD；测试用 `PingKind` 证明不改核心即可扩展。
 
 ## 要采集的数字（没有这些数字之前不优化）
 

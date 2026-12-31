@@ -4,7 +4,8 @@
 use bevy::prelude::*;
 use ludifex_bevy::{LudifexConsole, LudifexModes, MainMode};
 
-use crate::build::{BuildMode, BuildState, format_length};
+use crate::build::{BuildMode, BuildState};
+use crate::build_kind::BuildRegistry;
 
 #[derive(Component)]
 struct KeyHintRoot;
@@ -72,6 +73,7 @@ fn spawn_key_hints(mut commands: Commands) {
 fn sync_key_hints(
     modes: Res<LudifexModes>,
     build: Res<BuildState>,
+    registry: Res<BuildRegistry>,
     console: Res<LudifexConsole>,
     mut commands: Commands,
     mut header: Query<&mut Text, With<KeyHintHeader>>,
@@ -87,7 +89,7 @@ fn sync_key_hints(
             Visibility::Inherited
         };
     }
-    let (header_text, hints) = hint_model(&modes, &build);
+    let (header_text, hints) = hint_model(&modes, &build, &registry);
     let signature = format!(
         "{}|{}|{}|{:?}|{}|{}",
         modes.revision,
@@ -155,7 +157,11 @@ fn sync_key_hints(
     }
 }
 
-fn hint_model(modes: &LudifexModes, build: &BuildState) -> (String, Vec<(&'static str, String)>) {
+fn hint_model(
+    modes: &LudifexModes,
+    build: &BuildState,
+    registry: &BuildRegistry,
+) -> (String, Vec<(&'static str, String)>) {
     let mut header = format!(
         "MODE {}  ·  default {}",
         modes.main.label(),
@@ -174,76 +180,20 @@ fn hint_model(modes: &LudifexModes, build: &BuildState) -> (String, Vec<(&'stati
     let tab = ("Tab", "Next mode".to_string());
     match modes.main {
         MainMode::Build => {
+            const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
             match build.mode {
                 BuildMode::Idle | BuildMode::Radial => {
-                    hints.push(("1", "City Wall".to_string()));
-                    hints.push(("2", "House".to_string()));
-                    hints.push(("3", "Select".to_string()));
+                    for (index, kind) in registry.ordered().enumerate().take(DIGITS.len()) {
+                        hints.push((DIGITS[index], kind.label().to_string()));
+                    }
                 }
-                BuildMode::Wall => match build.selected_wall.and_then(|i| build.walls.get(i)) {
-                    Some(wall) if wall.stage == 0 => {
-                        hints.push(("Click", "Add control point".to_string()));
-                        hints.push(("Drag", "Pull curve handle".to_string()));
-                        hints.push((
-                            "C",
-                            if wall.closed {
-                                "Open curve".to_string()
-                            } else {
-                                "Close curve".to_string()
-                            },
-                        ));
-                        hints.push(("Enter", "Finish curve".to_string()));
-                        hints.push(("Backspace", "Undo point".to_string()));
+                BuildMode::Kind => {
+                    let plan_hints = build.selected_hints();
+                    if plan_hints.is_empty() {
+                        hints.push(("Click", "Start / resume".to_string()));
+                    } else {
+                        hints.extend(plan_hints);
                     }
-                    Some(wall) if wall.stage == 1 => {
-                        hints.push((
-                            "Wheel",
-                            format!("Thickness (up) {}", format_length(wall.thickness)),
-                        ));
-                        hints.push(("Mouse ↕", format!("Height {}", format_length(wall.height))));
-                        hints.push(("Enter", "Confirm frame".to_string()));
-                        hints.push(("Del", "Undo stage".to_string()));
-                    }
-                    Some(wall) if wall.stage == 2 => {
-                        hints.push(("Enter", "Fill material".to_string()));
-                        hints.push(("Del", "Undo stage".to_string()));
-                    }
-                    Some(_) => {
-                        hints.push(("Del", "Undo fill".to_string()));
-                    }
-                    None => {
-                        hints.push(("Click", "Start / resume wall".to_string()));
-                    }
-                },
-                BuildMode::House => match build.selected_house.and_then(|i| build.houses.get(i)) {
-                    Some(house) if house.stage == 0 => {
-                        hints.push(("1", "Square".to_string()));
-                        hints.push(("2", "Circle".to_string()));
-                        hints.push(("3", "Polygon".to_string()));
-                        hints.push(("R", "Cycle shape".to_string()));
-                        hints.push(("I", "Subdivide".to_string()));
-                        hints.push(("X", "Delete partition".to_string()));
-                        hints.push(("Enter", "Finish foundation".to_string()));
-                    }
-                    Some(house) if house.stage == 1 => {
-                        hints.push(("Mouse ↕", format!("Height {}", format_length(house.height))));
-                        hints.push(("Enter", "Confirm frame".to_string()));
-                        hints.push(("Del", "Undo stage".to_string()));
-                    }
-                    Some(house) if house.stage == 2 => {
-                        hints.push(("Enter", "Hollow interior".to_string()));
-                        hints.push(("Del", "Undo stage".to_string()));
-                    }
-                    Some(_) => {
-                        hints.push(("Del", "Undo stage".to_string()));
-                    }
-                    None => {
-                        hints.push(("Click", "Start / resume house".to_string()));
-                    }
-                },
-                BuildMode::Select => {
-                    hints.push(("Drag", "Draw ground box".to_string()));
-                    hints.push(("RMB", "Cancel box".to_string()));
                 }
                 BuildMode::Terrain => {
                     hints.push(("Click", "Pick terrain vertex".to_string()));
@@ -317,7 +267,9 @@ mod tests {
             mode: BuildMode::Radial,
             ..Default::default()
         };
-        let (_, hints) = hint_model(&modes, &build);
+        let mut registry = BuildRegistry::default();
+        crate::build::register_builtin_kinds(&mut registry);
+        let (_, hints) = hint_model(&modes, &build, &registry);
         let keys: Vec<&str> = hints.iter().map(|(key, _)| *key).collect();
         assert_eq!(keys, vec!["1", "2", "3", "Tab", "Esc"]);
     }
@@ -327,7 +279,9 @@ mod tests {
         let mut modes = LudifexModes::default();
         modes.set_aux(AuxMode::Shoot, true).unwrap();
         let build = BuildState::default();
-        let (header, _) = hint_model(&modes, &build);
+        let mut registry = BuildRegistry::default();
+        crate::build::register_builtin_kinds(&mut registry);
+        let (header, _) = hint_model(&modes, &build, &registry);
         assert!(header.contains("aux SHOOT"));
     }
 }

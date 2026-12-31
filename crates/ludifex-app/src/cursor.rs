@@ -102,17 +102,18 @@ fn choose_shape(
         PointerMode::Auto => match modes.main {
             MainMode::Rts | MainMode::Moba => PointerShape::Arrow,
             MainMode::Build => match build.mode {
-                BuildMode::Wall | BuildMode::House | BuildMode::Terrain => {
+                BuildMode::Terrain => PointerShape::None,
+                BuildMode::Kind if build.active_ground_pointer => {
                     // Ground tools draw their own ground-projected cross in 3D.
                     PointerShape::None
                 }
-                BuildMode::Radial | BuildMode::Select => PointerShape::Arrow,
-                BuildMode::Idle => PointerShape::Arrow,
+                BuildMode::Kind | BuildMode::Radial | BuildMode::Idle => PointerShape::Arrow,
             },
             MainMode::Rpg | MainMode::Shoot | MainMode::God | MainMode::Assets => {
                 match build.mode {
-                    BuildMode::Wall | BuildMode::House | BuildMode::Terrain => PointerShape::None,
-                    BuildMode::Radial | BuildMode::Select => PointerShape::Arrow,
+                    BuildMode::Terrain => PointerShape::None,
+                    BuildMode::Kind if build.active_ground_pointer => PointerShape::None,
+                    BuildMode::Kind | BuildMode::Radial => PointerShape::Arrow,
                     BuildMode::Idle => {
                         if camera.control == ControlMode::Rts
                             || !camera.viewport_lock
