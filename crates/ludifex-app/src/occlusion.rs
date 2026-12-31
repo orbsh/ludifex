@@ -146,6 +146,16 @@ fn fade_canopies(
                 &materials.outline,
                 &materials.faded_outline,
             ),
+            (
+                visual.contour_child,
+                &materials.contour,
+                &materials.faded_edges,
+            ),
+            (
+                visual.contour_floor_child,
+                &materials.contour,
+                &materials.faded_edges,
+            ),
             (visual.shadow_child, normal_shadow, faded_shadow),
             (visual.lit_child, normal_lit, faded_lit),
             (visual.edges_child, &materials.edges, &materials.faded_edges),

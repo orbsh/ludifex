@@ -81,10 +81,12 @@ and large random holes can drop a walker to a lower tier.
    the sun. Canopy materials are unlit and the shadow palette is only slightly
    darker than the lit palette (about 86–88%) instead of going black. Spring is
    lighter green, summer green, autumn yellow. In winter non-conifer plants are
-   leafless: all vertical leaf geometry (faces, outline hull and edge lines) is
-   not rendered at all; horizontal floor boards keep their white opaque
-   surface in default snow weather, while clear/rain winter turns horizontal
-   floor boards into outline hulls too; pines stay evergreen green all year. The same winter rule applies to all understory plants because every
+   leafless: vertical leaf faces are not rendered, and a hollow contour shell
+   (thin dark ribbons along each board's edges, centre left empty — the filled
+   inverted hull alone would blacken the whole silhouette) is rendered instead;
+   horizontal floor boards keep their white opaque surface in default snow
+   weather, while clear/rain winter turns horizontal floor boards into hollow
+   contour shells too; pines stay evergreen green all year. The same winter rule applies to all understory plants because every
    map plant now uses the block layout and the same material system. Ground
    receives the same seasonal tint. Console `set season 1|2|3|4` switches it.
 6. **Overlap is not resolved.** Canopies are drawn as generated and may
@@ -120,12 +122,15 @@ and large random holes can drop a walker to a lower tier.
     `weather clear|rain|snow` (also `set weather ...`, with `晴`/`雨`/`雪`
     aliases) switches it. Weather combines with season for winter appearance:
     winter snow keeps white opaque horizontal boards; winter clear or rain
-    renders horizontal boards as outline hulls; vertical leaves of non-conifers
-    render nothing in winter regardless of weather. Season and weather are
+    renders horizontal boards as hollow contour shells; vertical leaves of
+    non-conifers render only the hollow contour shell (no faces) in winter
+    regardless of weather. Season and weather are
     closed enums, not extension traits: external extension is not needed, only
     the combination rules change often, so visibility lives in one pure policy
     `canopy_look(season, weather, kind) -> CanopyLook` shared by `spawn_canopy`
-    and `apply_canopy_season`.
+    and `apply_canopy_season`. Winter contours use separate `contour` /
+    `contour_floor` meshes (edge ribbons); never show the filled inverted-hull
+    outline by itself (it becomes a solid black blob).
 
 ## Why not
 
