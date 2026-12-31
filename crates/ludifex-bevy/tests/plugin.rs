@@ -1240,6 +1240,8 @@ fn obstacles_block_cylinders_and_the_fence_ring() {
         half_thickness: 0.14,
         bottom: 0.0,
         top: 1.35,
+        gap_center: None,
+        gap_half: 0.0,
     });
     // Walking into the cylinder stops at the combined radius.
     let hit = obstacles.resolve([3.0, 0.0], [3.9, 0.0], 0.0, 0.32, 1.7);
@@ -1887,4 +1889,24 @@ fn canopy_board_passes_in_all_directions_and_only_occludes() {
         from_backlit[0] > 0.9,
         "vertical canopy board must be passable, got {from_backlit:?}"
     );
+}
+
+#[test]
+fn a_collision_ring_gap_lets_the_walker_cross_the_fence_opening() {
+    let mut obstacles = LudifexObstacles::default();
+    obstacles.rings.push(CollisionRing {
+        center: [0.0, 0.0],
+        radius: 10.0,
+        half_thickness: 0.14,
+        bottom: 0.0,
+        top: 1.35,
+        gap_center: Some(std::f32::consts::FRAC_PI_2),
+        gap_half: 0.10,
+    });
+    // Crossing at the gap centre (+Z) is allowed.
+    let through = obstacles.resolve([0.0, 9.0], [0.0, 11.5], 0.0, 0.32, 1.7);
+    assert!(through[1] > 11.0, "fence gap must be open: {through:?}");
+    // Away from the gap the ring still blocks outward movement.
+    let blocked = obstacles.resolve([9.0, 0.0], [11.5, 0.0], 0.0, 0.32, 1.7);
+    assert!(blocked[0] <= 9.54 + 1e-3, "fence wall blocks: {blocked:?}");
 }

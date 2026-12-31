@@ -400,7 +400,22 @@ fn setup_scene(
         half_thickness: 0.14,
         bottom: flat_y,
         top: flat_y + 1.35,
+        gap_center: Some(GATE_ANGLE),
+        gap_half: GATE_HALF_ANGLE,
     });
+    // Gate posts at the opening edges also block walking through the wood.
+    for side in [-1.0f32, 1.0] {
+        let angle = GATE_ANGLE + side * GATE_HALF_ANGLE;
+        let gx = center_x + angle.cos() * fence_radius;
+        let gz = center_z + angle.sin() * fence_radius;
+        let gy = map.height_at(gx, gz);
+        obstacles.cylinders.push(CollisionCylinder {
+            center: [gx, gz],
+            radius: 0.16,
+            bottom: gy,
+            top: gy + 1.75,
+        });
+    }
     // Characters and deer are vertical cylinders so nothing can pass through
     // them. The protagonist is the walker, not an obstacle to itself.
     for spawn in spawn_list.iter().filter(|spawn| !spawn.protagonist) {
@@ -444,7 +459,9 @@ fn setup_scene(
     // system. Trees get square trunks (full collision) and detailed canopy
     // platforms; understory plants are visual block clusters. LOD: detailed
     // near, zero-thickness single-face planks at middle distance, and only
-    // the first silhouette layer far away.
+    // the first silhouette layer far away. Most broadleaf canopies sit high;
+    // a low grove adjacent to the camp gate reaches down to the ground.
+    let low_grove_center = [center_x, center_z - (clearing_radius + LOW_GROVE_DISTANCE)];
     for instance in &vegetation {
         let is_tree = matches!(
             instance.kind,
@@ -466,18 +483,29 @@ fn setup_scene(
             canopy::CanopyLod::Distant
         };
         let tree_seed = canopy::seed_for(instance.position, seed.0);
+        let gx = instance.position[0] - low_grove_center[0];
+        let gz = instance.position[2] - low_grove_center[1];
+        let low_to_ground = instance.kind == VegetationKind::Broadleaf
+            && gx * gx + gz * gz <= LOW_GROVE_RADIUS * LOW_GROVE_RADIUS;
         let layout = match lod {
-            canopy::CanopyLod::Detailed => {
-                canopy::generate_layout(tree_seed, instance.kind, instance.scale)
-            }
-            canopy::CanopyLod::Simple => {
-                canopy::generate_simple_layout(tree_seed, instance.kind, instance.scale)
-            }
-            canopy::CanopyLod::Distant => canopy::generate_lod_layout(
+            canopy::CanopyLod::Detailed => canopy::generate_layout_profiled(
+                tree_seed,
+                instance.kind,
+                instance.scale,
+                low_to_ground,
+            ),
+            canopy::CanopyLod::Simple => canopy::generate_simple_layout_profiled(
+                tree_seed,
+                instance.kind,
+                instance.scale,
+                low_to_ground,
+            ),
+            canopy::CanopyLod::Distant => canopy::generate_lod_layout_profiled(
                 tree_seed,
                 instance.kind,
                 instance.scale,
                 canopy::CanopyLod::Distant,
+                low_to_ground,
             ),
         };
         if is_tree {
@@ -885,6 +913,8 @@ fn push_box(mesh: &mut lowpoly::FlatMesh, center: Vec3, half: Vec3, yaw: f32) {
 }
 
 /// Low-poly wooden fence ring: posts plus two rails, follow the terrain.
+/// Leaves a gap at `GATE_ANGLE`, adds heavier gate posts and one door leaf
+/// swung open outward.
 fn build_fence_ring(map: &HeightMap, center: [f32; 2], radius: f32, posts: usize) -> BevyMesh {
     let mut mesh = lowpoly::FlatMesh::default();
     let point = |angle: f32| -> (f32, f32) {
@@ -893,18 +923,36 @@ fn build_fence_ring(map: &HeightMap, center: [f32; 2], radius: f32, posts: usize
             center[1] + angle.sin() * radius,
         )
     };
+    let angle_delta = |a: f32, b: f32| -> f32 {
+        let mut delta = a - b;
+        while delta > std::f32::consts::PI {
+            delta -= std::f32::consts::TAU;
+        }
+        while delta < -std::f32::consts::PI {
+            delta += std::f32::consts::TAU;
+        }
+        delta
+    };
+    let in_gate = |angle: f32| angle_delta(angle, GATE_ANGLE).abs() < GATE_HALF_ANGLE;
     let post_height = 1.3f32;
     for index in 0..posts {
         let angle = index as f32 / posts as f32 * std::f32::consts::TAU;
-        let (x, z) = point(angle);
-        let ground = map.height_at(x, z);
-        push_box(
-            &mut mesh,
-            Vec3::new(x, ground + post_height * 0.5, z),
-            Vec3::new(0.09, post_height * 0.5, 0.09),
-            angle,
-        );
         let next_angle = (index + 1) as f32 / posts as f32 * std::f32::consts::TAU;
+        if !in_gate(angle) {
+            let (x, z) = point(angle);
+            let ground = map.height_at(x, z);
+            push_box(
+                &mut mesh,
+                Vec3::new(x, ground + post_height * 0.5, z),
+                Vec3::new(0.09, post_height * 0.5, 0.09),
+                angle,
+            );
+        }
+        let mid_normalized = angle_delta(angle + (next_angle - angle) * 0.5, GATE_ANGLE).abs();
+        if mid_normalized < GATE_HALF_ANGLE {
+            continue;
+        }
+        let (x, z) = point(angle);
         let (nx, nz) = point(next_angle);
         let dx = nx - x;
         let dz = nz - z;
@@ -920,11 +968,63 @@ fn build_fence_ring(map: &HeightMap, center: [f32; 2], radius: f32, posts: usize
             );
         }
     }
+    // Heavier gate posts framing the opening.
+    let gate_post_height = 1.75f32;
+    let left_angle = GATE_ANGLE - GATE_HALF_ANGLE;
+    let right_angle = GATE_ANGLE + GATE_HALF_ANGLE;
+    for angle in [left_angle, right_angle] {
+        let (x, z) = point(angle);
+        let ground = map.height_at(x, z);
+        push_box(
+            &mut mesh,
+            Vec3::new(x, ground + gate_post_height * 0.5, z),
+            Vec3::new(0.13, gate_post_height * 0.5, 0.13),
+            angle,
+        );
+    }
+    // One open wooden door leaf hinged on the left gate post, swung outward.
+    let (hx, hz) = point(left_angle);
+    let ground = map.height_at(hx, hz);
+    let tangent = [-left_angle.sin(), left_angle.cos()];
+    let outward = [left_angle.cos(), left_angle.sin()];
+    let open = 1.95f32;
+    let dir = [
+        tangent[0] * open.cos() + outward[0] * open.sin(),
+        tangent[1] * open.cos() + outward[1] * open.sin(),
+    ];
+    let door_width = 2.0 * radius * GATE_HALF_ANGLE.sin() - 0.12;
+    let door_height = 1.12f32;
+    let door_center = Vec3::new(
+        hx + dir[0] * door_width * 0.5,
+        ground + door_height * 0.5 + 0.06,
+        hz + dir[1] * door_width * 0.5,
+    );
+    let yaw = -dir[1].atan2(dir[0]);
+    push_box(
+        &mut mesh,
+        door_center,
+        Vec3::new(door_width * 0.5, door_height * 0.5, 0.045),
+        yaw,
+    );
+    for brace_y in [0.28f32, 0.84] {
+        push_box(
+            &mut mesh,
+            door_center + Vec3::new(0.0, brace_y - door_height * 0.5, 0.0),
+            Vec3::new(door_width * 0.46, 0.045, 0.065),
+            yaw,
+        );
+    }
     mesh.into_bevy()
 }
 
 const DETAILED_CANOPY_RADIUS: f32 = 48.0;
 const DISTANT_CANOPY_RADIUS: f32 = 90.0;
+/// Camp gate on the north side (negative Z); the low-canopy grove sits just
+/// outside this gate, adjacent to the clearing.
+const GATE_ANGLE: f32 = -std::f32::consts::FRAC_PI_2;
+const GATE_HALF_ANGLE: f32 = 0.10;
+const LOW_GROVE_RADIUS: f32 = 12.0;
+const LOW_GROVE_DISTANCE: f32 = 9.0;
 
 #[derive(Resource, Default)]
 struct AppliedSeasonGround(Option<canopy::CanopySeason>);

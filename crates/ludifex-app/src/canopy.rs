@@ -390,25 +390,56 @@ fn horizontal(rect: Rect, top: f32) -> CanopyPiece {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn generate_layout(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
     generate_lod_layout(seed, kind, scale, CanopyLod::Detailed)
 }
 
 /// LOD keeps all layers but reduces leaf planks to one zero-thickness face.
+#[cfg(test)]
 pub(crate) fn generate_simple_layout(seed: u64, kind: VegetationKind, scale: f32) -> CanopyLayout {
     generate_lod_layout(seed, kind, scale, CanopyLod::Simple)
 }
 
+pub(crate) fn generate_layout_profiled(
+    seed: u64,
+    kind: VegetationKind,
+    scale: f32,
+    low_to_ground: bool,
+) -> CanopyLayout {
+    generate_lod_layout_profiled(seed, kind, scale, CanopyLod::Detailed, low_to_ground)
+}
+
+pub(crate) fn generate_simple_layout_profiled(
+    seed: u64,
+    kind: VegetationKind,
+    scale: f32,
+    low_to_ground: bool,
+) -> CanopyLayout {
+    generate_lod_layout_profiled(seed, kind, scale, CanopyLod::Simple, low_to_ground)
+}
+
+#[cfg(test)]
 pub(crate) fn generate_lod_layout(
     seed: u64,
     kind: VegetationKind,
     scale: f32,
     lod: CanopyLod,
 ) -> CanopyLayout {
+    generate_lod_layout_profiled(seed, kind, scale, lod, false)
+}
+
+pub(crate) fn generate_lod_layout_profiled(
+    seed: u64,
+    kind: VegetationKind,
+    scale: f32,
+    lod: CanopyLod,
+    low_to_ground: bool,
+) -> CanopyLayout {
     match kind {
         VegetationKind::Willow => generate_palm(seed, kind, scale, lod),
         VegetationKind::Conifer => generate_conifer(seed, kind, scale, lod),
-        VegetationKind::Broadleaf => generate_broadleaf(seed, kind, scale, lod),
+        VegetationKind::Broadleaf => generate_broadleaf(seed, kind, scale, lod, low_to_ground),
         VegetationKind::Reed => generate_reeds_block(seed, kind, scale, lod),
         VegetationKind::Fern => generate_fern_block(seed, kind, scale, lod),
         VegetationKind::Flower => generate_flower_block(seed, kind, scale, lod),
@@ -694,7 +725,13 @@ fn make_big_hole(seed: u64, layer_index: usize, cells: &CellSet) -> CellSet {
 
 /// Broadleaf leaf layer: the previous random panel scheme on the outer surface
 /// of the cotton-ball canopy layer (4/9 sub-panels with gaps and stagger).
-fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLod) -> CanopyLayout {
+fn generate_broadleaf(
+    seed: u64,
+    kind: VegetationKind,
+    scale: f32,
+    lod: CanopyLod,
+    low_to_ground: bool,
+) -> CanopyLayout {
     let detailed = lod == CanopyLod::Detailed;
     let layers = broadleaf_layers(seed);
     let layer_count = if lod == CanopyLod::Distant {
@@ -702,7 +739,13 @@ fn generate_broadleaf(seed: u64, kind: VegetationKind, scale: f32, lod: CanopyLo
     } else {
         layers.len()
     };
-    let base_y = snap((2.10 + 0.15 * (scale - 1.0)).clamp(1.80, 2.40));
+    // Most broadleaf canopies sit high on a tall trunk; only the grove zone
+    // adjacent to the camp lets the canopy reach the ground.
+    let base_y = if low_to_ground {
+        snap((0.90 + 0.08 * (scale - 1.0)).clamp(0.75, 1.05))
+    } else {
+        snap((5.10 + 0.60 * (scale - 1.0)).clamp(4.40, 5.80))
+    };
     let normals = [
         (Vec3::X, 0usize),
         (Vec3::NEG_X, 1),
@@ -1306,6 +1349,7 @@ impl CanopyLayout {
             let half = Vec3::from_array(piece.half);
             if half.x.abs() < 1e-4 || half.y.abs() < 1e-4 || half.z.abs() < 1e-4 {
                 push_single_face(&mut lit, &mut shadow, center, half, sun);
+                push_single_face_edge_lines(&mut edge_lines, center, half);
                 continue;
             }
             push_box_faces(&mut lit, &mut shadow, center, half, sun);
@@ -1453,6 +1497,43 @@ fn push_single_face(
     };
     target.triangle(a, b, c, normal);
     target.triangle(a, c, d, normal);
+}
+
+/// Four line pairs around a zero-thickness leaf plane, used for leafless
+/// winter LOD borders.
+fn push_single_face_edge_lines(lines: &mut Vec<[f32; 3]>, center: Vec3, half: Vec3) {
+    let x0 = center.x - half.x;
+    let x1 = center.x + half.x;
+    let y0 = center.y - half.y;
+    let y1 = center.y + half.y;
+    let z0 = center.z - half.z;
+    let z1 = center.z + half.z;
+    let corners: Vec<[f32; 3]> = if half.y.abs() < 1e-4 {
+        vec![
+            [x0, center.y, z0],
+            [x1, center.y, z0],
+            [x1, center.y, z1],
+            [x0, center.y, z1],
+        ]
+    } else if half.x.abs() < 1e-4 {
+        vec![
+            [center.x, y0, z0],
+            [center.x, y0, z1],
+            [center.x, y1, z1],
+            [center.x, y1, z0],
+        ]
+    } else {
+        vec![
+            [x0, y0, center.z],
+            [x1, y0, center.z],
+            [x1, y1, center.z],
+            [x0, y1, center.z],
+        ]
+    };
+    for index in 0..4 {
+        lines.push(corners[index]);
+        lines.push(corners[(index + 1) % 4]);
+    }
 }
 
 /// Twelve thin line pairs along a box's edges, used for leafless winter trees.
@@ -1644,10 +1725,20 @@ pub(crate) fn spawn_canopy(
         .get(&(season, layout.kind))
         .cloned()
         .unwrap_or_else(|| materials.outline.clone());
-    // Winter faces are translucent materials on the same surface meshes; the
-    // opaque outline hull stays visible so borders keep their normal weight.
-    let hide_surface = Visibility::Inherited;
-    let show_edges = Visibility::Hidden;
+    // Winter leafless non-conifers are pure transparent: all face/hull
+    // meshes are hidden and only the dark border edge lines remain. Pines
+    // stay fully rendered green.
+    let leafless = season == CanopySeason::Winter && layout.kind != VegetationKind::Conifer;
+    let hide_surface = if leafless {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    let show_edges = if leafless {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
     let root = commands
         .spawn((
             Transform::from_translation(origin),
@@ -1727,9 +1818,19 @@ fn apply_canopy_season(
     let Some(materials) = materials else {
         return;
     };
-    let surface_visibility = Visibility::Inherited;
-    let edges_visibility = Visibility::Hidden;
     for visual in &visuals {
+        let leafless =
+            *season == CanopySeason::Winter && visual.layout.kind != VegetationKind::Conifer;
+        let surface_visibility = if leafless {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        let edges_visibility = if leafless {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
         if let Ok((mut visibility, _)) = nodes.get_mut(visual.edges_child) {
             *visibility = edges_visibility;
         }
@@ -1738,15 +1839,17 @@ fn apply_canopy_season(
                 *visibility = surface_visibility;
             }
         }
-        if let Some(material) = materials.lit.get(&(*season, visual.layout.kind))
-            && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.lit_child)
-        {
-            mesh_material.0 = material.clone();
-        }
-        if let Some(material) = materials.shadow.get(&(*season, visual.layout.kind))
-            && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.shadow_child)
-        {
-            mesh_material.0 = material.clone();
+        if !leafless {
+            if let Some(material) = materials.lit.get(&(*season, visual.layout.kind))
+                && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.lit_child)
+            {
+                mesh_material.0 = material.clone();
+            }
+            if let Some(material) = materials.shadow.get(&(*season, visual.layout.kind))
+                && let Ok((_, mut mesh_material)) = nodes.get_mut(visual.shadow_child)
+            {
+                mesh_material.0 = material.clone();
+            }
         }
     }
 }
@@ -1945,6 +2048,37 @@ mod tests {
         }
         let (autumn, _) = palette(CanopySeason::Autumn, VegetationKind::Conifer);
         assert!(autumn[1] > autumn[0], "pine autumn stays green, not yellow");
+    }
+
+    #[test]
+    fn most_broadleaf_canopies_are_high_and_the_low_grove_reaches_ground() {
+        let min_y = |layout: &CanopyLayout| {
+            layout
+                .pieces
+                .iter()
+                .map(|piece| piece.center[1] - piece.half[1])
+                .fold(f32::INFINITY, f32::min)
+        };
+        let max_y = |layout: &CanopyLayout| {
+            layout
+                .pieces
+                .iter()
+                .map(|piece| piece.center[1] + piece.half[1])
+                .fold(f32::MIN, f32::max)
+        };
+        let high = generate_layout_profiled(11, VegetationKind::Broadleaf, 1.0, false);
+        let low = generate_layout_profiled(11, VegetationKind::Broadleaf, 1.0, true);
+        assert!(
+            min_y(&high) > 3.0,
+            "typical canopy stays high: {}",
+            min_y(&high)
+        );
+        assert!(
+            min_y(&low) < 0.4,
+            "low grove canopy reaches ground: {}",
+            min_y(&low)
+        );
+        assert!(max_y(&high) > max_y(&low));
     }
 
     #[test]

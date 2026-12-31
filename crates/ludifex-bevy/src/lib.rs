@@ -504,6 +504,8 @@ pub struct CollisionCylinder {
 }
 
 /// Thick circular wall (the fence ring): blocks crossing from either side.
+/// An optional angular gap (`gap_center` + `gap_half`, radians around Y)
+/// leaves an opening such as the camp gate.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CollisionRing {
     pub center: [f32; 2],
@@ -511,6 +513,8 @@ pub struct CollisionRing {
     pub half_thickness: f32,
     pub bottom: f32,
     pub top: f32,
+    pub gap_center: Option<f32>,
+    pub gap_half: f32,
 }
 
 /// Capsule-like 2D segment collider (built walls): a thick line from `a` to
@@ -699,6 +703,18 @@ impl LudifexObstacles {
                 let start_distance = (from - center).length();
                 let offset = p - center;
                 let distance = offset.length();
+                if let Some(gap_center) = ring.gap_center {
+                    let mut delta = offset.y.atan2(offset.x) - gap_center;
+                    while delta > std::f32::consts::PI {
+                        delta -= std::f32::consts::TAU;
+                    }
+                    while delta < -std::f32::consts::PI {
+                        delta += std::f32::consts::TAU;
+                    }
+                    if delta.abs() < ring.gap_half {
+                        continue;
+                    }
+                }
                 let normal = if distance > 1e-4 {
                     offset / distance
                 } else if start_distance > 1e-4 {

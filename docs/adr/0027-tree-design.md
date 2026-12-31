@@ -59,13 +59,11 @@ and large random holes can drop a walker to a lower tier.
    the sun. Canopy materials are unlit and the shadow palette is only slightly
    darker than the lit palette (about 86–88%) instead of going black. Spring is
    lighter green, summer green, autumn yellow. In winter non-conifer plants are
-   leafless: their outline hull keeps the normal thickness, while the faces
-   switch to a very transparent white material (more transparent than the
-   camera-occlusion fade) so many overlapping layers accumulate into a white
-   haze; pines stay evergreen green all year. The same winter rule applies to
-   all understory plants because every map plant now uses the block layout and
-   the same material system. Ground receives the same seasonal tint. Console
-   `set season 1|2|3|4` switches it.
+   leafless: all face and outline-hull meshes are hidden (pure transparent)
+   and only the dark border edge lines remain; pines stay evergreen green all
+   year. The same winter rule applies to all understory plants because every
+   map plant now uses the block layout and the same material system. Ground
+   receives the same seasonal tint. Console `set season 1|2|3|4` switches it.
 6. **Overlap is not resolved.** Canopies are drawn as generated and may
    interpenetrate; there is no cross-tree carving, global ordering or
    consistency requirement.
