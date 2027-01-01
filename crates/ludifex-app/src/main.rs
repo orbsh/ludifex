@@ -1162,51 +1162,73 @@ fn sync_teleport_lines(
         _ => teleport.source_feet,
     };
     let elapsed = teleport.elapsed;
-    let (radius_factor, height, show_base, show_rise, brightness) = match phase {
+    let floor = feet.y + 0.06;
+    let full_top = floor + TELEPORT_CURTAIN_HEIGHT;
+    let mid = floor + TELEPORT_CURTAIN_HEIGHT * 0.5;
+    let (radius_factor, bottom_y, top_y, show_base, show_rise, brightness) = match phase {
         TeleportPhase::Exit => {
             let u = (elapsed / TELEPORT_RISE_TIME).clamp(0.0, 1.0);
-            (1.0, u * TELEPORT_CURTAIN_HEIGHT, true, u > 0.01, 1.0)
+            (
+                1.0,
+                None,
+                floor + u * TELEPORT_CURTAIN_HEIGHT,
+                true,
+                u > 0.01,
+                1.0,
+            )
         }
         TeleportPhase::Loading => {
             let breath = 0.5 + 0.5 * (std::f32::consts::TAU * elapsed / TELEPORT_BREATH_SECS).sin();
-            (
-                1.0,
-                TELEPORT_CURTAIN_HEIGHT,
-                true,
-                true,
-                0.55 + 0.85 * breath,
-            )
+            (1.0, None, full_top, true, true, 0.55 + 0.85 * breath)
         }
         TeleportPhase::Collapse => {
-            let u = (elapsed / TELEPORT_COLLAPSE_TIME).clamp(0.0, 1.0);
-            (
-                1.0 + (0.015 - 1.0) * u,
-                TELEPORT_CURTAIN_HEIGHT,
-                false,
-                false,
-                1.0,
-            )
-        }
-        TeleportPhase::Arrive => {
-            let descend_start = TELEPORT_ARRIVE_EXPAND;
-            let descend_end = descend_start + TELEPORT_ARRIVE_DESCEND;
-            if elapsed <= descend_start {
-                let u = (elapsed / TELEPORT_ARRIVE_EXPAND).clamp(0.0, 1.0);
+            if elapsed < TELEPORT_COLLAPSE_LINE_TIME {
+                let u = (elapsed / TELEPORT_COLLAPSE_LINE_TIME).clamp(0.0, 1.0);
+                (1.0 + (0.015 - 1.0) * u, None, full_top, false, false, 1.0)
+            } else {
+                let u = ((elapsed - TELEPORT_COLLAPSE_LINE_TIME) / TELEPORT_COLLAPSE_POINT_TIME)
+                    .clamp(0.0, 1.0);
                 (
-                    0.015 + (1.0 - 0.015) * u,
-                    TELEPORT_CURTAIN_HEIGHT,
+                    0.015,
+                    Some(floor + TELEPORT_CURTAIN_HEIGHT * 0.5 * u),
+                    floor + TELEPORT_CURTAIN_HEIGHT * (1.0 - 0.5 * u),
                     false,
                     false,
                     1.0,
                 )
-            } else if elapsed <= descend_end {
-                let u = ((elapsed - descend_start) / TELEPORT_ARRIVE_DESCEND).clamp(0.0, 1.0);
+            }
+        }
+        TeleportPhase::Arrive => {
+            let point_end = TELEPORT_ARRIVE_POINT;
+            let expand_end = point_end + TELEPORT_ARRIVE_EXPAND;
+            let descend_end = expand_end + TELEPORT_ARRIVE_DESCEND;
+            let total = descend_end + TELEPORT_ARRIVE_FADE;
+            if elapsed < point_end {
+                let u = (elapsed / TELEPORT_ARRIVE_POINT).clamp(0.0, 1.0);
+                (
+                    0.015,
+                    Some(mid - TELEPORT_CURTAIN_HEIGHT * 0.5 * u),
+                    mid + TELEPORT_CURTAIN_HEIGHT * 0.5 * u,
+                    false,
+                    false,
+                    1.0,
+                )
+            } else if elapsed < expand_end {
+                let u = ((elapsed - point_end) / TELEPORT_ARRIVE_EXPAND).clamp(0.0, 1.0);
+                (0.015 + (1.0 - 0.015) * u, None, full_top, false, false, 1.0)
+            } else if elapsed < descend_end {
+                let u = ((elapsed - expand_end) / TELEPORT_ARRIVE_DESCEND).clamp(0.0, 1.0);
                 let base = elapsed >= descend_end - 0.05;
-                (1.0, TELEPORT_CURTAIN_HEIGHT * (1.0 - u), base, true, 1.0)
-            } else if elapsed
-                < TELEPORT_ARRIVE_EXPAND + TELEPORT_ARRIVE_DESCEND + TELEPORT_ARRIVE_FADE
-            {
-                (1.0, 0.0, true, false, 1.0)
+                (
+                    1.0,
+                    None,
+                    floor + TELEPORT_CURTAIN_HEIGHT * (1.0 - u),
+                    base,
+                    true,
+                    1.0,
+                )
+            } else if elapsed < total {
+                (1.0, None, floor, true, false, 1.0)
             } else {
                 hide(&mut commands);
                 return;
@@ -1216,14 +1238,10 @@ fn sync_teleport_lines(
     let segments_per_ring = 40usize;
     let radius = CHARACTER_RING_RADIUS * radius_factor;
     let mut segments: Vec<(Vec3, Vec3)> = Vec::new();
-    let ring_point = |angle: f32, base_y: f32| -> Vec3 {
+    let ring_point = |angle: f32, y: Option<f32>| -> Vec3 {
         let x = feet.x + angle.cos() * radius;
         let z = feet.z + angle.sin() * radius;
-        let y = if base_y < 0.0 {
-            map.height_at(x, z) + 0.06
-        } else {
-            base_y
-        };
+        let y = y.unwrap_or_else(|| map.height_at(x, z) + 0.06);
         Vec3::new(x, y, z)
     };
     // Base ring follows the terrain like the character selection ring.
@@ -1231,19 +1249,22 @@ fn sync_teleport_lines(
         let mut previous: Option<Vec3> = None;
         for index in 0..=segments_per_ring {
             let angle = index as f32 / segments_per_ring as f32 * std::f32::consts::TAU;
-            let point = ring_point(angle, -1.0);
+            let point = ring_point(angle, None);
             if let Some(last) = previous {
                 segments.push((last, point));
             }
             previous = Some(point);
         }
     }
-    let top_y = feet.y + 0.06 + height;
-    if show_rise && height > 0.005 {
+    let curtain_height = match bottom_y {
+        Some(bottom) => top_y - bottom,
+        None => top_y - floor,
+    };
+    if show_rise && curtain_height > 0.005 {
         let mut previous: Option<Vec3> = None;
         for index in 0..=segments_per_ring {
             let angle = index as f32 / segments_per_ring as f32 * std::f32::consts::TAU;
-            let point = ring_point(angle, top_y);
+            let point = ring_point(angle, Some(top_y));
             if let Some(last) = previous {
                 segments.push((last, point));
             }
@@ -1281,7 +1302,7 @@ fn sync_teleport_lines(
                 .insert((Mesh3d(handle), Visibility::Inherited));
         }
     }
-    if height > 0.005 {
+    if curtain_height > 0.005 {
         if let (Some(surface_entity), Some(material_handle)) =
             (surface_entity, visual.surface_material.clone())
         {
@@ -1293,8 +1314,14 @@ fn sync_teleport_lines(
                     (TELEPORT_CURTAIN_ALPHA * brightness).clamp(0.0, 0.6),
                 );
             }
-            let surface_mesh =
-                teleport_curtain_surface_mesh(map, feet, radius, top_y, segments_per_ring);
+            let surface_mesh = teleport_curtain_surface_mesh(
+                map,
+                feet,
+                radius,
+                bottom_y,
+                top_y,
+                segments_per_ring,
+            );
             let needs_new = visual
                 .surface_handle
                 .as_ref()
@@ -1319,24 +1346,21 @@ fn sync_teleport_lines(
     }
 }
 
-/// Open-top, open-bottom translucent skin stretched between the curtain ribs.
-/// The bottom edge follows the terrain exactly like the base ring; there is no
-/// cap so the cage reads as a curtain rather than a solid cylinder.
+/// Open-top, open-bottom translucent skin between the two rings. With
+/// `bottom_y = None` the bottom edge follows the terrain like the base ring;
+/// `Some(y)` raises it so the curtain can shrink from both ends.
 fn teleport_curtain_surface_mesh(
     map: &HeightMap,
     feet: Vec3,
     radius: f32,
+    bottom_y: Option<f32>,
     top_y: f32,
     segments: usize,
 ) -> BevyMesh {
-    let point = |angle: f32, base_y: f32| -> [f32; 3] {
+    let point = |angle: f32, y: Option<f32>| -> [f32; 3] {
         let x = feet.x + angle.cos() * radius;
         let z = feet.z + angle.sin() * radius;
-        let y = if base_y < 0.0 {
-            map.height_at(x, z) + 0.06
-        } else {
-            base_y
-        };
+        let y = y.unwrap_or_else(|| map.height_at(x, z) + 0.06);
         [x, y, z]
     };
     let mut positions: Vec<[f32; 3]> = Vec::new();
@@ -1344,10 +1368,10 @@ fn teleport_curtain_surface_mesh(
     for index in 0..segments {
         let a0 = index as f32 / segments as f32 * std::f32::consts::TAU;
         let a1 = (index + 1) as f32 / segments as f32 * std::f32::consts::TAU;
-        let b0 = point(a0, -1.0);
-        let b1 = point(a1, -1.0);
-        let t0 = point(a0, top_y);
-        let t1 = point(a1, top_y);
+        let b0 = point(a0, bottom_y);
+        let b1 = point(a1, bottom_y);
+        let t0 = point(a0, Some(top_y));
+        let t1 = point(a1, Some(top_y));
         let mid = (a0 + a1) * 0.5;
         let normal = [mid.cos(), 0.0, mid.sin()];
         positions.extend([b0, b1, t1, b0, t1, t0]);
@@ -2055,7 +2079,10 @@ fn drive_training_target(
 }
 
 const TELEPORT_RISE_TIME: f32 = 0.8;
-const TELEPORT_COLLAPSE_TIME: f32 = 0.16;
+const TELEPORT_COLLAPSE_LINE_TIME: f32 = 0.14;
+const TELEPORT_COLLAPSE_POINT_TIME: f32 = 0.14;
+const TELEPORT_COLLAPSE_TIME: f32 = TELEPORT_COLLAPSE_LINE_TIME + TELEPORT_COLLAPSE_POINT_TIME;
+const TELEPORT_ARRIVE_POINT: f32 = 0.14;
 const TELEPORT_ARRIVE_EXPAND: f32 = 0.18;
 const TELEPORT_ARRIVE_DESCEND: f32 = 0.65;
 const TELEPORT_ARRIVE_FADE: f32 = 0.15;
@@ -2551,7 +2578,10 @@ fn drive_teleport(
         }
         TeleportPhase::Arrive => {
             state.elapsed += dt;
-            let total = TELEPORT_ARRIVE_EXPAND + TELEPORT_ARRIVE_DESCEND + TELEPORT_ARRIVE_FADE;
+            let total = TELEPORT_ARRIVE_POINT
+                + TELEPORT_ARRIVE_EXPAND
+                + TELEPORT_ARRIVE_DESCEND
+                + TELEPORT_ARRIVE_FADE;
             if state.elapsed >= total {
                 state.phase = None;
                 state.target = None;
