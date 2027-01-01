@@ -1250,15 +1250,6 @@ fn sync_teleport_lines(
             previous = Some(point);
         }
     }
-    if height > 0.005 {
-        let lines = 48usize;
-        for index in 0..lines {
-            let angle = index as f32 / lines as f32 * std::f32::consts::TAU;
-            let bottom = ring_point(angle, -1.0);
-            let top = ring_point(angle, top_y);
-            segments.push((bottom, top));
-        }
-    }
     if segments.is_empty() {
         hide(&mut commands);
         return;
@@ -1293,11 +1284,10 @@ fn sync_teleport_lines(
             (surface_entity, visual.surface_material.clone())
         {
             if let Some(mut material) = materials.get_mut(&material_handle) {
-                let tint = brightness.clamp(0.0, 1.0);
                 material.base_color = Color::srgba(
-                    r * tint,
-                    g * tint,
-                    b * tint,
+                    r * brightness,
+                    g * brightness,
+                    b * brightness,
                     (TELEPORT_CURTAIN_ALPHA * brightness).clamp(0.0, 0.6),
                 );
             }
