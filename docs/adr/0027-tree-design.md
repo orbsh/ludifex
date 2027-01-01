@@ -1,5 +1,7 @@
 # 0027 — Tree design: canopy layers, leaf layers and tier floors
 
+> Scope note: this layered canopy generation is now the selectable **directional defensive tree** kind per ADR-0031; the default tree is omni-directional without vertical faces.
+
 Status: Accepted 2026-12-31
 
 ## Context
