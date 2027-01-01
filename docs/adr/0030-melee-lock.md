@@ -8,9 +8,9 @@ In 3D melee combat the two sides are often not on the same line, so attacks from
 
 ## Decision
 
-1. **The challenger initiates a lock action.** The result depends on whether the target is inside the challenger's field of view: inside the view is a frontal lock; outside the view is a backstab lock.
-2. **Locking aligns both fighters onto one track.** Once the lock succeeds, the target's view is twisted, and both sides are locked onto the same track for the fight.
-3. **The locked side can break the lock by twisting its view.** Breaking lock costs qi (斗气) from the locked side, and the qi removed is added to the other side.
+1. **The challenger initiates a lock action.** The result depends on whether the challenger stands inside the target's field of view: inside the target's view is a frontal challenge lock; outside the target's view (behind or to the rear side) is a backstab judgement.
+2. **A frontal lock aligns both fighters onto one track.** Once the challenge lock succeeds, the target's view is pulled to align with the challenger, and both sides are locked onto the same track for the fight. A backstab judgement builds no track and does not turn the target's view; it directly resolves a high-damage, high-poise backstab hit.
+3. **The locked side can break the lock by twisting its view.** During the track lock, a large deliberate view twist is judged as avoiding the fight: it costs the locked side double its unfilled qi, and the qi removed is added to the challenger.
 
 ## Why not
 
