@@ -1426,18 +1426,18 @@ fn sync_teleport_lines(
             Some(teleport_curtain_surface_mesh(
                 map,
                 feet,
-                radius * 1.03,
+                radius * 1.08,
                 bottom_y,
                 top_y,
                 segments_per_ring,
             ))
         } else if !segments.is_empty() {
-            Some(screen_lines::screen_line_mesh(
+            Some(screen_lines::screen_glow_line_mesh(
                 &segments,
                 eye,
                 target_height,
                 fov_y,
-                1.0 + 3.0 * glow,
+                &[(2.0, 0.65), (5.0, 0.36), (11.0, 0.16)],
                 Color::srgb(r, g, b),
                 clock,
             ))
@@ -1451,7 +1451,7 @@ fn sync_teleport_lines(
     {
         if let Some(glow_mesh) = glow_mesh {
             if let Some(mut material) = materials.get_mut(&material_handle) {
-                material.base_color = Color::srgba(r, g, b, (0.16 * glow).clamp(0.0, 0.5));
+                material.base_color = Color::srgba(r, g, b, (0.75 * glow).clamp(0.0, 1.0));
             }
             let needs_new = visual
                 .glow_handle

@@ -140,3 +140,97 @@ pub(crate) fn screen_line_mesh(
     }
     mesh
 }
+
+/// Multi-layer additive halo for glow effects: each layer is a camera-facing
+/// quad of constant pixel width, with its alpha baked into the vertex color so
+/// a single additive material produces a soft falloff around a 1 px core line.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn screen_glow_line_mesh(
+    segments: &[(Vec3, Vec3)],
+    eye: Vec3,
+    target_height: f32,
+    fov_y: f32,
+    layers: &[(f32, f32)],
+    base_color: Color,
+    time: f32,
+) -> BevyMesh {
+    let tan_half = (fov_y * 0.5).tan();
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    let mut push_vertex = |point: Vec3, normal: Vec3, color: [f32; 4]| {
+        positions.push(point.to_array());
+        normals.push(normal.to_array());
+        colors.push(color);
+    };
+    for &(a, b) in segments {
+        let delta = b - a;
+        let length_sq = delta.length_squared();
+        if length_sq < 1e-8 {
+            continue;
+        }
+        let dir = delta / length_sq.sqrt();
+        let distance_a = (a - eye).length().max(0.05);
+        let distance_b = (b - eye).length().max(0.05);
+        let view_a = (a - eye) / distance_a;
+        let view_b = (b - eye) / distance_b;
+        let mut side_a = dir.cross(view_a);
+        if side_a.length_squared() < 1e-8 {
+            side_a = dir.cross(Vec3::Y);
+        }
+        let mut side_b = dir.cross(view_b);
+        if side_b.length_squared() < 1e-8 {
+            side_b = dir.cross(Vec3::Y);
+        }
+        let Some(side_a) = side_a.try_normalize() else {
+            continue;
+        };
+        let Some(side_b) = side_b.try_normalize() else {
+            continue;
+        };
+        let mut color_a = vertex_color_world(base_color, a, time);
+        let mut color_b = vertex_color_world(base_color, b, time);
+        for &(pixel_width, alpha) in layers {
+            let half_a = pixel_width * 0.5 * 2.0 * distance_a * tan_half / target_height;
+            let half_b = pixel_width * 0.5 * 2.0 * distance_b * tan_half / target_height;
+            let p0 = a - side_a * half_a;
+            let p1 = a + side_a * half_a;
+            let p2 = b + side_b * half_b;
+            let p3 = b - side_b * half_b;
+            let hint = -(view_a + view_b);
+            let normal = (p1 - p0).cross(p2 - p0).try_normalize().unwrap_or(hint);
+            let normal = if normal.dot(hint) < 0.0 {
+                -normal
+            } else {
+                normal
+            };
+            color_a[3] = alpha;
+            color_b[3] = alpha;
+            push_vertex(p0, normal, color_a);
+            push_vertex(p1, normal, color_a);
+            push_vertex(p2, normal, color_b);
+            push_vertex(p0, normal, color_a);
+            push_vertex(p2, normal, color_b);
+            push_vertex(p3, normal, color_b);
+        }
+    }
+    let mut mesh = BevyMesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    if !positions.is_empty() {
+        mesh.insert_attribute(
+            BevyMesh::ATTRIBUTE_POSITION,
+            VertexAttributeValues::Float32x3(positions),
+        );
+        mesh.insert_attribute(
+            BevyMesh::ATTRIBUTE_NORMAL,
+            VertexAttributeValues::Float32x3(normals),
+        );
+        mesh.insert_attribute(
+            BevyMesh::ATTRIBUTE_COLOR,
+            VertexAttributeValues::Float32x4(colors),
+        );
+    }
+    mesh
+}
