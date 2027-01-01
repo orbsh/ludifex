@@ -458,10 +458,11 @@ pub(crate) fn make_canopy_materials(
         ..default()
     });
     let winter_depth = depth_materials.add(WinterDepthMaterial {});
-    // Snow-covered horizontal boards: near opaque white (slight translucency).
+    // Snow-covered horizontal boards: opaque white so the opaque inverted-hull
+    // outline has a solid depth surface to cut against.
     let floor_snow = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.98, 0.99, 1.0, 0.90),
-        alpha_mode: AlphaMode::Blend,
+        base_color: Color::srgb(0.98, 0.99, 1.0),
+        alpha_mode: AlphaMode::Opaque,
         unlit: true,
         cull_mode: None,
         ..Default::default()
@@ -2524,14 +2525,14 @@ pub(crate) fn spawn_canopy(
     let floor_visible = vis(look.floor_faces);
     let floor_outline_visible = vis(look.floor_outline);
     let floor_haze_visible = vis(look.floor_haze);
-    let floor_outline_depth_visible = vis(look.floor_haze || look.snow_floor);
+    let floor_outline_depth_visible = vis(look.floor_haze);
     let floor_contour_visible = vis(look.floor_contour);
     let outline_material = if look.leaf_haze {
         materials.outline_winter.clone()
     } else {
         materials.outline.clone()
     };
-    let floor_outline_material = if look.floor_haze || look.snow_floor {
+    let floor_outline_material = if look.floor_haze {
         materials.outline_winter.clone()
     } else {
         materials.outline.clone()
@@ -2771,7 +2772,7 @@ fn apply_canopy_season(
         set_vis(
             &mut visibility_nodes,
             visual.winter_floor_depth_child,
-            look.floor_haze || look.snow_floor,
+            look.floor_haze,
         );
         set_vis(
             &mut visibility_nodes,
@@ -2810,7 +2811,7 @@ fn apply_canopy_season(
             &materials.outline
         };
         set_mat(&mut material_nodes, visual.outline_child, outline);
-        let floor_outline = if look.floor_haze || look.snow_floor {
+        let floor_outline = if look.floor_haze {
             &materials.outline_winter
         } else {
             &materials.outline
@@ -3025,12 +3026,9 @@ mod tests {
             }
         }
         let snow = assets.get(&canopy.floor_snow).expect("snow floor material");
-        assert_eq!(snow.alpha_mode, AlphaMode::Blend);
+        assert_eq!(snow.alpha_mode, AlphaMode::Opaque);
         let alpha = snow.base_color.to_srgba().alpha;
-        assert!(
-            (0.85..1.0).contains(&alpha),
-            "snow floor is near opaque, got {alpha}"
-        );
+        assert!(alpha >= 0.999, "snow floor is opaque white, got {alpha}");
         let winter_leaf = assets
             .get(&canopy.winter_leaf)
             .expect("winter leaf material");

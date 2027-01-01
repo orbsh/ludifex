@@ -100,8 +100,8 @@ and large random holes can drop a walker to a lower tier.
    material (alpha 0.10). An invisible opaque depth material supplies depth, so
    the normal outline hull draws only the silhouette stroke against the
    background instead of dark back faces filling the whole tree. Horizontal
-   floor boards keep a near-opaque white surface (alpha 0.90) in default snow
-   weather and keep their silhouette outline; clear/rain winter turns horizontal
+   floor boards keep an opaque white surface (alpha 1.0) in default snow
+   weather and keep their opaque outline shell; clear/rain winter turns horizontal
    floor boards into hollow contour shells; pines stay evergreen green all year. The same winter rule applies to all understory plants because every
    map plant now uses the block layout and the same material system. Ground
    receives the same seasonal tint. Console `set season 1|2|3|4` switches it.
@@ -137,7 +137,7 @@ and large random holes can drop a walker to a lower tier.
     to `Snow` (overridable with `LUDIFEX_WEATHER`). The console command
     `weather clear|rain|snow` (also `set weather ...`, with `晴`/`雨`/`雪`
     aliases) switches it. Weather combines with season for winter appearance:
-    winter snow keeps near-opaque white horizontal boards (alpha 0.90); winter
+    winter snow keeps opaque white horizontal boards (alpha 1.0); winter
     clear or rain renders horizontal boards with the near-transparent white
     haze and normal outline silhouette; vertical
     leaves of non-conifers render normally (outline hull) with near-transparent
@@ -149,9 +149,8 @@ and large random holes can drop a walker to a lower tier.
     and `apply_canopy_season`. Winter leaf faces use a plain white semi-transparent StandardMaterial (alpha
     0.10, Blend, no depth write) plus an invisible opaque `WinterDepthMaterial`
     (`winter_depth.wgsl`, color write mask empty, opaque-phase depth write) and a
-    transparent-phase alpha=1 `outline_winter`; snow floors use `floor_snow`
-    (alpha 0.90) with the transparent-phase `outline_winter` backed by the same
-    invisible floor depth prepass; clear/rain floors use the `winter_floor` haze
+    transparent-phase alpha=1 `outline_winter`; snow floors use opaque white `floor_snow`
+    (alpha 1.0) with the regular opaque `outline` shell; clear/rain floors use the `winter_floor` haze
     mesh and `outline_winter`.
 
 ## Why not
