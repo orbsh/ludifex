@@ -1165,76 +1165,115 @@ fn sync_teleport_lines(
     let floor = feet.y + 0.06;
     let full_top = floor + TELEPORT_CURTAIN_HEIGHT;
     let mid = floor + TELEPORT_CURTAIN_HEIGHT * 0.5;
-    let (radius_factor, bottom_y, top_y, show_base, show_rise, brightness) = match phase {
-        TeleportPhase::Exit => {
-            let u = (elapsed / TELEPORT_RISE_TIME).clamp(0.0, 1.0);
-            (
-                1.0,
-                None,
-                floor + u * TELEPORT_CURTAIN_HEIGHT,
-                true,
-                u > 0.01,
-                1.0,
-            )
-        }
-        TeleportPhase::Loading => {
-            let breath = 0.5 + 0.5 * (std::f32::consts::TAU * elapsed / TELEPORT_BREATH_SECS).sin();
-            (1.0, None, full_top, true, true, 0.55 + 0.85 * breath)
-        }
-        TeleportPhase::Collapse => {
-            if elapsed < TELEPORT_COLLAPSE_LINE_TIME {
-                let u = (elapsed / TELEPORT_COLLAPSE_LINE_TIME).clamp(0.0, 1.0);
-                (1.0 + (0.015 - 1.0) * u, None, full_top, false, false, 1.0)
-            } else {
-                let u = ((elapsed - TELEPORT_COLLAPSE_LINE_TIME) / TELEPORT_COLLAPSE_POINT_TIME)
-                    .clamp(0.0, 1.0);
-                (
-                    0.015,
-                    Some(floor + TELEPORT_CURTAIN_HEIGHT * 0.5 * u),
-                    floor + TELEPORT_CURTAIN_HEIGHT * (1.0 - 0.5 * u),
-                    false,
-                    false,
-                    1.0,
-                )
-            }
-        }
-        TeleportPhase::Arrive => {
-            let point_end = TELEPORT_ARRIVE_POINT;
-            let expand_end = point_end + TELEPORT_ARRIVE_EXPAND;
-            let descend_end = expand_end + TELEPORT_ARRIVE_DESCEND;
-            let total = descend_end + TELEPORT_ARRIVE_FADE;
-            if elapsed < point_end {
-                let u = (elapsed / TELEPORT_ARRIVE_POINT).clamp(0.0, 1.0);
-                (
-                    0.015,
-                    Some(mid - TELEPORT_CURTAIN_HEIGHT * 0.5 * u),
-                    mid + TELEPORT_CURTAIN_HEIGHT * 0.5 * u,
-                    false,
-                    false,
-                    1.0,
-                )
-            } else if elapsed < expand_end {
-                let u = ((elapsed - point_end) / TELEPORT_ARRIVE_EXPAND).clamp(0.0, 1.0);
-                (0.015 + (1.0 - 0.015) * u, None, full_top, false, false, 1.0)
-            } else if elapsed < descend_end {
-                let u = ((elapsed - expand_end) / TELEPORT_ARRIVE_DESCEND).clamp(0.0, 1.0);
-                let base = elapsed >= descend_end - 0.05;
+    let (radius_factor, bottom_y, top_y, show_base, show_rise, brightness, show_surface) =
+        match phase {
+            TeleportPhase::Exit => {
+                let u = (elapsed / TELEPORT_RISE_TIME).clamp(0.0, 1.0);
                 (
                     1.0,
                     None,
-                    floor + TELEPORT_CURTAIN_HEIGHT * (1.0 - u),
-                    base,
+                    floor + u * TELEPORT_CURTAIN_HEIGHT,
                     true,
+                    u > 0.01,
                     1.0,
+                    true,
                 )
-            } else if elapsed < total {
-                (1.0, None, floor, true, false, 1.0)
-            } else {
-                hide(&mut commands);
-                return;
             }
-        }
-    };
+            TeleportPhase::Loading => {
+                let breath =
+                    0.5 + 0.5 * (std::f32::consts::TAU * elapsed / TELEPORT_BREATH_SECS).sin();
+                (1.0, None, full_top, true, true, 0.55 + 0.85 * breath, true)
+            }
+            TeleportPhase::Collapse => {
+                let line_end = TELEPORT_COLLAPSE_LINE_TIME;
+                let line_hold_end = line_end + TELEPORT_STAGE_HOLD;
+                let point_end = line_hold_end + TELEPORT_COLLAPSE_POINT_TIME;
+                if elapsed < line_end {
+                    let u = (elapsed / line_end).clamp(0.0, 1.0);
+                    (
+                        1.0 + (0.015 - 1.0) * u,
+                        None,
+                        full_top,
+                        false,
+                        false,
+                        1.0,
+                        true,
+                    )
+                } else if elapsed < line_hold_end {
+                    (0.015, Some(floor), full_top, false, false, 1.0, false)
+                } else if elapsed < point_end {
+                    let u =
+                        ((elapsed - line_hold_end) / TELEPORT_COLLAPSE_POINT_TIME).clamp(0.0, 1.0);
+                    (
+                        0.015,
+                        Some(floor + TELEPORT_CURTAIN_HEIGHT * 0.5 * u),
+                        floor + TELEPORT_CURTAIN_HEIGHT * (1.0 - 0.5 * u),
+                        false,
+                        false,
+                        1.0,
+                        false,
+                    )
+                } else {
+                    (0.015, Some(mid), mid, false, false, 1.0, false)
+                }
+            }
+            TeleportPhase::Arrive => {
+                let point_end = TELEPORT_ARRIVE_POINT;
+                let point_hold_end = point_end + TELEPORT_STAGE_HOLD;
+                let expand_end = point_hold_end + TELEPORT_ARRIVE_EXPAND;
+                let expand_hold_end = expand_end + TELEPORT_STAGE_HOLD;
+                let descend_end = expand_hold_end + TELEPORT_ARRIVE_DESCEND;
+                let descend_hold_end = descend_end + TELEPORT_STAGE_HOLD;
+                let total = descend_hold_end + TELEPORT_ARRIVE_FADE;
+                if elapsed < point_end {
+                    let u = (elapsed / TELEPORT_ARRIVE_POINT).clamp(0.0, 1.0);
+                    (
+                        0.015,
+                        Some(mid - TELEPORT_CURTAIN_HEIGHT * 0.5 * u),
+                        mid + TELEPORT_CURTAIN_HEIGHT * 0.5 * u,
+                        false,
+                        false,
+                        1.0,
+                        false,
+                    )
+                } else if elapsed < point_hold_end {
+                    (0.015, Some(floor), full_top, false, false, 1.0, false)
+                } else if elapsed < expand_end {
+                    let u = ((elapsed - point_hold_end) / TELEPORT_ARRIVE_EXPAND).clamp(0.0, 1.0);
+                    (
+                        0.015 + (1.0 - 0.015) * u,
+                        None,
+                        full_top,
+                        false,
+                        false,
+                        1.0,
+                        true,
+                    )
+                } else if elapsed < expand_hold_end {
+                    (1.0, None, full_top, false, false, 1.0, true)
+                } else if elapsed < descend_end {
+                    let u = ((elapsed - expand_hold_end) / TELEPORT_ARRIVE_DESCEND).clamp(0.0, 1.0);
+                    let base = elapsed >= descend_end - 0.05;
+                    (
+                        1.0,
+                        None,
+                        floor + TELEPORT_CURTAIN_HEIGHT * (1.0 - u),
+                        base,
+                        true,
+                        1.0,
+                        true,
+                    )
+                } else if elapsed < descend_hold_end {
+                    (1.0, None, floor, true, false, 1.0, false)
+                } else if elapsed < total {
+                    let u = ((elapsed - descend_hold_end) / TELEPORT_ARRIVE_FADE).clamp(0.0, 1.0);
+                    (1.0, None, floor, true, false, 1.0 - u, false)
+                } else {
+                    hide(&mut commands);
+                    return;
+                }
+            }
+        };
     let segments_per_ring = 40usize;
     let radius = CHARACTER_RING_RADIUS * radius_factor;
     let mut segments: Vec<(Vec3, Vec3)> = Vec::new();
@@ -1271,6 +1310,13 @@ fn sync_teleport_lines(
             previous = Some(point);
         }
     }
+    if !show_surface && curtain_height > 0.005 {
+        let bottom = bottom_y.unwrap_or_else(|| map.height_at(feet.x, feet.z) + 0.06);
+        segments.push((
+            Vec3::new(feet.x, bottom, feet.z),
+            Vec3::new(feet.x, top_y, feet.z),
+        ));
+    }
     let (eye, target_height, fov_y) =
         screen_lines::view_line_metrics(transform, projection, target, &images);
     let clock = time.map(|time| time.elapsed_secs()).unwrap_or(0.0);
@@ -1302,7 +1348,7 @@ fn sync_teleport_lines(
                 .insert((Mesh3d(handle), Visibility::Inherited));
         }
     }
-    if curtain_height > 0.005 {
+    if curtain_height > 0.005 && show_surface {
         if let (Some(surface_entity), Some(material_handle)) =
             (surface_entity, visual.surface_material.clone())
         {
@@ -2078,14 +2124,25 @@ fn drive_training_target(
     }
 }
 
-const TELEPORT_RISE_TIME: f32 = 0.8;
-const TELEPORT_COLLAPSE_LINE_TIME: f32 = 0.14;
-const TELEPORT_COLLAPSE_POINT_TIME: f32 = 0.14;
-const TELEPORT_COLLAPSE_TIME: f32 = TELEPORT_COLLAPSE_LINE_TIME + TELEPORT_COLLAPSE_POINT_TIME;
-const TELEPORT_ARRIVE_POINT: f32 = 0.14;
-const TELEPORT_ARRIVE_EXPAND: f32 = 0.18;
-const TELEPORT_ARRIVE_DESCEND: f32 = 0.65;
-const TELEPORT_ARRIVE_FADE: f32 = 0.15;
+const TELEPORT_RISE_TIME: f32 = 0.3;
+const TELEPORT_STAGE_HOLD: f32 = 0.1;
+const TELEPORT_COLLAPSE_LINE_TIME: f32 = 0.1;
+const TELEPORT_COLLAPSE_POINT_TIME: f32 = 0.1;
+const TELEPORT_COLLAPSE_TIME: f32 = TELEPORT_COLLAPSE_LINE_TIME
+    + TELEPORT_STAGE_HOLD
+    + TELEPORT_COLLAPSE_POINT_TIME
+    + TELEPORT_STAGE_HOLD;
+const TELEPORT_ARRIVE_POINT: f32 = 0.1;
+const TELEPORT_ARRIVE_EXPAND: f32 = 0.1;
+const TELEPORT_ARRIVE_DESCEND: f32 = 0.3;
+const TELEPORT_ARRIVE_FADE: f32 = 0.1;
+const TELEPORT_ARRIVE_TIME: f32 = TELEPORT_ARRIVE_POINT
+    + TELEPORT_STAGE_HOLD
+    + TELEPORT_ARRIVE_EXPAND
+    + TELEPORT_STAGE_HOLD
+    + TELEPORT_ARRIVE_DESCEND
+    + TELEPORT_STAGE_HOLD
+    + TELEPORT_ARRIVE_FADE;
 const TELEPORT_BREATH_SECS: f32 = 1.4;
 const TELEPORT_CURTAIN_HEIGHT: f32 = 1.85;
 const TELEPORT_CURTAIN_ALPHA: f32 = 0.28;
@@ -2117,6 +2174,7 @@ pub(crate) struct TeleportState {
     target: Option<Vec3>,
     focus_chunks: Vec<StreamChunk>,
     elapsed: f32,
+    loading_hold: f32,
     airdrop: bool,
 }
 
@@ -2334,6 +2392,7 @@ fn begin_teleport(
     state.source_feet = source;
     state.target = Some(target);
     state.elapsed = 0.0;
+    state.loading_hold = 0.0;
     state.airdrop = airdrop;
     state.phase = Some(if airdrop {
         TeleportPhase::Loading
@@ -2515,9 +2574,10 @@ fn drive_teleport(
     match phase {
         TeleportPhase::Exit => {
             state.elapsed += dt;
-            if state.elapsed >= TELEPORT_RISE_TIME {
+            if state.elapsed >= TELEPORT_RISE_TIME + TELEPORT_STAGE_HOLD {
                 state.phase = Some(TeleportPhase::Loading);
                 state.elapsed = 0.0;
+                state.loading_hold = 0.0;
             }
         }
         TeleportPhase::Loading => {
@@ -2530,6 +2590,11 @@ fn drive_teleport(
                 .iter()
                 .any(|streamed| chunk_coords(streamed.chunk) == target_chunk);
             if loaded {
+                state.loading_hold += dt;
+            } else {
+                state.loading_hold = 0.0;
+            }
+            if loaded && (state.airdrop || state.loading_hold >= TELEPORT_STAGE_HOLD) {
                 if state.airdrop {
                     if let Some((mut transform, _)) = players.iter_mut().next() {
                         transform.translation = Vec3::new(
@@ -2578,11 +2643,7 @@ fn drive_teleport(
         }
         TeleportPhase::Arrive => {
             state.elapsed += dt;
-            let total = TELEPORT_ARRIVE_POINT
-                + TELEPORT_ARRIVE_EXPAND
-                + TELEPORT_ARRIVE_DESCEND
-                + TELEPORT_ARRIVE_FADE;
-            if state.elapsed >= total {
+            if state.elapsed >= TELEPORT_ARRIVE_TIME {
                 state.phase = None;
                 state.target = None;
                 state.elapsed = 0.0;
@@ -4928,6 +4989,7 @@ mod tests {
             target: Some(Vec3::ZERO),
             focus_chunks: Vec::new(),
             elapsed: 0.0,
+            loading_hold: 0.0,
             airdrop: false,
         };
         let feet = Vec3::ZERO;
