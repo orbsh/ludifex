@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use ludifex_bevy::{CollisionBox, CollisionCylinder, CollisionSegment};
 use ludifex_world::HeightMap;
+use serde::{Deserialize, Serialize};
 
 use crate::lowpoly::FlatMesh;
 
@@ -187,6 +188,58 @@ impl PointerCtx<'_> {
     }
 }
 
+/// Stage-1 input: one ground-space curve control point with its symmetric
+/// tangent handle (position and angle/length are carried by point/handle).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct CurvePointInput {
+    pub point: [f32; 2],
+    pub handle: [f32; 2],
+}
+
+/// Stage-3 decoration input placeholder; decorations are not built yet.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct DecorationInput {
+    pub kind: String,
+    pub position: [f32; 3],
+    pub yaw: f32,
+}
+
+/// House foundation input (outline stage user data).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FoundationInput {
+    /// `"square"`, `"circle"` or `"polygon"`.
+    pub shape: String,
+    pub center: [f32; 2],
+    pub half: [f32; 2],
+    pub rotation: f32,
+    pub partition: bool,
+}
+
+/// Persisted user inputs at every build stage (not final node/geometry data).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub(crate) struct StagedBuildingInputs {
+    /// Build kind id (`"wall"`, `"house"`, or cabin-style `"cabin"`).
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub stage: u8,
+    #[serde(default)]
+    pub curve: Vec<CurvePointInput>,
+    #[serde(default)]
+    pub closed: bool,
+    #[serde(default)]
+    pub thickness: f32,
+    #[serde(default)]
+    pub height: f32,
+    #[serde(default)]
+    pub foundations: Vec<FoundationInput>,
+    #[serde(default)]
+    pub decorations: Vec<DecorationInput>,
+    /// How much material has been filled (0..=1).
+    #[serde(default)]
+    pub fill_progress: f32,
+}
+
 /// One build instance, stage-typed inside its implementation.
 pub(crate) trait BuildPlan: Send + Sync {
     fn kind_id(&self) -> &'static str;
@@ -247,6 +300,15 @@ pub(crate) trait BuildPlan: Send + Sync {
     }
     fn hints(&self) -> Vec<(&'static str, String)> {
         Vec::new()
+    }
+
+    /// Export current user inputs at every stage as persisted building data.
+    fn staged_data(&self) -> Option<StagedBuildingInputs> {
+        None
+    }
+    /// Restore stage inputs from persisted building data.
+    fn restore_staged(&mut self, _data: &StagedBuildingInputs) -> bool {
+        false
     }
 
     #[allow(dead_code)]

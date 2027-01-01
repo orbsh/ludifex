@@ -1,6 +1,6 @@
 # 0034 — 传送标记、人物模型档位与分阶段建筑用户数据
 
-状态：Accepted 2027-01-01（先记录需求；第一实施切片已落地：人物档位、标记传送动画与加载等待、分阶段建筑输入 schema；上帝模式空投与建造编辑器方案接入待做）
+状态：Accepted 2027-01-01（已落地：人物档位、标记传送动画与加载等待、建造编辑器方案接入分阶段建筑数据；上帝模式空投与可建造传送阵特殊建筑待做）
 
 ## Context
 
@@ -13,11 +13,12 @@
    - 增加 1k 档（`wooden-mannequin/stylized-mannequin-rigged-1k.glb`，`Hero1kMannequin`，目标约 1,000 三角形）作为第三个对比角色。
    - 人物放回营地：默认 2.7k 主角在营地出生点，27k 原版和 1k 对比在营地内附近（不在围栏外）；鹿/动物角色保持原样。（已实现：`Hero1kMannequin` + `stylized-mannequin-rigged-1k.glb` 1,002 三角形；主角默认 2.7k；27k 原版与 1k 对比生成在营地；擂台主角也改为 2.7k。）
 2. **位置标记与传送**：
-   - 控制台命令：`mark [name]` 记录玩家当前地面位置，`mark list` 列出，`mark remove <id>` 删除，`teleport <id|name>` / `tp <id|name>` 传送。标记随场景快照写入场景本地用户数据。
-   - 游戏内传送出场动画：角色脚下出现光圈；复制一个光圈从脚下向上移动到头顶；生成围住角色的圆筒形光幕；圆筒变细直到成为一根竖线然后消失。
-   - 入场动画完全反过来：竖线出现 → 圆筒在目的地张开 → 光圈从头顶下降回脚下 → 脚下光圈消失。
-   - 目标地图块未加载时，先通过流式 focus 加载目标 chunk（及一小圈邻居）并等待地形就绪；传送动画本身就是读条过程（不另设进度条 UI）。地形就绪后移动玩家并播放入场动画。
-   - 场景加载（启动、擂台/亚空间加载）没有这个过程。上帝模式另有从上方空投的入场方式（先记录，和标记传送分开实现，待做）。（已实现：`mark|marker|markers`、`teleport|tp`；标记持久化进 `SceneSnapshot.markers`；`TeleportState` 的 Exit → Loading（流式 focus/等待地形）→ Arrive，含脚下光圈、上移光圈、圆筒光幕网格；Loading 时隐藏主角；传送特效不持久化。）
+   - 个人标记属于场景本地用户数据：`mark [name]` 记录玩家当前地面位置，`mark list` 列出，`mark remove <id>` 删除，`teleport <id|name>` / `tp <id|name>` 传送；标记随快照写入 `SceneSnapshot.markers`。
+   - 另外可以建造**传送阵**——作为所有用户都能看到的特殊建筑。个人标记与可建造传送阵是互不相干的两套机制，是否出现取决于游戏玩法/模式，在数据与可用性上没有耦合；上帝模式下没有这种限制。（可建造传送阵特殊建筑先记录，个人标记传送已实现。）
+   - 游戏内传送使用角色原本的光圈：外观与颜色沿用角色原本的圈（当前为角色选择光圈颜色，半径 0.62m）。出场动画从脚下光圈开始；复制光圈从脚下向头顶上升，同时拉出无顶盖的圆筒形光幕；若目标地图块需要加载，圆筒停留在等待状态，透明度和亮度按呼吸节奏正弦渐变；地形就绪后圆筒快速收缩成一条细竖线然后消失。
+   - 入场动画完全反过来：细竖线 → 圆筒张开 → 光圈从头顶下降回脚下、圆筒随之缩短 → 脚下光圈消失。
+   - 目标地图块未加载时，先通过流式 focus 加载目标 chunk（及一小圈邻居），期间保持圆筒等待/呼吸状态；传送动画本身就是读条过程，不另设进度条 UI。地形就绪后移动玩家并播放入场动画。
+   - 场景加载（启动、擂台/亚空间加载）没有这个过程。上帝模式另有从上方空投的入场方式（先记录，待做）。（已实现：`mark|marker|markers`、`teleport|tp`；标记持久化；`TeleportState` 的 Exit → Loading（流式 focus + 呼吸光幕）→ Collapse（快速收缩成线）→ Arrive；Loading/Collapse 隐藏主角；传送特效不持久化；光圈/光幕与选择圈共用 `CHARACTER_RING_RGB` 和 `CHARACTER_RING_RADIUS`。）
 3. **分阶段建筑用户数据**：
    - 建筑持久化保存用户在每个建造阶段的输入，不保存最终节点数据/几何 DAG；加载时按阶段输入重建网格和碰撞体。
    - 墙的阶段示例：
@@ -25,7 +26,8 @@
      2. 框架：厚度、高度。
      3. 装饰：装饰输入列表（现在还没有装饰，先存空列表）。
      4. 进度：填了多少料（填充进度/比例）。
-   - 当前流式木屋的简化参数（`BuildingPlacement`：位置/朝向/宽/深/高）暂时保留；`StagedBuildingInputs`（`CurvePointInput` 曲线/手柄 + 闭合、厚度/高度、`DecorationInput` 列表、`fill_progress`）已随 `BuildingPlacement` 持久化。`building add` 会填入闭合矩形曲线、厚度/高度并设填充进度 1.0；墙/房屋建造编辑器尚未接入提交方案，装饰暂为空占位列表，填充进度已保存但还没有用于几何重建。
+   - `StagedBuildingInputs` 包含 `kind`、`stage`、墙的 `curve`（`CurvePointInput` 点+手柄）与 `closed`、`thickness`、`height`、房屋的 `foundations`（`FoundationInput` 形状/中心/半尺寸/旋转/隔断）、`decorations`（装饰未做前为空占位）和 `fill_progress`。`BuildingPlacement`（木屋式流式建筑，`kind = "cabin"`、`stage = 3`、`fill_progress = 1.0`）和建造编辑器方案都持久化这套 schema。
+   - 建造编辑器方案（`WallPlan` Curve/Frame/Volume/Filled、`HousePlan` Outline/Frame/Hollow/Hollowed）通过 `BuildPlan::staged_data` / `restore_staged` 导出/导入 `StagedBuildingInputs`；`BuildState::staged_plans()` 写入 `SceneSnapshot.staged_plans`，启动时恢复到 `BuildState`，随后既有 build 系统按阶段输入重建网格和碰撞体。墙：阶段一曲线（点+手柄+闭合），阶段二厚度/高度，阶段三装饰（空占位），阶段四填充进度（Filled 置 1.0，之前阶段 0.0）。空草稿不保存。填充进度已存但暂未驱动部分几何，装饰也还没有实际建造。
 
 ## Consequences
 

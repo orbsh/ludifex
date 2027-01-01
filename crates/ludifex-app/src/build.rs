@@ -26,7 +26,7 @@ use crate::FollowCamera;
 use crate::build_house::HouseKind;
 use crate::build_kind::{
     BuildKey, BuildPlan, BuildRegistry, BuiltObstacles, DeleteOutcome, HANDLE_HIT, PointerCtx,
-    push_ground_line,
+    StagedBuildingInputs, push_ground_line,
 };
 use crate::build_select::SelectKind;
 use crate::build_wall::WallKind;
@@ -120,6 +120,37 @@ impl BuildState {
     pub(crate) fn selected_plan_mut<'a>(&'a mut self) -> Option<&'a mut (dyn BuildPlan + 'static)> {
         self.selected
             .and_then(|index| self.plans.get_mut(index).map(|plan| plan.as_mut()))
+    }
+
+    /// Export every plan's user inputs at every stage for scene persistence.
+    pub(crate) fn staged_plans(&self) -> Vec<StagedBuildingInputs> {
+        self.plans
+            .iter()
+            .filter_map(|plan| plan.staged_data())
+            .collect()
+    }
+
+    /// Rebuild build-editor plans from persisted staged inputs.
+    pub(crate) fn restore_staged_plans(
+        &mut self,
+        registry: &BuildRegistry,
+        data: &[StagedBuildingInputs],
+    ) {
+        self.mode = BuildMode::Idle;
+        self.active_kind = None;
+        self.selected = None;
+        self.terrain = None;
+        self.plans.clear();
+        for item in data {
+            let Some(kind) = registry.get(&item.kind) else {
+                continue;
+            };
+            let mut plan = kind.create_plan();
+            if plan.restore_staged(item) {
+                self.plans.push(plan);
+            }
+        }
+        self.touch();
     }
 
     #[cfg(test)]
@@ -1671,5 +1702,80 @@ mod tests {
         assert_eq!(segments.segments.len(), 1);
         assert!(prompt_text(&state, &registry).contains("ping 1"));
         assert_eq!(mode_banner(&state, &registry), "PING");
+    }
+    #[test]
+    fn staged_plans_roundtrip_wall_and_house() {
+        let registry = registry();
+        let mut state = BuildState::default();
+        state.open_radial();
+        assert!(state.choose_kind(&registry, "wall"));
+        wall_plan_mut(&mut state).stage = WallStage::Frame {
+            route: vec![
+                CurvePoint {
+                    point: [1.0, 2.0],
+                    handle: [0.5, 0.25],
+                },
+                CurvePoint {
+                    point: [4.0, 2.0],
+                    handle: [0.0, 1.0],
+                },
+            ],
+            closed: false,
+            thickness: 0.45,
+            height: 3.2,
+        };
+        let wall_data = state.staged_plans();
+        assert_eq!(wall_data.len(), 1);
+        assert_eq!(wall_data[0].kind, "wall");
+        assert_eq!(wall_data[0].stage, 1);
+        assert_eq!(wall_data[0].curve.len(), 2);
+        assert_eq!(wall_data[0].curve[0].handle, [0.5, 0.25]);
+        assert_eq!(wall_data[0].thickness, 0.45);
+        assert_eq!(wall_data[0].height, 3.2);
+        assert!(wall_data[0].decorations.is_empty());
+        assert_eq!(wall_data[0].fill_progress, 0.0);
+        wall_plan_mut(&mut state).stage = WallStage::Filled {
+            route: match &wall_plan(&state).stage {
+                WallStage::Frame { route, .. } => route.clone(),
+                _ => unreachable!(),
+            },
+            closed: false,
+            thickness: 0.45,
+            height: 3.2,
+        };
+        let filled = state.staged_plans();
+        assert_eq!(filled[0].stage, 3);
+        assert_eq!(filled[0].fill_progress, 1.0);
+
+        let mut restored = BuildState::default();
+        restored.restore_staged_plans(&registry, &wall_data);
+        assert_eq!(restored.plans.len(), 1);
+        assert_eq!(restored.staged_plans(), wall_data);
+
+        let mut house = BuildState::default();
+        house.open_radial();
+        assert!(house.choose_kind(&registry, "house"));
+        house_plan_mut(&mut house).stage = HouseStage::Hollowed {
+            foundations: vec![Foundation {
+                shape: FoundationShape::Polygon,
+                center: [6.0, 7.0],
+                half: [2.0, 1.5],
+                rotation: 0.3,
+                partition: true,
+            }],
+            selected_foundation: None,
+            height: 5.0,
+        };
+        let house_data = house.staged_plans();
+        assert_eq!(house_data.len(), 1);
+        assert_eq!(house_data[0].kind, "house");
+        assert_eq!(house_data[0].stage, 3);
+        assert_eq!(house_data[0].foundations.len(), 1);
+        assert_eq!(house_data[0].foundations[0].shape, "polygon");
+        assert_eq!(house_data[0].fill_progress, 1.0);
+        let mut restored_house = BuildState::default();
+        restored_house.restore_staged_plans(&registry, &house_data);
+        assert_eq!(restored_house.plans.len(), 1);
+        assert_eq!(restored_house.staged_plans(), house_data);
     }
 }

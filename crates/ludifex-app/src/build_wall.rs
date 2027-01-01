@@ -6,10 +6,10 @@ use ludifex_bevy::CollisionSegment;
 use ludifex_world::HeightMap;
 
 use crate::build_kind::{
-    BuildKey, BuildKind, BuildPlan, BuiltObstacles, DEFAULT_HEIGHT, DEFAULT_THICKNESS,
-    DeleteOutcome, LineSegments, MAX_HEIGHT, MAX_THICKNESS, MIN_HEIGHT, MIN_THICKNESS, PointerCtx,
-    STEP_PIXELS, WIRE_WIDTH, dist2, format_length, point_segment_distance, push_box_edge,
-    push_ground_line, quad, snap_steps,
+    BuildKey, BuildKind, BuildPlan, BuiltObstacles, CurvePointInput, DEFAULT_HEIGHT,
+    DEFAULT_THICKNESS, DecorationInput, DeleteOutcome, LineSegments, MAX_HEIGHT, MAX_THICKNESS,
+    MIN_HEIGHT, MIN_THICKNESS, PointerCtx, STEP_PIXELS, StagedBuildingInputs, WIRE_WIDTH, dist2,
+    format_length, point_segment_distance, push_box_edge, push_ground_line, quad, snap_steps,
 };
 use crate::lowpoly::FlatMesh;
 
@@ -564,6 +564,104 @@ impl BuildPlan for WallPlan {
             }
         }
         hints
+    }
+
+    fn staged_data(&self) -> Option<StagedBuildingInputs> {
+        let (route, closed, thickness, height, stage, fill_progress) = match &self.stage {
+            WallStage::Curve {
+                route,
+                closed,
+                grab_offset: _,
+            } => (route, *closed, 0.0, 0.0, 0, 0.0),
+            WallStage::Frame {
+                route,
+                closed,
+                thickness,
+                height,
+            } => (route, *closed, *thickness, *height, 1, 0.0),
+            WallStage::Volume {
+                route,
+                closed,
+                thickness,
+                height,
+            } => (route, *closed, *thickness, *height, 2, 0.0),
+            WallStage::Filled {
+                route,
+                closed,
+                thickness,
+                height,
+            } => (route, *closed, *thickness, *height, 3, 1.0),
+        };
+        if stage == 0 && route.len() < 2 {
+            return None;
+        }
+        Some(StagedBuildingInputs {
+            kind: "wall".to_string(),
+            stage,
+            curve: route
+                .iter()
+                .map(|point| CurvePointInput {
+                    point: point.point,
+                    handle: point.handle,
+                })
+                .collect(),
+            closed,
+            thickness,
+            height,
+            foundations: Vec::new(),
+            decorations: Vec::<DecorationInput>::new(),
+            fill_progress,
+        })
+    }
+
+    fn restore_staged(&mut self, data: &StagedBuildingInputs) -> bool {
+        if data.kind != "wall" || data.curve.len() < 2 {
+            return false;
+        }
+        let route: Vec<CurvePoint> = data
+            .curve
+            .iter()
+            .map(|point| CurvePoint {
+                point: point.point,
+                handle: point.handle,
+            })
+            .collect();
+        let thickness = if data.thickness > 0.0 {
+            data.thickness
+        } else {
+            DEFAULT_THICKNESS
+        };
+        let height = if data.height > 0.0 {
+            data.height
+        } else {
+            DEFAULT_HEIGHT
+        };
+        self.stage = match data.stage {
+            0 => WallStage::Curve {
+                route,
+                closed: data.closed,
+                grab_offset: None,
+            },
+            1 => WallStage::Frame {
+                route,
+                closed: data.closed,
+                thickness,
+                height,
+            },
+            2 => WallStage::Volume {
+                route,
+                closed: data.closed,
+                thickness,
+                height,
+            },
+            _ => WallStage::Filled {
+                route,
+                closed: data.closed,
+                thickness,
+                height,
+            },
+        };
+        true
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

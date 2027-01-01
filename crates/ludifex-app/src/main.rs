@@ -43,6 +43,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::Msaa;
 use bevy::window::WindowPlugin;
+use build_kind::{CurvePointInput, StagedBuildingInputs};
 use ludifex_bevy::{
     ActionState, CanopyPlatform, CharacterInfo, ChunkVisibility, CollisionBox, CollisionCylinder,
     CollisionRing, LudifexAction, LudifexCharacters, LudifexConsole, LudifexModes,
@@ -184,33 +185,6 @@ impl MarkerRegistry {
             pending_teleport: None,
         }
     }
-}
-
-/// Stage-1 input: one ground-space curve control point with its symmetric
-/// tangent handle (position and angle/length are carried by point/handle).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct CurvePointInput {
-    point: [f32; 2],
-    handle: [f32; 2],
-}
-
-/// Stage-3 decoration input placeholder; decorations are not built yet.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct DecorationInput {
-    kind: String,
-    position: [f32; 3],
-    yaw: f32,
-}
-
-/// Persisted user inputs at every build stage (not final node/geometry data).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-struct StagedBuildingInputs {
-    curve: Vec<CurvePointInput>,
-    closed: bool,
-    thickness: f32,
-    height: f32,
-    decorations: Vec<DecorationInput>,
-    fill_progress: f32,
 }
 
 /// A persisted, streamed building. Only placement and dimensions are stored;
@@ -395,6 +369,8 @@ struct SceneSnapshot {
     buildings: Vec<BuildingPlacement>,
     #[serde(default)]
     markers: Vec<MapMarker>,
+    #[serde(default)]
+    staged_plans: Vec<StagedBuildingInputs>,
 }
 
 #[derive(Resource, Clone)]
@@ -444,6 +420,7 @@ impl SceneStorage {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn capture_scene_snapshot(
     world: &ludifex_world::World,
     player_transform: Transform,
@@ -452,6 +429,7 @@ fn capture_scene_snapshot(
     world_seed: u64,
     buildings: &[BuildingPlacement],
     markers: &[MapMarker],
+    staged_plans: &[StagedBuildingInputs],
 ) -> SceneSnapshot {
     SceneSnapshot {
         version: 1,
@@ -464,6 +442,7 @@ fn capture_scene_snapshot(
         anchor: anchor.to_array(),
         buildings: buildings.to_vec(),
         markers: markers.to_vec(),
+        staged_plans: staged_plans.to_vec(),
     }
 }
 
@@ -523,7 +502,10 @@ fn main() {
             nameplate::LudifexNameplatePlugin,
             occlusion::LudifexOcclusionPlugin,
         ))
-        .add_systems(Startup, (setup_shared_shell, setup_scene).chain())
+        .add_systems(
+            Startup,
+            (setup_shared_shell, setup_scene, restore_staged_build_plans).chain(),
+        )
         .add_systems(
             Update,
             (
@@ -552,6 +534,26 @@ fn main() {
                 .before(TransformSystems::Propagate),
         )
         .run();
+}
+
+/// Restores build-editor plans saved as per-stage user inputs in the scene
+/// snapshot; the build systems rebuild meshes/colliders from those plans.
+fn restore_staged_build_plans(
+    storage: Res<SceneStorage>,
+    registry: Res<build_kind::BuildRegistry>,
+    mut state: ResMut<build::BuildState>,
+) {
+    let scene = if std::env::var("LUDIFEX_SCENE").ok().as_deref() == Some("arena") {
+        SceneId::Arena
+    } else {
+        SceneId::World
+    };
+    let Ok(Some(snapshot)) = storage.load(scene) else {
+        return;
+    };
+    if !snapshot.staged_plans.is_empty() {
+        state.restore_staged_plans(&registry, &snapshot.staged_plans);
+    }
 }
 
 /// `LUDIFEX_CHILD_EXT=/path/to/guest` installs one induction-style resident
@@ -1063,7 +1065,7 @@ fn sync_character_rings(
         && let Some((transform, projection, target)) = cameras.iter().next()
     {
         let segments_per_ring = 40;
-        let radius = 0.62;
+        let radius = CHARACTER_RING_RADIUS;
         for (actor, actor_transform, actor_visibility) in &actors {
             if !console.selected_characters.contains(&actor.id)
                 || actor_visibility.is_some_and(|visibility| *visibility == Visibility::Hidden)
@@ -1093,7 +1095,11 @@ fn sync_character_rings(
                 target_height,
                 fov_y,
                 1.0,
-                Color::srgb(1.0, 0.95, 0.1),
+                Color::srgb(
+                    CHARACTER_RING_RGB[0],
+                    CHARACTER_RING_RGB[1],
+                    CHARACTER_RING_RGB[2],
+                ),
                 elapsed,
             );
             let needs_new = visual
@@ -1806,17 +1812,25 @@ fn drive_training_target(
     }
 }
 
-const TELEPORT_EXIT_TIME: f32 = 1.6;
-const TELEPORT_ARRIVE_TIME: f32 = 1.6;
-const TELEPORT_CURTAIN_HEIGHT: f32 = 2.0;
-const TELEPORT_CURTAIN_RADIUS: f32 = 0.78;
-const TELEPORT_RISE_HEIGHT: f32 = 1.85;
+const TELEPORT_RISE_TIME: f32 = 0.8;
+const TELEPORT_COLLAPSE_TIME: f32 = 0.16;
+const TELEPORT_ARRIVE_EXPAND: f32 = 0.18;
+const TELEPORT_ARRIVE_DESCEND: f32 = 0.65;
+const TELEPORT_ARRIVE_FADE: f32 = 0.15;
+const TELEPORT_BREATH_SECS: f32 = 1.4;
+const TELEPORT_CURTAIN_HEIGHT: f32 = 1.85;
+const TELEPORT_CURTAIN_RADIUS: f32 = 0.62;
+const TELEPORT_RING_MESH_OUTER: f32 = 0.52;
+const TELEPORT_RING_SCALE: f32 = TELEPORT_CURTAIN_RADIUS / TELEPORT_RING_MESH_OUTER;
+const CHARACTER_RING_RADIUS: f32 = 0.62;
+const CHARACTER_RING_RGB: [f32; 3] = [1.0, 0.95, 0.1];
 
 #[derive(Resource)]
 struct TeleportAssets {
     ring_mesh: Handle<BevyMesh>,
     curtain_mesh: Handle<BevyMesh>,
-    material: Handle<StandardMaterial>,
+    ring_material: Handle<StandardMaterial>,
+    curtain_material: Handle<StandardMaterial>,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -1830,6 +1844,7 @@ enum TeleportVfxKind {
 enum TeleportPhase {
     Exit,
     Loading,
+    Collapse,
     Arrive,
 }
 
@@ -1843,7 +1858,10 @@ pub(crate) struct TeleportState {
 
 impl TeleportState {
     fn hides_protagonist(&self) -> bool {
-        self.phase == Some(TeleportPhase::Loading)
+        matches!(
+            self.phase,
+            Some(TeleportPhase::Loading | TeleportPhase::Collapse)
+        )
     }
 }
 
@@ -1946,69 +1964,117 @@ fn set_teleport_vfx(
     source: Vec3,
     target: Vec3,
 ) {
-    let (feet, forward_phase) = match phase {
-        Some(TeleportPhase::Exit) => (source, Some((TeleportPhase::Exit, elapsed))),
-        Some(TeleportPhase::Arrive) => (target, Some((TeleportPhase::Arrive, elapsed))),
-        _ => (source, None),
-    };
+    let exit_feet = source;
+    let arrive_feet = target;
+    let arrive_total = TELEPORT_ARRIVE_EXPAND + TELEPORT_ARRIVE_DESCEND + TELEPORT_ARRIVE_FADE;
+    let hide = (Vec3::ZERO, Vec3::splat(0.01), false);
     for (kind, mut transform, mut visibility) in vfx.iter_mut() {
-        let (position, scale, visible) = match (forward_phase, *kind) {
-            (None, _) => (Vec3::ZERO, Vec3::splat(0.01), false),
-            (Some((TeleportPhase::Exit, t)), TeleportVfxKind::BaseRing) => {
-                let visible = t < TELEPORT_EXIT_TIME - 0.05;
-                (feet + Vec3::Y * 0.06, Vec3::new(1.0, 1.0, 1.0), visible)
-            }
-            (Some((TeleportPhase::Exit, t)), TeleportVfxKind::RiseRing) => {
-                let visible = (0.25..=0.78).contains(&t);
-                let u = ((t - 0.25) / 0.53).clamp(0.0, 1.0);
+        let (position, scale, visible) = match (phase, *kind) {
+            (None, _) => hide,
+            (Some(TeleportPhase::Exit), TeleportVfxKind::BaseRing) => (
+                exit_feet + Vec3::Y * 0.06,
+                Vec3::splat(TELEPORT_RING_SCALE),
+                true,
+            ),
+            (Some(TeleportPhase::Exit), TeleportVfxKind::RiseRing) => {
+                let u = (elapsed / TELEPORT_RISE_TIME).clamp(0.0, 1.0);
                 (
-                    feet + Vec3::Y * (0.06 + u * TELEPORT_RISE_HEIGHT),
-                    Vec3::new(0.85, 1.0, 0.85),
-                    visible,
+                    exit_feet + Vec3::Y * (0.06 + u * TELEPORT_CURTAIN_HEIGHT),
+                    Vec3::splat(TELEPORT_RING_SCALE),
+                    true,
                 )
             }
-            (Some((TeleportPhase::Exit, t)), TeleportVfxKind::Curtain) => {
-                let visible = (0.65..=1.55).contains(&t);
-                let radius = if t <= 1.0 {
-                    TELEPORT_CURTAIN_RADIUS
-                } else {
-                    let u = ((t - 1.0) / 0.55).clamp(0.0, 1.0);
-                    TELEPORT_CURTAIN_RADIUS + (0.02 - TELEPORT_CURTAIN_RADIUS) * u
-                };
+            (Some(TeleportPhase::Exit), TeleportVfxKind::Curtain) => {
+                let u = (elapsed / TELEPORT_RISE_TIME).clamp(0.0, 1.0);
                 (
-                    feet,
+                    exit_feet,
+                    Vec3::new(
+                        TELEPORT_CURTAIN_RADIUS,
+                        (u * TELEPORT_CURTAIN_HEIGHT).max(0.001),
+                        TELEPORT_CURTAIN_RADIUS,
+                    ),
+                    true,
+                )
+            }
+            (Some(TeleportPhase::Loading), TeleportVfxKind::BaseRing) => (
+                exit_feet + Vec3::Y * 0.06,
+                Vec3::splat(TELEPORT_RING_SCALE),
+                true,
+            ),
+            (Some(TeleportPhase::Loading), TeleportVfxKind::RiseRing) => (
+                exit_feet + Vec3::Y * (0.06 + TELEPORT_CURTAIN_HEIGHT),
+                Vec3::splat(TELEPORT_RING_SCALE),
+                true,
+            ),
+            (Some(TeleportPhase::Loading), TeleportVfxKind::Curtain) => (
+                exit_feet,
+                Vec3::new(
+                    TELEPORT_CURTAIN_RADIUS,
+                    TELEPORT_CURTAIN_HEIGHT,
+                    TELEPORT_CURTAIN_RADIUS,
+                ),
+                true,
+            ),
+            (Some(TeleportPhase::Collapse), TeleportVfxKind::Curtain) => {
+                let u = (elapsed / TELEPORT_COLLAPSE_TIME).clamp(0.0, 1.0);
+                let radius = TELEPORT_CURTAIN_RADIUS + (0.01 - TELEPORT_CURTAIN_RADIUS) * u;
+                (
+                    exit_feet,
                     Vec3::new(radius, TELEPORT_CURTAIN_HEIGHT, radius),
-                    visible,
+                    true,
                 )
             }
-            (Some((TeleportPhase::Arrive, t)), TeleportVfxKind::Curtain) => {
-                let visible = t <= 1.15;
-                let radius = if t < 0.15 {
-                    0.02
+            (Some(TeleportPhase::Collapse), _) => hide,
+            (Some(TeleportPhase::Arrive), TeleportVfxKind::Curtain) => {
+                let descend_start = TELEPORT_ARRIVE_EXPAND;
+                let descend_end = descend_start + TELEPORT_ARRIVE_DESCEND;
+                if elapsed <= descend_start {
+                    let u = (elapsed / TELEPORT_ARRIVE_EXPAND).clamp(0.0, 1.0);
+                    let radius = 0.01 + (TELEPORT_CURTAIN_RADIUS - 0.01) * u;
+                    (
+                        arrive_feet,
+                        Vec3::new(radius, TELEPORT_CURTAIN_HEIGHT, radius),
+                        true,
+                    )
+                } else if elapsed <= descend_end {
+                    let u = ((elapsed - descend_start) / TELEPORT_ARRIVE_DESCEND).clamp(0.0, 1.0);
+                    (
+                        arrive_feet,
+                        Vec3::new(
+                            TELEPORT_CURTAIN_RADIUS,
+                            (TELEPORT_CURTAIN_HEIGHT * (1.0 - u)).max(0.001),
+                            TELEPORT_CURTAIN_RADIUS,
+                        ),
+                        true,
+                    )
                 } else {
-                    let u = ((t - 0.15) / 0.4).clamp(0.0, 1.0);
-                    0.02 + (TELEPORT_CURTAIN_RADIUS - 0.02) * u
-                };
+                    hide
+                }
+            }
+            (Some(TeleportPhase::Arrive), TeleportVfxKind::RiseRing) => {
+                let descend_start = TELEPORT_ARRIVE_EXPAND;
+                let descend_end = descend_start + TELEPORT_ARRIVE_DESCEND;
+                if (descend_start..=descend_end).contains(&elapsed) {
+                    let u = ((elapsed - descend_start) / TELEPORT_ARRIVE_DESCEND).clamp(0.0, 1.0);
+                    let height = (1.0 - u) * TELEPORT_CURTAIN_HEIGHT;
+                    (
+                        arrive_feet + Vec3::Y * (0.06 + height),
+                        Vec3::splat(TELEPORT_RING_SCALE),
+                        true,
+                    )
+                } else {
+                    hide
+                }
+            }
+            (Some(TeleportPhase::Arrive), TeleportVfxKind::BaseRing) => {
+                let visible = elapsed >= TELEPORT_ARRIVE_EXPAND + TELEPORT_ARRIVE_DESCEND - 0.05
+                    && elapsed < arrive_total;
                 (
-                    feet,
-                    Vec3::new(radius, TELEPORT_CURTAIN_HEIGHT, radius),
+                    arrive_feet + Vec3::Y * 0.06,
+                    Vec3::splat(TELEPORT_RING_SCALE),
                     visible,
                 )
             }
-            (Some((TeleportPhase::Arrive, t)), TeleportVfxKind::RiseRing) => {
-                let visible = (0.55..=1.3).contains(&t);
-                let u = ((t - 0.55) / 0.75).clamp(0.0, 1.0);
-                (
-                    feet + Vec3::Y * (0.06 + (1.0 - u) * TELEPORT_RISE_HEIGHT),
-                    Vec3::new(0.85, 1.0, 0.85),
-                    visible,
-                )
-            }
-            (Some((TeleportPhase::Arrive, t)), TeleportVfxKind::BaseRing) => {
-                let visible = (1.1..TELEPORT_ARRIVE_TIME - 0.05).contains(&t);
-                (feet + Vec3::Y * 0.06, Vec3::new(1.0, 1.0, 1.0), visible)
-            }
-            _ => (Vec3::ZERO, Vec3::splat(0.01), false),
         };
         transform.translation = position;
         transform.scale = scale;
@@ -2033,6 +2099,7 @@ fn drive_teleport(
     world: Res<LudifexWorld>,
     subspace: Res<SubspaceState>,
     assets: Option<Res<TeleportAssets>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut players: Query<(&mut Transform, &LudifexPlayer), Without<TeleportVfxKind>>,
     terrain: Query<&StreamedTerrainChunk>,
     mut vfx: Query<(&TeleportVfxKind, &mut Transform, &mut Visibility), With<TeleportVfxKind>>,
@@ -2093,15 +2160,15 @@ fn drive_teleport(
                     TeleportVfxKind::RiseRing,
                     TeleportVfxKind::Curtain,
                 ] {
-                    let mesh = if kind == TeleportVfxKind::Curtain {
-                        assets.curtain_mesh.clone()
+                    let (mesh, material) = if kind == TeleportVfxKind::Curtain {
+                        (assets.curtain_mesh.clone(), assets.curtain_material.clone())
                     } else {
-                        assets.ring_mesh.clone()
+                        (assets.ring_mesh.clone(), assets.ring_material.clone())
                     };
                     commands.spawn((
                         kind,
                         Mesh3d(mesh),
-                        MeshMaterial3d(assets.material.clone()),
+                        MeshMaterial3d(material),
                         Transform::default(),
                         Visibility::Hidden,
                         NotShadowCaster,
@@ -2134,17 +2201,39 @@ fn drive_teleport(
     );
     let target = state.target.unwrap_or(source);
     let dt = time.delta_secs();
+    let animate_curtain = |materials: &mut Assets<StandardMaterial>,
+                           phase: TeleportPhase,
+                           t: f32| {
+        let Some(assets) = assets.as_deref() else {
+            return;
+        };
+        if let Some(mut material) = materials.get_mut(&assets.curtain_material) {
+            let [r, g, b] = CHARACTER_RING_RGB;
+            if phase == TeleportPhase::Loading {
+                let breath = 0.5 + 0.5 * (std::f32::consts::TAU * t / TELEPORT_BREATH_SECS).sin();
+                let alpha = 0.28 + 0.42 * breath;
+                let brightness = 0.55 + 0.85 * breath;
+                material.base_color =
+                    Color::srgba(r * brightness, g * brightness, b * brightness, alpha);
+            } else {
+                material.base_color = Color::srgba(r, g, b, 0.5);
+            }
+        }
+    };
     match phase {
         TeleportPhase::Exit => {
             state.elapsed += dt;
             set_teleport_vfx(&mut vfx, state.phase, state.elapsed, source, target);
-            if state.elapsed >= TELEPORT_EXIT_TIME {
+            animate_curtain(&mut materials, TeleportPhase::Exit, 0.0);
+            if state.elapsed >= TELEPORT_RISE_TIME {
                 state.phase = Some(TeleportPhase::Loading);
                 state.elapsed = 0.0;
             }
         }
         TeleportPhase::Loading => {
-            set_teleport_vfx(&mut vfx, None, 0.0, source, target);
+            state.elapsed += dt;
+            set_teleport_vfx(&mut vfx, state.phase, state.elapsed, source, target);
+            animate_curtain(&mut materials, TeleportPhase::Loading, state.elapsed);
             for key in &state.focus_chunks {
                 focus.chunks.insert(chunk_from_coords(key.0, key.1));
             }
@@ -2153,6 +2242,15 @@ fn drive_teleport(
                 .iter()
                 .any(|streamed| chunk_coords(streamed.chunk) == target_chunk);
             if loaded {
+                state.elapsed = 0.0;
+                state.phase = Some(TeleportPhase::Collapse);
+            }
+        }
+        TeleportPhase::Collapse => {
+            state.elapsed += dt;
+            set_teleport_vfx(&mut vfx, state.phase, state.elapsed, source, target);
+            animate_curtain(&mut materials, TeleportPhase::Collapse, 0.0);
+            if state.elapsed >= TELEPORT_COLLAPSE_TIME {
                 if let Some((mut transform, _)) = players.iter_mut().next() {
                     let eye_height = locomotion.eye_height.max(1.7);
                     transform.translation = Vec3::new(target.x, target.y + eye_height, target.z);
@@ -2171,7 +2269,9 @@ fn drive_teleport(
         TeleportPhase::Arrive => {
             state.elapsed += dt;
             set_teleport_vfx(&mut vfx, state.phase, state.elapsed, source, target);
-            if state.elapsed >= TELEPORT_ARRIVE_TIME {
+            animate_curtain(&mut materials, TeleportPhase::Arrive, 0.0);
+            let total = TELEPORT_ARRIVE_EXPAND + TELEPORT_ARRIVE_DESCEND + TELEPORT_ARRIVE_FADE;
+            if state.elapsed >= total {
                 state.phase = None;
                 state.target = None;
                 state.elapsed = 0.0;
@@ -2331,6 +2431,9 @@ fn drive_buildings(
     let half_w = width * 0.5;
     let half_d = depth * 0.5;
     let stages = StagedBuildingInputs {
+        kind: "cabin".to_string(),
+        stage: 3,
+        foundations: Vec::new(),
         curve: vec![
             CurvePointInput {
                 point: [-half_w, -half_d],
@@ -2721,9 +2824,15 @@ fn setup_shared_shell(
     });
     let ring_mesh = meshes.add(Torus::new(0.42, 0.52));
     let curtain_mesh = meshes.add(teleport_curtain_mesh());
-    let teleport_material = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.45, 0.85, 1.0, 0.55),
-        emissive: LinearRgba::rgb(0.35, 0.8, 1.0),
+    let [ring_r, ring_g, ring_b] = CHARACTER_RING_RGB;
+    let ring_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(ring_r, ring_g, ring_b),
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    let curtain_material = materials.add(StandardMaterial {
+        base_color: Color::srgba(ring_r, ring_g, ring_b, 0.5),
         alpha_mode: bevy::material::AlphaMode::Blend,
         unlit: true,
         cull_mode: None,
@@ -2732,7 +2841,8 @@ fn setup_shared_shell(
     commands.insert_resource(TeleportAssets {
         ring_mesh,
         curtain_mesh,
-        material: teleport_material,
+        ring_material,
+        curtain_material,
     });
 }
 
@@ -2953,6 +3063,7 @@ struct SubspaceResources<'w, 's> {
     dev_seed: Res<'w, DevSeed>,
     buildings: Res<'w, BuildingRegistry>,
     markers: Res<'w, MarkerRegistry>,
+    build_state: Res<'w, build::BuildState>,
     _marker: std::marker::PhantomData<&'s ()>,
 }
 
@@ -2982,6 +3093,7 @@ fn drive_subspace(
         dev_seed,
         buildings,
         markers,
+        build_state,
         _marker: _,
     } = ctx;
     if let Some(enter) = state.request.take() {
@@ -3009,6 +3121,7 @@ fn drive_subspace(
                 dev_seed.0,
                 &buildings.buildings,
                 &markers.markers,
+                &build_state.staged_plans(),
             );
             if let Err(error) = storage.save(SceneId::World, &snapshot) {
                 eprintln!("scene save failed: {error}");
@@ -3025,6 +3138,7 @@ fn drive_subspace(
                     player,
                     anchor.0,
                     dev_seed.0,
+                    &[],
                     &[],
                     &[],
                 );
@@ -3205,6 +3319,7 @@ fn save_active_scene(
     player: &LudifexPlayer,
     buildings: &BuildingRegistry,
     markers: &MarkerRegistry,
+    build_state: &build::BuildState,
 ) -> Result<(), String> {
     let scene = if state.inside || state.loading.as_ref().is_some_and(|load| load.entering) {
         SceneId::Arena
@@ -3221,6 +3336,11 @@ fn save_active_scene(
     } else {
         &[]
     };
+    let staged_plans: Vec<StagedBuildingInputs> = if scene == SceneId::World {
+        build_state.staged_plans()
+    } else {
+        Vec::new()
+    };
     let snapshot = capture_scene_snapshot(
         &world.0,
         player_transform,
@@ -3229,6 +3349,7 @@ fn save_active_scene(
         seed.0,
         building_list,
         marker_list,
+        &staged_plans,
     );
     storage.save(scene, &snapshot).map(|_| ())
 }
@@ -3245,6 +3366,7 @@ fn save_scene_on_exit(
     anchor: Res<ProtagonistAnchor>,
     buildings: Res<BuildingRegistry>,
     markers: Res<MarkerRegistry>,
+    build_state: Res<build::BuildState>,
     players: Query<(&Transform, &LudifexPlayer)>,
 ) {
     if exits.read().next().is_none() {
@@ -3263,6 +3385,7 @@ fn save_scene_on_exit(
         player,
         &buildings,
         &markers,
+        &build_state,
     ) {
         eprintln!("scene save failed: {error}");
     }
@@ -3281,6 +3404,7 @@ fn autosave_scene(
     anchor: Res<ProtagonistAnchor>,
     buildings: Res<BuildingRegistry>,
     markers: Res<MarkerRegistry>,
+    build_state: Res<build::BuildState>,
     players: Query<(&Transform, &LudifexPlayer)>,
 ) {
     if time.elapsed_secs() - *last_save < 2.0 {
@@ -3300,6 +3424,7 @@ fn autosave_scene(
         player,
         &buildings,
         &markers,
+        &build_state,
     ) {
         eprintln!("scene save failed: {error}");
     }
@@ -4136,6 +4261,7 @@ mod tests {
                 name: "camp".to_string(),
                 position: [3.0, 4.0, 5.0],
             }],
+            staged_plans: Vec::new(),
         };
         storage.save(SceneId::World, &world_snapshot).unwrap();
         assert!(storage.load(SceneId::Arena).unwrap().is_none());
@@ -4151,6 +4277,7 @@ mod tests {
             player_position: [32.0, 1.7, 32.0],
             buildings: Vec::new(),
             markers: Vec::new(),
+            staged_plans: Vec::new(),
             ..world_snapshot
         };
         storage.save(SceneId::Arena, &arena_snapshot).unwrap();
@@ -4235,6 +4362,9 @@ mod tests {
             stages: StagedBuildingInputs::default(),
         };
         let stages = StagedBuildingInputs {
+            kind: "wall".to_string(),
+            stage: 1,
+            foundations: Vec::new(),
             curve: vec![CurvePointInput {
                 point: [0.0, 0.0],
                 handle: [1.0, 0.5],

@@ -7,9 +7,10 @@ use ludifex_world::HeightMap;
 use std::f32::consts::{PI, TAU};
 
 use crate::build_kind::{
-    BuildHandleSpec, BuildKey, BuildKind, BuildPlan, BuiltObstacles, DEFAULT_HEIGHT, DeleteOutcome,
-    LineSegments, MAX_HEIGHT, MIN_HEIGHT, PointerCtx, STEP_PIXELS, WIRE_WIDTH, format_length,
-    push_box_edge, push_ground_line, snap_steps,
+    BuildHandleSpec, BuildKey, BuildKind, BuildPlan, BuiltObstacles, DEFAULT_HEIGHT,
+    DecorationInput, DeleteOutcome, FoundationInput, LineSegments, MAX_HEIGHT, MIN_HEIGHT,
+    PointerCtx, STEP_PIXELS, StagedBuildingInputs, WIRE_WIDTH, format_length, push_box_edge,
+    push_ground_line, snap_steps,
 };
 
 const FOUNDATION_HALF: f32 = 2.0;
@@ -755,6 +756,109 @@ impl BuildPlan for HousePlan {
             }
         }
         hints
+    }
+
+    fn staged_data(&self) -> Option<StagedBuildingInputs> {
+        let (foundations, height, stage) = match &self.stage {
+            HouseStage::Outline { foundations, .. } => {
+                if foundations.is_empty() {
+                    return None;
+                }
+                (foundations, 0.0, 0)
+            }
+            HouseStage::Frame {
+                foundations,
+                height,
+                ..
+            } => (foundations, *height, 1),
+            HouseStage::Hollow {
+                foundations,
+                height,
+                ..
+            } => (foundations, *height, 2),
+            HouseStage::Hollowed {
+                foundations,
+                height,
+                ..
+            } => (foundations, *height, 3),
+        };
+        Some(StagedBuildingInputs {
+            kind: "house".to_string(),
+            stage,
+            curve: Vec::new(),
+            closed: false,
+            thickness: 0.0,
+            height,
+            foundations: foundations
+                .iter()
+                .map(|foundation| FoundationInput {
+                    shape: match foundation.shape {
+                        FoundationShape::Square => "square",
+                        FoundationShape::Circle => "circle",
+                        FoundationShape::Polygon => "polygon",
+                    }
+                    .to_string(),
+                    center: foundation.center,
+                    half: foundation.half,
+                    rotation: foundation.rotation,
+                    partition: foundation.partition,
+                })
+                .collect(),
+            decorations: Vec::<DecorationInput>::new(),
+            fill_progress: if stage == 3 { 1.0 } else { 0.0 },
+        })
+    }
+
+    fn restore_staged(&mut self, data: &StagedBuildingInputs) -> bool {
+        if data.kind != "house" || data.foundations.is_empty() {
+            return false;
+        }
+        let foundations: Vec<Foundation> = data
+            .foundations
+            .iter()
+            .map(|input| Foundation {
+                shape: match input.shape.as_str() {
+                    "circle" => FoundationShape::Circle,
+                    "polygon" => FoundationShape::Polygon,
+                    _ => FoundationShape::Square,
+                },
+                center: input.center,
+                half: input.half,
+                rotation: input.rotation,
+                partition: input.partition,
+            })
+            .collect();
+        let height = if data.height > 0.0 {
+            data.height
+        } else {
+            DEFAULT_HEIGHT
+        };
+        self.stage = match data.stage {
+            0 => HouseStage::Outline {
+                foundations,
+                selected_foundation: None,
+                shape: FoundationShape::Square,
+                drag: None,
+                grab_offset: [0.0; 2],
+                ground_y: 0.0,
+            },
+            1 => HouseStage::Frame {
+                foundations,
+                selected_foundation: None,
+                height,
+            },
+            2 => HouseStage::Hollow {
+                foundations,
+                selected_foundation: None,
+                height,
+            },
+            _ => HouseStage::Hollowed {
+                foundations,
+                selected_foundation: None,
+                height,
+            },
+        };
+        true
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

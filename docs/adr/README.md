@@ -26,7 +26,7 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0031](0031-tree-defense-modes.md) | Tree defense modes: omni-directional default and directional defensive trees | Accepted 2026-12-31 (landed 2027-01-01) |
 | [0032](0032-action-system.md) | Action system: state-derived flying kick, wheel steering and leg clash | Accepted 2027-01-01 (first slice landed) |
 | [0033](0033-arena-scene-and-streaming.md) | Debug arena, async layered streaming, user buildings, 2km hex map, LOD refresh, fog/sniper, scene storage | Accepted 2027-01-01 (streaming/map/buildings landed; infinite map and journal/voxel persistence pending) |
-| [0034](0034-teleport-markers-and-staged-data.md) | Teleport markers, character model tiers and staged building user data | Accepted 2027-01-01 (first slice landed; god airdrop and build-editor plan wiring pending) |
+| [0034](0034-teleport-markers-and-staged-data.md) | Teleport markers, character model tiers and staged building user data | Accepted 2027-01-01 (character tiers, marker teleport, build-editor staged plans landed; god airdrop and teleport-array building pending) |
 | [0017](0017-terrain-visibility.md) | Terrain visibility and triangle tiling: full-map visibility, paired diagonals, fog range | Accepted 2026-12-29 |
 | [0016](0016-terrain-normals-and-lowpoly-models.md) | Terrain winding fix and procedural low-poly models | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.md) | Movable, scalable, rotatable render-to-texture viewport frame | Accepted 2026-12-29 |
