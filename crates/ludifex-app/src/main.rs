@@ -121,6 +121,7 @@ impl CharacterModel {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct CharacterSpawn {
     pub id: u32,
     pub name: String,
@@ -131,6 +132,7 @@ pub(crate) struct CharacterSpawn {
     pub can_fly: bool,
     pub scale: f32,
     pub scene: Option<Handle<WorldAsset>>,
+    pub asset_path: Option<String>,
 }
 
 fn main() {
@@ -144,6 +146,8 @@ fn main() {
         .insert_resource(DevSeed(seed))
         .init_resource::<AppliedSeasonGround>()
         .init_resource::<SubspaceState>()
+        .init_resource::<WorldStreaming>()
+        .init_resource::<WorldStreamState>()
         .add_plugins(
             DefaultPlugins
                 // Keep the window title, but don't print Bevy's "Creating new
@@ -184,17 +188,10 @@ fn main() {
             nameplate::LudifexNameplatePlugin,
             occlusion::LudifexOcclusionPlugin,
         ))
-        .add_systems(
-            Startup,
-            (setup_shared_shell, setup_scene, spawn_subspace_loading_ui).chain(),
-        )
+        .add_systems(Startup, (setup_shared_shell, setup_scene).chain())
         .add_systems(
             Update,
-            (
-                apply_season_ground,
-                drive_subspace,
-                sync_subspace_loading_ui,
-            ),
+            (apply_season_ground, drive_subspace, stream_world_content),
         )
         .add_systems(
             PostUpdate,
@@ -238,8 +235,6 @@ fn setup_scene(
     asset_server: Res<AssetServer>,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
     mut modes: ResMut<LudifexModes>,
-    season: Res<canopy::CanopySeason>,
-    weather: Res<canopy::Weather>,
 ) {
     if let Ok(name) = std::env::var("LUDIFEX_START_MODE")
         && let Some(mode) = MainMode::parse(&name)
@@ -366,10 +361,6 @@ fn setup_scene(
     let hero_light_pos = (center_x - 4.5, center_z - 1.5);
     let doe_pos = (center_x - 2.6, center_z + 2.2);
     let buck_pos = (center_x + 2.0, center_z + 3.2);
-    let stag_high_scene = asset_server
-        .load(GltfAssetLabel::Scene(0).from_asset("red-deer-stag/red-deer-stag-high.glb"));
-    let stag_light_scene = asset_server
-        .load(GltfAssetLabel::Scene(0).from_asset("red-deer-stag/red-deer-stag-light.glb"));
     let mut spawn_list = vec![
         CharacterSpawn {
             id: 0,
@@ -381,6 +372,7 @@ fn setup_scene(
             can_fly: true,
             scale: 1.0,
             scene: None,
+            asset_path: None,
         },
         CharacterSpawn {
             id: 7,
@@ -396,6 +388,7 @@ fn setup_scene(
             can_fly: false,
             scale: 1.0,
             scene: None,
+            asset_path: None,
         },
         CharacterSpawn {
             id: 2,
@@ -410,7 +403,8 @@ fn setup_scene(
             yaw: 2.1,
             can_fly: false,
             scale: 1.0,
-            scene: Some(stag_high_scene),
+            scene: None,
+            asset_path: Some("red-deer-stag/red-deer-stag-high.glb".to_string()),
         },
         CharacterSpawn {
             id: 3,
@@ -421,7 +415,8 @@ fn setup_scene(
             yaw: 0.6,
             can_fly: false,
             scale: 1.0,
-            scene: Some(stag_light_scene),
+            scene: None,
+            asset_path: Some("red-deer-stag/red-deer-stag-light.glb".to_string()),
         },
     ];
     // Grab3D Low Poly animals around the outside of the fence, uniformly scaled.
@@ -431,10 +426,6 @@ fn setup_scene(
         let radius = 13.5f32;
         let x = center_x + angle.cos() * radius;
         let z = center_z + angle.sin() * radius;
-        let scene = asset_server.load(
-            GltfAssetLabel::Scene(0)
-                .from_asset(format!("low-poly-animals/low-poly-{}.glb", spec.slug)),
-        );
         spawn_list.push(CharacterSpawn {
             id: 10 + index as u32,
             name: format!("{} {}", spec.name, spec.tris),
@@ -444,15 +435,12 @@ fn setup_scene(
             yaw: face_center(x, z),
             can_fly: false,
             scale: spec.scale,
-            scene: Some(scene),
+            scene: None,
+            asset_path: Some(format!("low-poly-animals/low-poly-{}.glb", spec.slug)),
         });
     }
     let flat_y = map.height_at(center_x, center_z);
     let mut obstacles = LudifexObstacles::default();
-    let mut canopy_layouts: Vec<Option<canopy::CanopyLayout>> =
-        Vec::with_capacity(vegetation.len());
-    let mut tree_indices: Vec<Option<usize>> = Vec::with_capacity(vegetation.len());
-    let mut tree_collisions = tree_lifecycle::TreeCollisions::default();
     // Fence ring blocks crossing outside/inside while below its top.
     obstacles.rings.push(CollisionRing {
         center: [center_x, center_z],
@@ -474,22 +462,6 @@ fn setup_scene(
             radius: 0.16,
             bottom: gy,
             top: gy + 1.75,
-        });
-    }
-    // Characters and deer are vertical cylinders so nothing can pass through
-    // them. The protagonist is the walker, not an obstacle to itself.
-    for spawn in spawn_list.iter().filter(|spawn| !spawn.protagonist) {
-        let (radius, height) = match spawn.model {
-            CharacterModel::Deer => (0.55f32, 1.15f32),
-            CharacterModel::Stag | CharacterModel::StagLight => (0.65, 2.0),
-            CharacterModel::LowPolyAnimal => (0.45, 1.2),
-            _ => (0.34, 1.75),
-        };
-        obstacles.cylinders.push(CollisionCylinder {
-            center: [spawn.position[0], spawn.position[2]],
-            radius,
-            bottom: spawn.position[1],
-            top: spawn.position[1] + height,
         });
     }
     // Grass and tall hiding grass: 1-inch square pillars randomly clustered;
@@ -515,105 +487,24 @@ fn setup_scene(
             });
         }
     }
-    // All vegetation is generated in block mode through the canopy layout
-    // system. Trees get octagonal trunks (full collision) and detailed canopy
-    // platforms; understory plants are visual block clusters. LOD: detailed
-    // near, zero-thickness single-face planks at middle distance, and only
-    // the first silhouette layer far away. Most broadleaf canopies sit high;
-    // a low grove adjacent to the camp gate reaches down to the ground.
-    let low_grove_center = [center_x, center_z - (clearing_radius + LOW_GROVE_DISTANCE)];
-    for instance in &vegetation {
-        let is_tree = matches!(
-            instance.kind,
-            VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
-        );
-        let origin = Vec3::new(
-            instance.position[0],
-            instance.position[1] + 0.02,
-            instance.position[2],
-        );
-        let dx = instance.position[0] - center_x;
-        let dz = instance.position[2] - center_z;
-        let distance_sq = dx * dx + dz * dz;
-        let lod = if distance_sq <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS {
-            canopy::CanopyLod::Detailed
-        } else if distance_sq <= DISTANT_CANOPY_RADIUS * DISTANT_CANOPY_RADIUS {
-            canopy::CanopyLod::Simple
-        } else {
-            canopy::CanopyLod::Distant
-        };
-        let tree_seed = canopy::seed_for(instance.position, seed.0);
-        let gx = instance.position[0] - low_grove_center[0];
-        let gz = instance.position[2] - low_grove_center[1];
-        let low_to_ground = instance.kind == VegetationKind::Broadleaf
-            && gx * gx + gz * gz <= LOW_GROVE_RADIUS * LOW_GROVE_RADIUS;
-        let layout = match lod {
-            canopy::CanopyLod::Detailed => canopy::generate_layout_profiled_mode(
-                tree_seed,
-                instance.kind,
-                instance.scale,
-                low_to_ground,
-                instance.defense,
-            ),
-            canopy::CanopyLod::Simple => canopy::generate_simple_layout_profiled_mode(
-                tree_seed,
-                instance.kind,
-                instance.scale,
-                low_to_ground,
-                instance.defense,
-            ),
-            canopy::CanopyLod::Distant => canopy::generate_lod_layout_profiled_mode(
-                tree_seed,
-                instance.kind,
-                instance.scale,
-                canopy::CanopyLod::Distant,
-                low_to_ground,
-                instance.defense,
-            ),
-        };
-        if is_tree {
-            // Realistic trunk proportions: ~0.20-0.34 m diameter at scale 1
-            // instead of the old 0.52-0.72 m columns.
-            let base_radius = match instance.kind {
-                VegetationKind::Willow => 0.115f32,
-                VegetationKind::Broadleaf => 0.13,
-                VegetationKind::Conifer => 0.10,
-                _ => 0.12,
-            };
-            let platforms = if lod == canopy::CanopyLod::Detailed {
-                obstacles.canopy_boards.extend(layout.boards(origin));
-                layout.platforms(origin)
-            } else {
-                Vec::new()
-            };
-            let solid_blocks = if lod == canopy::CanopyLod::Detailed {
-                layout.solid_boxes(origin)
-            } else {
-                Vec::new()
-            };
-            let trunk_top = layout.trunk_top;
-            let trunk_width = (base_radius * 2.0 * instance.scale).max(0.16);
-            let trunk_box = CollisionBox {
-                center: [instance.position[0], instance.position[2]],
-                half: [trunk_width * 0.5, trunk_width * 0.5],
-                rotation: 0.0,
-                bottom: instance.position[1],
-                top: origin.y + trunk_top,
-            };
-            let tree_index = tree_collisions.entries.len();
-            tree_collisions
-                .entries
-                .push(tree_lifecycle::TreeCollisionEntry {
-                    trunk: trunk_box,
-                    boxes: solid_blocks,
-                    platforms,
-                    alive: true,
-                });
-            tree_indices.push(Some(tree_index));
-        } else {
-            tree_indices.push(None);
-        }
-        canopy_layouts.push(Some(layout));
+    let base_cylinders = obstacles.cylinders.clone();
+    let base_canopy_boards = obstacles.canopy_boards.clone();
+    let mut tree_collisions = tree_lifecycle::TreeCollisions::default();
+    for _ in &vegetation {
+        tree_collisions
+            .entries
+            .push(tree_lifecycle::TreeCollisionEntry {
+                trunk: CollisionBox {
+                    center: [0.0, 0.0],
+                    half: [0.0, 0.0],
+                    rotation: 0.0,
+                    bottom: 0.0,
+                    top: 0.0,
+                },
+                boxes: Vec::new(),
+                platforms: Vec::new(),
+                alive: false,
+            });
     }
     tree_collisions.apply(&mut obstacles);
     commands.insert_resource(tree_collisions);
@@ -636,7 +527,6 @@ fn setup_scene(
         load_radius: 90.0,
         keep_radius: 120.0,
     });
-    // Logical player focus (no camera component): drive_player moves it.
     let initial_anchor = spawn_list[0].position.into();
     commands.insert_resource(ProtagonistAnchor(initial_anchor));
     commands.spawn((
@@ -690,149 +580,12 @@ fn setup_scene(
     });
     let canopy_materials = canopy::make_canopy_materials(&mut materials, &mut depth_materials);
     commands.insert_resource(canopy_materials.clone());
-
     let unit_trunk_mesh = meshes.add(canopy::octagonal_trunk_mesh(1.0, 1.0));
     let unit_cube_mesh = meshes.add(canopy::unit_cube_mesh());
     commands.insert_resource(tree_lifecycle::TreeLiveAssets {
         cube_mesh: unit_cube_mesh,
         bark: bark_mat.clone(),
     });
-    for (index, instance) in vegetation.into_iter().enumerate() {
-        let Some(layout) = canopy_layouts.get(index).cloned().flatten() else {
-            continue;
-        };
-        let origin = Vec3::new(
-            instance.position[0],
-            instance.position[1] + 0.02,
-            instance.position[2],
-        );
-        let tree_index = tree_indices.get(index).copied().flatten();
-        if let Some(tree_index) = tree_index {
-            let trunk_width = match instance.kind {
-                VegetationKind::Willow => 0.115,
-                VegetationKind::Broadleaf => 0.13,
-                VegetationKind::Conifer => 0.10,
-                _ => 0.12,
-            } * 2.0
-                * instance.scale;
-            let trunk_width = trunk_width.max(0.16);
-            let trunk_top = layout.trunk_top;
-            let trunk_dx = origin.x - center_x;
-            let trunk_dz = origin.z - center_z;
-            let stripe_detailed = instance.defense == TreeDefense::Directional
-                && trunk_dx * trunk_dx + trunk_dz * trunk_dz
-                    <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS;
-            let trunk_transform = Transform::from_xyz(origin.x, origin.y, origin.z)
-                .with_scale(Vec3::new(trunk_width, trunk_top, trunk_width));
-            let outline_x = (trunk_width + 2.0 * canopy::OUTLINE_MARGIN) / trunk_width;
-            let outline_y = (trunk_top + canopy::OUTLINE_MARGIN) / trunk_top;
-            if stripe_detailed {
-                // Root keeps the full trunk transform for felling; the visible
-                // trunk is built from 1-foot alternating dark/light bands.
-                let root = commands
-                    .spawn((
-                        WorldSceneObject {
-                            layer: SceneLayer::Vegetation,
-                        },
-                        trunk_transform,
-                        tree_lifecycle::TreeTrunkRoot { index: tree_index },
-                    ))
-                    .id();
-                commands.entity(root).with_children(|parent| {
-                    parent.spawn((
-                        Mesh3d(unit_trunk_mesh.clone()),
-                        MeshMaterial3d(canopy_materials.outline.clone()),
-                        Transform::from_scale(Vec3::new(outline_x, outline_y, outline_x)),
-                        occlusion::TrunkOccluder {
-                            center: Vec3::new(0.0, 0.5, 0.0),
-                            half: Vec3::splat(0.5),
-                            normal: canopy_materials.outline.clone(),
-                            faded: canopy_materials.faded_outline.clone(),
-                        },
-                    ));
-                    let band_height = 0.30f32; // 1 foot
-                    let band_count = (trunk_top / band_height).ceil().max(1.0) as usize;
-                    for band in 0..band_count {
-                        let y0 = band as f32 * band_height;
-                        let height = (trunk_top - y0).min(band_height);
-                        if height <= 0.0 {
-                            continue;
-                        }
-                        let (normal, faded) = if band % 2 == 0 {
-                            (bark_mat.clone(), faded_bark.clone())
-                        } else {
-                            (bark_light_mat.clone(), faded_bark_light.clone())
-                        };
-                        parent.spawn((
-                            Mesh3d(unit_trunk_mesh.clone()),
-                            MeshMaterial3d(normal.clone()),
-                            Transform::from_xyz(0.0, y0 / trunk_top, 0.0).with_scale(Vec3::new(
-                                1.0,
-                                height / trunk_top,
-                                1.0,
-                            )),
-                            occlusion::TrunkOccluder {
-                                center: Vec3::new(0.0, 0.5, 0.0),
-                                half: Vec3::splat(0.5),
-                                normal,
-                                faded,
-                            },
-                        ));
-                    }
-                });
-            } else {
-                let root = commands
-                    .spawn((
-                        WorldSceneObject {
-                            layer: SceneLayer::Vegetation,
-                        },
-                        Mesh3d(unit_trunk_mesh.clone()),
-                        MeshMaterial3d(bark_mat.clone()),
-                        trunk_transform,
-                        occlusion::TrunkOccluder {
-                            center: Vec3::new(0.0, 0.5, 0.0),
-                            half: Vec3::splat(0.5),
-                            normal: bark_mat.clone(),
-                            faded: faded_bark.clone(),
-                        },
-                        tree_lifecycle::TreeTrunkRoot { index: tree_index },
-                    ))
-                    .id();
-                // Stylised inverted-hull outline around the octagonal trunk.
-                commands.entity(root).with_children(|parent| {
-                    parent.spawn((
-                        Mesh3d(unit_trunk_mesh.clone()),
-                        MeshMaterial3d(canopy_materials.outline.clone()),
-                        Transform::from_scale(Vec3::new(outline_x, outline_y, outline_x)),
-                        occlusion::TrunkOccluder {
-                            center: Vec3::new(0.0, 0.5, 0.0),
-                            half: Vec3::splat(0.5),
-                            normal: canopy_materials.outline.clone(),
-                            faded: canopy_materials.faded_outline.clone(),
-                        },
-                    ));
-                });
-            }
-        }
-        let canopy_root = canopy::spawn_canopy(
-            &mut commands,
-            &mut meshes,
-            &canopy_materials,
-            layout,
-            origin,
-            *season,
-            *weather,
-        );
-        commands.entity(canopy_root).insert(WorldSceneObject {
-            layer: SceneLayer::Vegetation,
-        });
-        if let Some(tree_index) = tree_index {
-            commands
-                .entity(canopy_root)
-                .insert(tree_lifecycle::TreeCanopyRoot { index: tree_index });
-        }
-    }
-
     let mannequin_assets = mannequin::MannequinAssets::load(&asset_server, &mut animation_graphs);
     commands.insert_resource(mannequin_assets.clone());
     let face_budget = std::env::var("LUDIFEX_FACE_BUDGET")
@@ -840,22 +593,36 @@ fn setup_scene(
         .and_then(|value| value.parse::<usize>().ok());
     let hero_light_scene =
         asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::LIGHT_ASSET_PATH));
-    let spawned_actors = spawn_characters(
+    let hero_spawn = spawn_list[0].clone();
+    let _ = spawn_characters(
         &mut commands,
         &mut meshes,
         &mut materials,
         &mannequin_assets,
-        hero_light_scene,
-        &spawn_list,
+        hero_light_scene.clone(),
+        std::slice::from_ref(&hero_spawn),
         face_budget,
     );
-    for (spawn, entity) in spawn_list.iter().zip(spawned_actors.iter()) {
-        if !spawn.protagonist {
-            commands.entity(*entity).insert(WorldSceneObject {
-                layer: SceneLayer::Characters,
-            });
-        }
-    }
+    let low_grove_center = [center_x, center_z - (clearing_radius + LOW_GROVE_DISTANCE)];
+    commands.insert_resource(WorldStreamSpec {
+        vegetation,
+        characters: spawn_list.iter().skip(1).cloned().collect(),
+        center_x,
+        center_z,
+        seed: seed.0,
+        low_grove_center,
+        hero_light_scene,
+        face_budget,
+        base_cylinders,
+        base_canopy_boards,
+        bark_mat,
+        faded_bark,
+        bark_light_mat,
+        faded_bark_light,
+        unit_trunk_mesh,
+    });
+    commands.insert_resource(WorldStreamState::default());
+    commands.insert_resource(WorldStreaming::default());
 }
 
 /// Registers generated part meshes and materials for a non-GLB character.
@@ -1460,6 +1227,7 @@ fn setup_arena_scene(
             can_fly: true,
             scale: 1.0,
             scene: None,
+            asset_path: None,
         },
         CharacterSpawn {
             id: 1,
@@ -1471,6 +1239,7 @@ fn setup_arena_scene(
             can_fly: false,
             scale: 1.0,
             scene: None,
+            asset_path: None,
         },
     ];
     let spawned = spawn_characters(
@@ -1657,20 +1426,11 @@ impl SceneLayer {
         SceneLayer::Vegetation,
         SceneLayer::Characters,
     ];
-
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            SceneLayer::Terrain => "terrain",
-            SceneLayer::Player => "player",
-            SceneLayer::Vegetation => "vegetation",
-            SceneLayer::Characters => "characters",
-        }
-    }
 }
 
 /// Marker for entities belonging to the main world scene, grouped by loading
 /// layer so subspace enter/exit can hide/unhide them in load order.
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 pub(crate) struct WorldSceneObject {
     pub(crate) layer: SceneLayer,
 }
@@ -1697,7 +1457,6 @@ struct SubspaceBackup {
 struct SubspaceLoad {
     entering: bool,
     stage: usize,
-    timer: f32,
 }
 
 /// Runtime subspace controller. `request` is set by the console command
@@ -1711,7 +1470,6 @@ pub(crate) struct SubspaceState {
     inside: bool,
 }
 
-const SUBSPACE_STAGE_TIME: f32 = 0.30;
 const ARENA_CENTER: Vec3 = Vec3::new(32.0, 0.0, 32.0);
 const ARENA_TARGET_POS: Vec3 = Vec3::new(32.0, 0.0, 28.8);
 
@@ -1759,120 +1517,6 @@ pub(crate) fn handle_subspace_command(
 
 /// Loading overlay UI (full-screen scrim, stage label, progress bar). It is
 /// shown by `sync_subspace_loading_ui` while a subspace transition runs.
-#[derive(Component)]
-struct SubspaceLoadingRoot;
-#[derive(Component)]
-struct SubspaceLoadingTitle;
-#[derive(Component)]
-struct SubspaceLoadingStage;
-#[derive(Component)]
-struct SubspaceLoadingBar;
-
-fn spawn_subspace_loading_ui(mut commands: Commands) {
-    commands
-        .spawn((
-            SubspaceLoadingRoot,
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0),
-                top: px(0),
-                width: percent(100),
-                height: percent(100),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                row_gap: px(14),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.02, 0.03, 0.05, 0.82)),
-            GlobalZIndex(200),
-            Visibility::Hidden,
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                SubspaceLoadingTitle,
-                Text::new("进入亚空间"),
-                TextFont {
-                    font_size: FontSize::Px(28.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.86, 0.92, 1.0)),
-            ));
-            parent.spawn((
-                SubspaceLoadingStage,
-                Text::new("terrain"),
-                TextFont {
-                    font_size: FontSize::Px(15.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.62, 0.78, 0.94)),
-            ));
-            parent
-                .spawn((
-                    Node {
-                        width: px(420),
-                        height: px(16),
-                        border: UiRect::all(px(1)),
-                        border_radius: BorderRadius::all(px(8)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.12, 0.16, 0.22, 0.95)),
-                    BorderColor::all(Color::srgba(0.35, 0.50, 0.68, 0.7)),
-                ))
-                .with_children(|bar| {
-                    bar.spawn((
-                        SubspaceLoadingBar,
-                        Node {
-                            width: percent(0.0),
-                            height: percent(100.0),
-                            border_radius: BorderRadius::all(px(7)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.32, 0.72, 0.92)),
-                    ));
-                });
-        });
-}
-
-fn sync_subspace_loading_ui(
-    state: Res<SubspaceState>,
-    mut roots: Query<&mut Visibility, With<SubspaceLoadingRoot>>,
-    mut title: Query<&mut Text, (With<SubspaceLoadingTitle>, Without<SubspaceLoadingStage>)>,
-    mut stage_text: Query<&mut Text, (With<SubspaceLoadingStage>, Without<SubspaceLoadingTitle>)>,
-    mut bars: Query<&mut Node, With<SubspaceLoadingBar>>,
-) {
-    let loading = state.loading.as_ref();
-    for mut visibility in &mut roots {
-        let want = if loading.is_some() {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if *visibility != want {
-            *visibility = want;
-        }
-    }
-    let Some(load) = loading else {
-        return;
-    };
-    if let Ok(mut text) = title.single_mut() {
-        **text = if load.entering {
-            "进入亚空间".to_string()
-        } else {
-            "返回主世界".to_string()
-        };
-    }
-    let layer = SceneLayer::ALL[load.stage.min(SceneLayer::ALL.len() - 1)];
-    if let Ok(mut text) = stage_text.single_mut() {
-        **text = format!("加载阶段：{}", layer.label());
-    }
-    let progress = (load.stage as f32 + (load.timer / SUBSPACE_STAGE_TIME).clamp(0.0, 1.0))
-        / SceneLayer::ALL.len() as f32;
-    for mut node in &mut bars {
-        node.width = percent(progress * 100.0);
-    }
-}
-
 fn face_budget_from_env() -> Option<usize> {
     std::env::var("LUDIFEX_FACE_BUDGET")
         .ok()
@@ -1926,6 +1570,7 @@ fn spawn_arena_target(
         can_fly: false,
         scale: 1.0,
         scene: None,
+        asset_path: None,
     };
     let spawned = spawn_characters(
         commands,
@@ -1981,7 +1626,6 @@ struct SubspaceResources<'w, 's> {
 
 #[allow(clippy::too_many_arguments)]
 fn drive_subspace(
-    time: Res<Time>,
     mut commands: Commands,
     ctx: SubspaceResources,
     mut players: Query<(&mut Transform, &mut LudifexPlayer)>,
@@ -2024,13 +1668,11 @@ fn drive_subspace(
             state.loading = Some(SubspaceLoad {
                 entering: true,
                 stage: 0,
-                timer: 0.0,
             });
         } else if !enter && state.inside && state.loading.is_none() {
             state.loading = Some(SubspaceLoad {
                 entering: false,
                 stage: 0,
-                timer: 0.0,
             });
         }
     }
@@ -2039,9 +1681,8 @@ fn drive_subspace(
     let Some(mut load) = state.loading.take() else {
         return;
     };
-    let dt = time.delta_secs();
     let stage = load.stage;
-    if load.timer == 0.0 {
+    {
         if load.entering {
             match stage {
                 0 => {
@@ -2172,21 +1813,555 @@ fn drive_subspace(
             }
         }
     }
-    load.timer += dt;
-    if load.timer >= SUBSPACE_STAGE_TIME {
-        load.timer = 0.0;
-        load.stage += 1;
-        if load.stage >= SceneLayer::ALL.len() {
-            let entering = load.entering;
-            state.inside = entering;
-            if !entering {
-                state.backup = None;
-            }
-        } else {
-            state.loading = Some(load);
+    load.stage += 1;
+    if load.stage >= SceneLayer::ALL.len() {
+        let entering = load.entering;
+        state.inside = entering;
+        if !entering {
+            state.backup = None;
         }
     } else {
         state.loading = Some(load);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct StreamRadii {
+    load: f32,
+    keep: f32,
+    cell: f32,
+}
+
+impl Default for StreamRadii {
+    fn default() -> Self {
+        Self {
+            load: 64.0,
+            keep: 80.0,
+            cell: 16.0,
+        }
+    }
+}
+
+/// Per-layer streaming radii for the scene content streamer. This is the
+/// generic loading pattern: every layer has a load/keep radius and a chunk
+/// cell, and layers are processed in order without any loading animation.
+#[derive(Resource, Clone, Copy, Default)]
+struct WorldStreaming {
+    vegetation: StreamRadii,
+    characters: StreamRadii,
+}
+
+type StreamChunk = (i32, i32);
+
+/// Live chunks spawned by the content streamer. Trees keep their stable
+/// vegetation index inside `TreeCollisions`; cut trees stay cut across
+/// unload/reload.
+#[derive(Resource, Default)]
+struct WorldStreamState {
+    vegetation_chunks: std::collections::BTreeMap<StreamChunk, Vec<usize>>,
+    character_chunks: std::collections::BTreeMap<StreamChunk, Vec<CollisionCylinder>>,
+    canopy_boards: std::collections::BTreeMap<StreamChunk, Vec<ludifex_bevy::CanopyBoard>>,
+    cut_trees: std::collections::HashSet<usize>,
+}
+
+#[derive(Resource)]
+struct WorldStreamSpec {
+    vegetation: Vec<VegetationInstance>,
+    characters: Vec<CharacterSpawn>,
+    center_x: f32,
+    center_z: f32,
+    seed: u64,
+    low_grove_center: [f32; 2],
+    hero_light_scene: Handle<WorldAsset>,
+    face_budget: Option<usize>,
+    base_cylinders: Vec<CollisionCylinder>,
+    base_canopy_boards: Vec<ludifex_bevy::CanopyBoard>,
+    bark_mat: Handle<StandardMaterial>,
+    faded_bark: Handle<StandardMaterial>,
+    bark_light_mat: Handle<StandardMaterial>,
+    faded_bark_light: Handle<StandardMaterial>,
+    unit_trunk_mesh: Handle<BevyMesh>,
+}
+
+#[derive(Component, Clone, Copy)]
+struct StreamedEntity {
+    layer: SceneLayer,
+    chunk: StreamChunk,
+}
+
+fn chunk_key(x: f32, z: f32, cell: f32) -> StreamChunk {
+    ((x / cell).floor() as i32, (z / cell).floor() as i32)
+}
+
+fn chunk_distance_sq(chunk: StreamChunk, cell: f32, pos: Vec2) -> f32 {
+    let cx = (chunk.0 as f32 + 0.5) * cell;
+    let cz = (chunk.1 as f32 + 0.5) * cell;
+    let dx = cx - pos.x;
+    let dz = cz - pos.y;
+    dx * dx + dz * dz
+}
+
+fn is_tree_kind(kind: VegetationKind) -> bool {
+    matches!(
+        kind,
+        VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
+    )
+}
+
+fn character_cylinder(spawn: &CharacterSpawn) -> CollisionCylinder {
+    let (radius, height) = match spawn.model {
+        CharacterModel::Deer => (0.55f32, 1.15f32),
+        CharacterModel::Stag | CharacterModel::StagLight => (0.65, 2.0),
+        CharacterModel::LowPolyAnimal => (0.45, 1.2),
+        _ => (0.34, 1.75),
+    };
+    CollisionCylinder {
+        center: [spawn.position[0], spawn.position[2]],
+        radius,
+        bottom: spawn.position[1],
+        top: spawn.position[1] + height,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_streamed_vegetation(
+    commands: &mut Commands,
+    meshes: &mut Assets<BevyMesh>,
+    spec: &WorldStreamSpec,
+    canopy_materials: &canopy::CanopyMaterials,
+    season: canopy::CanopySeason,
+    weather: canopy::Weather,
+    instance: &VegetationInstance,
+    layout: canopy::CanopyLayout,
+    tree_index: Option<usize>,
+    chunk: StreamChunk,
+) {
+    let origin = Vec3::new(
+        instance.position[0],
+        instance.position[1] + 0.02,
+        instance.position[2],
+    );
+    let marker = (
+        WorldSceneObject {
+            layer: SceneLayer::Vegetation,
+        },
+        StreamedEntity {
+            layer: SceneLayer::Vegetation,
+            chunk,
+        },
+    );
+    if let Some(tree_index) = tree_index {
+        let base_radius = match instance.kind {
+            VegetationKind::Willow => 0.115f32,
+            VegetationKind::Broadleaf => 0.13,
+            VegetationKind::Conifer => 0.10,
+            _ => 0.12,
+        };
+        let trunk_width = (base_radius * 2.0 * instance.scale).max(0.16);
+        let trunk_top = layout.trunk_top;
+        let trunk_dx = origin.x - spec.center_x;
+        let trunk_dz = origin.z - spec.center_z;
+        let stripe_detailed = instance.defense == TreeDefense::Directional
+            && trunk_dx * trunk_dx + trunk_dz * trunk_dz
+                <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS;
+        let trunk_transform = Transform::from_xyz(origin.x, origin.y, origin.z)
+            .with_scale(Vec3::new(trunk_width, trunk_top, trunk_width));
+        let outline_x = (trunk_width + 2.0 * canopy::OUTLINE_MARGIN) / trunk_width;
+        let outline_y = (trunk_top + canopy::OUTLINE_MARGIN) / trunk_top;
+        if stripe_detailed {
+            let root = commands
+                .spawn((
+                    marker,
+                    trunk_transform,
+                    tree_lifecycle::TreeTrunkRoot { index: tree_index },
+                ))
+                .id();
+            commands.entity(root).with_children(|parent| {
+                parent.spawn((
+                    Mesh3d(spec.unit_trunk_mesh.clone()),
+                    MeshMaterial3d(canopy_materials.outline.clone()),
+                    Transform::from_scale(Vec3::new(outline_x, outline_y, outline_x)),
+                    occlusion::TrunkOccluder {
+                        center: Vec3::new(0.0, 0.5, 0.0),
+                        half: Vec3::splat(0.5),
+                        normal: canopy_materials.outline.clone(),
+                        faded: canopy_materials.faded_outline.clone(),
+                    },
+                ));
+                let band_height = 0.30f32;
+                let band_count = (trunk_top / band_height).ceil().max(1.0) as usize;
+                for band in 0..band_count {
+                    let y0 = band as f32 * band_height;
+                    let height = (trunk_top - y0).min(band_height);
+                    if height <= 0.0 {
+                        continue;
+                    }
+                    let (normal, faded) = if band % 2 == 0 {
+                        (spec.bark_mat.clone(), spec.faded_bark.clone())
+                    } else {
+                        (spec.bark_light_mat.clone(), spec.faded_bark_light.clone())
+                    };
+                    parent.spawn((
+                        Mesh3d(spec.unit_trunk_mesh.clone()),
+                        MeshMaterial3d(normal.clone()),
+                        Transform::from_xyz(0.0, y0 / trunk_top, 0.0).with_scale(Vec3::new(
+                            1.0,
+                            height / trunk_top,
+                            1.0,
+                        )),
+                        occlusion::TrunkOccluder {
+                            center: Vec3::new(0.0, 0.5, 0.0),
+                            half: Vec3::splat(0.5),
+                            normal,
+                            faded,
+                        },
+                    ));
+                }
+            });
+        } else {
+            let root = commands
+                .spawn((
+                    marker,
+                    Mesh3d(spec.unit_trunk_mesh.clone()),
+                    MeshMaterial3d(spec.bark_mat.clone()),
+                    trunk_transform,
+                    occlusion::TrunkOccluder {
+                        center: Vec3::new(0.0, 0.5, 0.0),
+                        half: Vec3::splat(0.5),
+                        normal: spec.bark_mat.clone(),
+                        faded: spec.faded_bark.clone(),
+                    },
+                    tree_lifecycle::TreeTrunkRoot { index: tree_index },
+                ))
+                .id();
+            commands.entity(root).with_children(|parent| {
+                parent.spawn((
+                    Mesh3d(spec.unit_trunk_mesh.clone()),
+                    MeshMaterial3d(canopy_materials.outline.clone()),
+                    Transform::from_scale(Vec3::new(outline_x, outline_y, outline_x)),
+                    occlusion::TrunkOccluder {
+                        center: Vec3::new(0.0, 0.5, 0.0),
+                        half: Vec3::splat(0.5),
+                        normal: canopy_materials.outline.clone(),
+                        faded: canopy_materials.faded_outline.clone(),
+                    },
+                ));
+            });
+        }
+    }
+    let canopy_root = canopy::spawn_canopy(
+        commands,
+        meshes,
+        canopy_materials,
+        layout,
+        origin,
+        season,
+        weather,
+    );
+    commands.entity(canopy_root).insert(marker);
+    if let Some(tree_index) = tree_index {
+        commands
+            .entity(canopy_root)
+            .insert(tree_lifecycle::TreeCanopyRoot { index: tree_index });
+    }
+}
+
+#[derive(SystemParam)]
+struct WorldStreamResources<'w, 's> {
+    spec: Option<Res<'w, WorldStreamSpec>>,
+    state: ResMut<'w, WorldStreamState>,
+    streaming: Res<'w, WorldStreaming>,
+    subspace: Res<'w, SubspaceState>,
+    tree_collisions: ResMut<'w, tree_lifecycle::TreeCollisions>,
+    obstacles: ResMut<'w, LudifexObstacles>,
+    canopy_materials: Res<'w, canopy::CanopyMaterials>,
+    season: Res<'w, canopy::CanopySeason>,
+    weather: Res<'w, canopy::Weather>,
+    mannequin_assets: Res<'w, mannequin::MannequinAssets>,
+    asset_server: Res<'w, AssetServer>,
+    meshes: ResMut<'w, Assets<BevyMesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+    _marker: std::marker::PhantomData<&'s ()>,
+}
+
+/// Generic world content streaming: vegetation chunks load first, character
+/// chunks load after them in the same pass; both unload past `keep_radius`.
+/// No loading overlay or animation is involved.
+#[allow(clippy::too_many_arguments)]
+fn stream_world_content(
+    mut commands: Commands,
+    mut ctx: WorldStreamResources,
+    players: Query<&Transform, With<LudifexPlayer>>,
+    entities: Query<(Entity, &StreamedEntity)>,
+) {
+    let Some(spec) = ctx.spec.as_deref() else {
+        return;
+    };
+    if ctx.subspace.inside || ctx.subspace.loading.is_some() {
+        return;
+    }
+    let Some(player) = players.iter().next() else {
+        return;
+    };
+    let pos = Vec2::new(player.translation.x, player.translation.z);
+    let mut tree_changed = false;
+    let mut cylinders_changed = false;
+    let mut boards_changed = false;
+
+    // 1. Unload vegetation chunks outside the keep radius.
+    let vegetation_keys: Vec<StreamChunk> = ctx.state.vegetation_chunks.keys().copied().collect();
+    let veg_keep_sq = ctx.streaming.vegetation.keep * ctx.streaming.vegetation.keep;
+    for key in vegetation_keys {
+        if chunk_distance_sq(key, ctx.streaming.vegetation.cell, pos) <= veg_keep_sq {
+            continue;
+        }
+        for (entity, streamed) in &entities {
+            if streamed.layer == SceneLayer::Vegetation && streamed.chunk == key {
+                commands.entity(entity).despawn();
+            }
+        }
+        if let Some(tree_indices) = ctx.state.vegetation_chunks.remove(&key) {
+            for tree_index in tree_indices {
+                if let Some(entry) = ctx.tree_collisions.entries.get_mut(tree_index) {
+                    if entry.alive {
+                        entry.alive = false;
+                    } else {
+                        ctx.state.cut_trees.insert(tree_index);
+                    }
+                    entry.boxes.clear();
+                    entry.platforms.clear();
+                }
+            }
+            tree_changed = true;
+        }
+        if ctx.state.canopy_boards.remove(&key).is_some() {
+            boards_changed = true;
+        }
+    }
+    // 2. Unload character chunks outside the keep radius.
+    let character_keys: Vec<StreamChunk> = ctx.state.character_chunks.keys().copied().collect();
+    let char_keep_sq = ctx.streaming.characters.keep * ctx.streaming.characters.keep;
+    for key in character_keys {
+        if chunk_distance_sq(key, ctx.streaming.characters.cell, pos) <= char_keep_sq {
+            continue;
+        }
+        for (entity, streamed) in &entities {
+            if streamed.layer == SceneLayer::Characters && streamed.chunk == key {
+                commands.entity(entity).despawn();
+            }
+        }
+        ctx.state.character_chunks.remove(&key);
+        cylinders_changed = true;
+    }
+
+    // 3. Load vegetation chunks inside the load radius.
+    let veg = ctx.streaming.vegetation;
+    let load_sq = veg.load * veg.load;
+    let min_x = ((pos.x - veg.load) / veg.cell).floor() as i32;
+    let max_x = ((pos.x + veg.load) / veg.cell).floor() as i32;
+    let min_z = ((pos.y - veg.load) / veg.cell).floor() as i32;
+    let max_z = ((pos.y + veg.load) / veg.cell).floor() as i32;
+    for cx in min_x..=max_x {
+        for cz in min_z..=max_z {
+            let key = (cx, cz);
+            if ctx.state.vegetation_chunks.contains_key(&key)
+                || chunk_distance_sq(key, veg.cell, pos) > load_sq
+            {
+                continue;
+            }
+            let mut tree_indices = Vec::new();
+            let mut boards = Vec::new();
+            for (index, instance) in spec.vegetation.iter().enumerate() {
+                if chunk_key(instance.position[0], instance.position[2], veg.cell) != key {
+                    continue;
+                }
+                let is_tree = is_tree_kind(instance.kind);
+                if is_tree && ctx.state.cut_trees.contains(&index) {
+                    continue;
+                }
+                let dx = instance.position[0] - pos.x;
+                let dz = instance.position[2] - pos.y;
+                let distance_sq = dx * dx + dz * dz;
+                let lod = if distance_sq <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS {
+                    canopy::CanopyLod::Detailed
+                } else if distance_sq <= DISTANT_CANOPY_RADIUS * DISTANT_CANOPY_RADIUS {
+                    canopy::CanopyLod::Simple
+                } else {
+                    canopy::CanopyLod::Distant
+                };
+                let tree_seed = canopy::seed_for(instance.position, spec.seed);
+                let gx = instance.position[0] - spec.low_grove_center[0];
+                let gz = instance.position[2] - spec.low_grove_center[1];
+                let low_to_ground = instance.kind == VegetationKind::Broadleaf
+                    && gx * gx + gz * gz <= LOW_GROVE_RADIUS * LOW_GROVE_RADIUS;
+                let layout = match lod {
+                    canopy::CanopyLod::Detailed => canopy::generate_layout_profiled_mode(
+                        tree_seed,
+                        instance.kind,
+                        instance.scale,
+                        low_to_ground,
+                        instance.defense,
+                    ),
+                    canopy::CanopyLod::Simple => canopy::generate_simple_layout_profiled_mode(
+                        tree_seed,
+                        instance.kind,
+                        instance.scale,
+                        low_to_ground,
+                        instance.defense,
+                    ),
+                    canopy::CanopyLod::Distant => canopy::generate_lod_layout_profiled_mode(
+                        tree_seed,
+                        instance.kind,
+                        instance.scale,
+                        canopy::CanopyLod::Distant,
+                        low_to_ground,
+                        instance.defense,
+                    ),
+                };
+                let origin = Vec3::new(
+                    instance.position[0],
+                    instance.position[1] + 0.02,
+                    instance.position[2],
+                );
+                let tree_index = is_tree.then_some(index);
+                if let Some(tree_index) = tree_index {
+                    let base_radius = match instance.kind {
+                        VegetationKind::Willow => 0.115f32,
+                        VegetationKind::Broadleaf => 0.13,
+                        VegetationKind::Conifer => 0.10,
+                        _ => 0.12,
+                    };
+                    let platforms = if lod == canopy::CanopyLod::Detailed {
+                        let chunk_boards = layout.boards(origin);
+                        boards.extend(chunk_boards);
+                        layout.platforms(origin)
+                    } else {
+                        Vec::new()
+                    };
+                    let solid_blocks = if lod == canopy::CanopyLod::Detailed {
+                        layout.solid_boxes(origin)
+                    } else {
+                        Vec::new()
+                    };
+                    let trunk_top = layout.trunk_top;
+                    let trunk_width = (base_radius * 2.0 * instance.scale).max(0.16);
+                    let trunk_box = CollisionBox {
+                        center: [instance.position[0], instance.position[2]],
+                        half: [trunk_width * 0.5, trunk_width * 0.5],
+                        rotation: 0.0,
+                        bottom: instance.position[1],
+                        top: origin.y + trunk_top,
+                    };
+                    if let Some(entry) = ctx.tree_collisions.entries.get_mut(tree_index) {
+                        *entry = tree_lifecycle::TreeCollisionEntry {
+                            trunk: trunk_box,
+                            boxes: solid_blocks,
+                            platforms,
+                            alive: true,
+                        };
+                    }
+                    tree_indices.push(tree_index);
+                    tree_changed = true;
+                }
+                spawn_streamed_vegetation(
+                    &mut commands,
+                    &mut ctx.meshes,
+                    spec,
+                    &ctx.canopy_materials,
+                    *ctx.season,
+                    *ctx.weather,
+                    instance,
+                    layout,
+                    tree_index,
+                    key,
+                );
+            }
+            ctx.state.vegetation_chunks.insert(key, tree_indices);
+            if !boards.is_empty() {
+                ctx.state.canopy_boards.insert(key, boards);
+                boards_changed = true;
+            }
+        }
+    }
+
+    // 4. Load character chunks last, after vegetation chunks in this pass.
+    let chars = ctx.streaming.characters;
+    let char_load_sq = chars.load * chars.load;
+    let c_min_x = ((pos.x - chars.load) / chars.cell).floor() as i32;
+    let c_max_x = ((pos.x + chars.load) / chars.cell).floor() as i32;
+    let c_min_z = ((pos.y - chars.load) / chars.cell).floor() as i32;
+    let c_max_z = ((pos.y + chars.load) / chars.cell).floor() as i32;
+    for cx in c_min_x..=c_max_x {
+        for cz in c_min_z..=c_max_z {
+            let key = (cx, cz);
+            if ctx.state.character_chunks.contains_key(&key)
+                || chunk_distance_sq(key, chars.cell, pos) > char_load_sq
+            {
+                continue;
+            }
+            let mut chunk_spawns: Vec<CharacterSpawn> = spec
+                .characters
+                .iter()
+                .filter(|spawn| chunk_key(spawn.position[0], spawn.position[2], chars.cell) == key)
+                .cloned()
+                .collect();
+            for spawn in &mut chunk_spawns {
+                if spawn.scene.is_none()
+                    && let Some(path) = &spawn.asset_path
+                {
+                    spawn.scene = Some(
+                        ctx.asset_server
+                            .load(GltfAssetLabel::Scene(0).from_asset(path.clone())),
+                    );
+                }
+            }
+            if !chunk_spawns.is_empty() {
+                let spawned = spawn_characters(
+                    &mut commands,
+                    &mut ctx.meshes,
+                    &mut ctx.materials,
+                    &ctx.mannequin_assets,
+                    spec.hero_light_scene.clone(),
+                    &chunk_spawns,
+                    spec.face_budget,
+                );
+                for entity in spawned {
+                    commands.entity(entity).insert((
+                        WorldSceneObject {
+                            layer: SceneLayer::Characters,
+                        },
+                        StreamedEntity {
+                            layer: SceneLayer::Characters,
+                            chunk: key,
+                        },
+                    ));
+                }
+            }
+            let cylinders: Vec<CollisionCylinder> =
+                chunk_spawns.iter().map(character_cylinder).collect();
+            if !cylinders.is_empty() {
+                ctx.state.character_chunks.insert(key, cylinders);
+                cylinders_changed = true;
+            } else {
+                ctx.state.character_chunks.insert(key, Vec::new());
+            }
+        }
+    }
+
+    if tree_changed {
+        ctx.tree_collisions.apply(&mut ctx.obstacles);
+    }
+    if boards_changed {
+        ctx.obstacles.canopy_boards = spec.base_canopy_boards.clone();
+        for boards in ctx.state.canopy_boards.values() {
+            ctx.obstacles.canopy_boards.extend(boards.iter().copied());
+        }
+    }
+    if cylinders_changed {
+        ctx.obstacles.cylinders = spec.base_cylinders.clone();
+        for cylinders in ctx.state.character_chunks.values() {
+            ctx.obstacles.cylinders.extend(cylinders.iter().copied());
+        }
     }
 }
 

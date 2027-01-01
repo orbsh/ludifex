@@ -25,7 +25,7 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0030](0030-melee-lock.md) | Melee lock and qi track duel | Accepted 2026-12-31 (landed 2027-01-01) |
 | [0031](0031-tree-defense-modes.md) | Tree defense modes: omni-directional default and directional defensive trees | Accepted 2026-12-31 (landed 2027-01-01) |
 | [0032](0032-action-system.md) | Action system: state-derived flying kick, wheel steering and leg clash | Accepted 2027-01-01 (first slice landed) |
-| [0033](0033-arena-scene-and-streaming.md) | Debug arena scene, staged subspace loading and terrain streaming | Accepted 2027-01-01 (arena/subspace/terrain streaming landed; vegetation streaming pending) |
+| [0033](0033-arena-scene-and-streaming.md) | Debug arena scene, generic layered subspace loading and content streaming | Accepted 2027-01-01 (arena/subspace/terrain/vegetation/character streaming landed; hex map and storage pending) |
 | [0017](0017-terrain-visibility.md) | Terrain visibility and triangle tiling: full-map visibility, paired diagonals, fog range | Accepted 2026-12-29 |
 | [0016](0016-terrain-normals-and-lowpoly-models.md) | Terrain winding fix and procedural low-poly models | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.md) | Movable, scalable, rotatable render-to-texture viewport frame | Accepted 2026-12-29 |
