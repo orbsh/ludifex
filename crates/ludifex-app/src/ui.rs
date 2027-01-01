@@ -289,18 +289,33 @@ fn sync_console_ui(
     mut input_text: Query<&mut Text, (With<ConsoleInputText>, Without<ConsoleOutputText>)>,
     mut output_text: Query<&mut Text, (With<ConsoleOutputText>, Without<ConsoleInputText>)>,
 ) {
+    if !console.is_changed() {
+        return;
+    }
+    let want_visibility = if console.open {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
     for mut visibility in &mut root {
-        *visibility = if console.open {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
+        if *visibility != want_visibility {
+            *visibility = want_visibility;
+        }
+    }
+    if !console.open {
+        return;
     }
     if let Ok(mut input) = input_text.single_mut() {
-        **input = format!("> {}_", console.input);
+        let want = format!("> {}_", console.input);
+        if **input != want {
+            **input = want;
+        }
     }
     if let Ok(mut output) = output_text.single_mut() {
-        **output = console.tail(7).join("\n");
+        let want = console.tail(7).join("\n");
+        if **output != want {
+            **output = want;
+        }
     }
 }
 

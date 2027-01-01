@@ -339,6 +339,12 @@ fn drag_viewport_frame(
     }
 }
 
+fn set_if_changed<T: PartialEq>(slot: &mut T, value: T) {
+    if *slot != value {
+        *slot = value;
+    }
+}
+
 #[allow(clippy::type_complexity)]
 fn sync_viewport_frame_ui(
     camera: Res<LudifexCamera>,
@@ -358,26 +364,43 @@ fn sync_viewport_frame_ui(
     let show = !camera.viewport_lock && !capture.0;
     let half = frame.size * 0.5;
     for (mut node, mut transform, mut border) in &mut nodes {
-        node.left = px(frame.center.x - half.x);
-        node.top = px(frame.center.y - half.y);
-        node.width = px(frame.size.x);
-        node.height = px(frame.size.y);
-        *transform = UiTransform {
+        // Only write changed fields: `Mut` derefs mark the component changed
+        // even when the value is identical, and this system runs every frame.
+        // Rewriting Node every frame kept the UI layout dirty constantly; a
+        // UI overlay appearing (console) then caused a one-frame viewport
+        // resize/squash.
+        set_if_changed(&mut node.left, px(frame.center.x - half.x));
+        set_if_changed(&mut node.top, px(frame.center.y - half.y));
+        set_if_changed(&mut node.width, px(frame.size.x));
+        set_if_changed(&mut node.height, px(frame.size.y));
+        let want_transform = UiTransform {
             rotation: Rot2::radians(frame.rotation),
             ..default()
         };
-        *border = BorderColor::all(if show {
+        if *transform != want_transform {
+            *transform = want_transform;
+        }
+        let want_border = BorderColor::all(if show {
             Color::srgba(0.78, 0.88, 1.0, 0.8)
         } else {
             Color::NONE
         });
+        if *border != want_border {
+            *border = want_border;
+        }
     }
     for (handle, mut node, mut visibility, mut background) in &mut handles {
-        *visibility = if show {
+        let want_visibility = if show {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
+        if *visibility != want_visibility {
+            *visibility = want_visibility;
+        }
+        if !show {
+            continue;
+        }
         let local = match *handle {
             FrameHandle::Rotate => Vec2::new(0.0, -half.y - ROTATE_HANDLE_OFFSET),
             FrameHandle::Scale(index) => corners(half)[index.min(3)],
@@ -388,15 +411,18 @@ fn sync_viewport_frame_ui(
         } else {
             11.0
         };
-        node.left = px(screen.x - size * 0.5);
-        node.top = px(screen.y - size * 0.5);
-        node.width = px(size);
-        node.height = px(size);
-        background.0 = if matches!(handle, FrameHandle::Rotate) {
+        set_if_changed(&mut node.left, px(screen.x - size * 0.5));
+        set_if_changed(&mut node.top, px(screen.y - size * 0.5));
+        set_if_changed(&mut node.width, px(size));
+        set_if_changed(&mut node.height, px(size));
+        let want_background = if matches!(handle, FrameHandle::Rotate) {
             Color::srgba(1.0, 0.86, 0.35, 0.95)
         } else {
             Color::srgba(0.78, 0.88, 1.0, 0.95)
         };
+        if background.0 != want_background {
+            background.0 = want_background;
+        }
     }
 }
 
