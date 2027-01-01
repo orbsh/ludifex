@@ -715,129 +715,165 @@ impl HeightMap {
     ) -> Vec<VegetationInstance> {
         let directional_tree_share = directional_tree_share.clamp(0.0, 1.0);
         let mut instances = Vec::new();
-        let cells = self.cells;
-        for j in 0..cells {
-            for i in 0..cells {
-                let wx = (i as f32 + 0.5) * self.cell_size;
-                let wz = (j as f32 + 0.5) * self.cell_size;
-                if !self.contains_point(wx, wz) {
-                    continue;
+        for j in 0..self.cells {
+            for i in 0..self.cells {
+                if let Some(instance) = self.vegetation_at_cell(i, j, directional_tree_share) {
+                    instances.push(instance);
                 }
-                let index = self.cell_idx(i, j);
-                if self.river[index].is_finite() {
-                    continue;
-                }
-                let moisture = self.moisture[index];
-                let sunlight = self.sunlight[index];
-                let slope = self.cell_slope(i, j);
-                if slope > 0.85 {
-                    continue;
-                }
-                let hash = cell_hash(self.seed, i as i64, j as i64, 0x51ed);
-                let roll = (hash & 0xffff) as f32 / 65535.0;
-                let kind = if moisture > 0.78 {
-                    if roll < 0.50 {
-                        Some(VegetationKind::Reed)
-                    } else if roll < 0.68 {
-                        Some(VegetationKind::Willow)
-                    } else {
-                        Some(VegetationKind::Broadleaf)
-                    }
-                } else if moisture > 0.52 {
-                    if sunlight > 0.58 && roll < 0.26 {
-                        Some(VegetationKind::Broadleaf)
-                    } else if sunlight < 0.34 && roll < 0.30 {
-                        Some(VegetationKind::Fern)
-                    } else if roll < 0.46 {
-                        Some(VegetationKind::Flower)
-                    } else if roll < 0.66 {
-                        Some(VegetationKind::TallGrass)
-                    } else {
-                        Some(VegetationKind::GrassTuft)
-                    }
-                } else if moisture > 0.30 {
-                    if sunlight > 0.55 && roll < 0.18 {
-                        Some(VegetationKind::Conifer)
-                    } else if roll < 0.42 {
-                        Some(VegetationKind::Flower)
-                    } else if roll < 0.60 {
-                        Some(VegetationKind::TallGrass)
-                    } else {
-                        Some(VegetationKind::GrassTuft)
-                    }
-                } else if sunlight > 0.60 && roll < 0.12 {
-                    Some(VegetationKind::Conifer)
-                } else if roll < 0.34 {
-                    Some(VegetationKind::TallGrass)
-                } else if roll < 0.58 {
-                    Some(VegetationKind::GrassTuft)
-                } else {
-                    None
-                };
-                let Some(kind) = kind else { continue };
-                // Trees are thinned independently of the understory; the
-                // separate density roll stops low `roll` (tree-heavy) bands
-                // from also being the densest cells.
-                if matches!(
-                    kind,
-                    VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
-                ) {
-                    let gate = cell_hash(self.seed, i as i64, j as i64, 0x7ee5) & 0xff;
-                    if gate > 160 {
-                        continue;
-                    }
-                } else if kind == VegetationKind::TallGrass {
-                    // Tall clumps are larger meshes: keep them occasional on
-                    // the map (the clearing adds a few guaranteed ones).
-                    let gate = cell_hash(self.seed, i as i64, j as i64, 0x7a11) & 0xff;
-                    if gate > 24 {
-                        continue;
-                    }
-                }
-                let density_roll = cell_hash(self.seed, i as i64, j as i64, 0xd3a5) & 0xffff;
-                let density = 0.07 + 0.25 * moisture;
-                if (density_roll as f32 / 65535.0) > density {
-                    continue;
-                }
-                let jx = ((hash >> 16) & 0xff) as f32 / 255.0;
-                let jz = ((hash >> 24) & 0xff) as f32 / 255.0;
-                let wx = (i as f32 + jx) * self.cell_size;
-                let wz = (j as f32 + jz) * self.cell_size;
-                if !self.contains_point(wx, wz) {
-                    continue;
-                }
-                let ci = ((wx / self.cell_size).floor() as usize).min(self.cells - 1);
-                let cj = ((wz / self.cell_size).floor() as usize).min(self.cells - 1);
-                if self.river[self.cell_idx(ci, cj)].is_finite() {
-                    continue;
-                }
-                let scale = 0.75 + ((hash >> 32) & 0xff) as f32 / 255.0 * 0.7;
-                let rotation = ((hash >> 40) & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
-                let defense = if matches!(
-                    kind,
-                    VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
-                ) {
-                    let mode_roll = (cell_hash(self.seed, i as i64, j as i64, 0x7def) & 0xffff)
-                        as f32
-                        / 65535.0;
-                    if mode_roll < directional_tree_share {
-                        TreeDefense::Directional
-                    } else {
-                        TreeDefense::Omni
-                    }
-                } else {
-                    TreeDefense::Omni
-                };
-                instances.push(VegetationInstance {
-                    kind,
-                    defense,
-                    position: [wx, self.height_at(wx, wz), wz],
-                    scale,
-                    rotation,
-                });
             }
         }
         instances
+    }
+
+    /// Deterministic vegetation inside one 16 m chunk only; returns each
+    /// instance with its stable cell index (used as the tree collision key).
+    pub fn scatter_vegetation_in_chunk(
+        &self,
+        chunk: ChunkId,
+        directional_tree_share: f32,
+    ) -> Vec<(usize, VegetationInstance)> {
+        let directional_tree_share = directional_tree_share.clamp(0.0, 1.0);
+        let (cx, cz) = chunk_coords(chunk);
+        let cells_per_chunk = (CHUNK_SIZE as f32 / self.cell_size) as usize;
+        if cx < 0 || cz < 0 {
+            return Vec::new();
+        }
+        let base_i = cx as usize * cells_per_chunk;
+        let base_j = cz as usize * cells_per_chunk;
+        let mut out = Vec::new();
+        for j in base_j..(base_j + cells_per_chunk).min(self.cells) {
+            for i in base_i..(base_i + cells_per_chunk).min(self.cells) {
+                if let Some(instance) = self.vegetation_at_cell(i, j, directional_tree_share) {
+                    out.push((self.cell_idx(i, j), instance));
+                }
+            }
+        }
+        out
+    }
+
+    fn vegetation_at_cell(
+        &self,
+        i: usize,
+        j: usize,
+        directional_tree_share: f32,
+    ) -> Option<VegetationInstance> {
+        let _ = directional_tree_share;
+        let wx = (i as f32 + 0.5) * self.cell_size;
+        let wz = (j as f32 + 0.5) * self.cell_size;
+        if !self.contains_point(wx, wz) {
+            return None;
+        }
+        let index = self.cell_idx(i, j);
+        if self.river[index].is_finite() {
+            return None;
+        }
+        let moisture = self.moisture[index];
+        let sunlight = self.sunlight[index];
+        let slope = self.cell_slope(i, j);
+        if slope > 0.85 {
+            return None;
+        }
+        let hash = cell_hash(self.seed, i as i64, j as i64, 0x51ed);
+        let roll = (hash & 0xffff) as f32 / 65535.0;
+        let kind = if moisture > 0.78 {
+            if roll < 0.50 {
+                Some(VegetationKind::Reed)
+            } else if roll < 0.68 {
+                Some(VegetationKind::Willow)
+            } else {
+                Some(VegetationKind::Broadleaf)
+            }
+        } else if moisture > 0.52 {
+            if sunlight > 0.58 && roll < 0.26 {
+                Some(VegetationKind::Broadleaf)
+            } else if sunlight < 0.34 && roll < 0.30 {
+                Some(VegetationKind::Fern)
+            } else if roll < 0.46 {
+                Some(VegetationKind::Flower)
+            } else if roll < 0.66 {
+                Some(VegetationKind::TallGrass)
+            } else {
+                Some(VegetationKind::GrassTuft)
+            }
+        } else if moisture > 0.30 {
+            if sunlight > 0.55 && roll < 0.18 {
+                Some(VegetationKind::Conifer)
+            } else if roll < 0.42 {
+                Some(VegetationKind::Flower)
+            } else if roll < 0.60 {
+                Some(VegetationKind::TallGrass)
+            } else {
+                Some(VegetationKind::GrassTuft)
+            }
+        } else if sunlight > 0.60 && roll < 0.12 {
+            Some(VegetationKind::Conifer)
+        } else if roll < 0.34 {
+            Some(VegetationKind::TallGrass)
+        } else if roll < 0.58 {
+            Some(VegetationKind::GrassTuft)
+        } else {
+            None
+        };
+        let kind = kind?;
+        // Trees are thinned independently of the understory; the
+        // separate density roll stops low `roll` (tree-heavy) bands
+        // from also being the densest cells.
+        if matches!(
+            kind,
+            VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
+        ) {
+            let gate = cell_hash(self.seed, i as i64, j as i64, 0x7ee5) & 0xff;
+            if gate > 160 {
+                return None;
+            }
+        } else if kind == VegetationKind::TallGrass {
+            // Tall clumps are larger meshes: keep them occasional on
+            // the map (the clearing adds a few guaranteed ones).
+            let gate = cell_hash(self.seed, i as i64, j as i64, 0x7a11) & 0xff;
+            if gate > 24 {
+                return None;
+            }
+        }
+        let density_roll = cell_hash(self.seed, i as i64, j as i64, 0xd3a5) & 0xffff;
+        let density = 0.07 + 0.25 * moisture;
+        if (density_roll as f32 / 65535.0) > density {
+            return None;
+        }
+        let jx = ((hash >> 16) & 0xff) as f32 / 255.0;
+        let jz = ((hash >> 24) & 0xff) as f32 / 255.0;
+        let wx = (i as f32 + jx) * self.cell_size;
+        let wz = (j as f32 + jz) * self.cell_size;
+        if !self.contains_point(wx, wz) {
+            return None;
+        }
+        let ci = ((wx / self.cell_size).floor() as usize).min(self.cells - 1);
+        let cj = ((wz / self.cell_size).floor() as usize).min(self.cells - 1);
+        if self.river[self.cell_idx(ci, cj)].is_finite() {
+            return None;
+        }
+        let scale = 0.75 + ((hash >> 32) & 0xff) as f32 / 255.0 * 0.7;
+        let rotation = ((hash >> 40) & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
+        let defense = if matches!(
+            kind,
+            VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
+        ) {
+            let mode_roll =
+                (cell_hash(self.seed, i as i64, j as i64, 0x7def) & 0xffff) as f32 / 65535.0;
+            if mode_roll < directional_tree_share {
+                TreeDefense::Directional
+            } else {
+                TreeDefense::Omni
+            }
+        } else {
+            TreeDefense::Omni
+        };
+        Some(VegetationInstance {
+            kind,
+            defense,
+            position: [wx, self.height_at(wx, wz), wz],
+            scale,
+            rotation,
+        })
     }
 
     fn cell_slope(&self, i: usize, j: usize) -> f32 {
@@ -1111,5 +1147,32 @@ mod tree_defense_tests {
         );
         let [x, z] = map.clamp_point(-50.0, center);
         assert!((x - (center - 50.0)).abs() < 0.01 && (z - center).abs() < 0.01);
+    }
+    #[test]
+    fn chunk_scatter_is_exactly_the_global_scatter_partitioned_by_chunk() {
+        let map = HeightMap::dev(77);
+        let share = 0.2;
+        let global = map.scatter_vegetation_with_tree_ratio(share);
+        let mut chunked = Vec::new();
+        for chunk in map.chunk_ids() {
+            chunked.extend(
+                map.scatter_vegetation_in_chunk(chunk, share)
+                    .into_iter()
+                    .map(|(_, instance)| instance),
+            );
+        }
+        assert_eq!(chunked.len(), global.len());
+        let key = |instance: &VegetationInstance| {
+            (
+                instance.position[0].to_bits(),
+                instance.position[2].to_bits(),
+                instance.kind as u8,
+            )
+        };
+        let mut global_keys: Vec<_> = global.iter().map(key).collect();
+        let mut chunked_keys: Vec<_> = chunked.iter().map(key).collect();
+        global_keys.sort_unstable();
+        chunked_keys.sort_unstable();
+        assert_eq!(chunked_keys, global_keys);
     }
 }

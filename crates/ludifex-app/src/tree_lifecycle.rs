@@ -7,6 +7,7 @@ use bevy::light::NotShadowCaster;
 use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
 use ludifex_bevy::{CanopyPlatform, CollisionBox, LudifexConsole, LudifexObstacles};
+use std::collections::BTreeMap;
 
 use crate::canopy::{CanopyLayout, CanopyMaterials, CanopySeason, CanopyVisual};
 use crate::lowpoly::{rand_signed, rand_unit};
@@ -35,20 +36,20 @@ pub(crate) struct TreeCollisionEntry {
 /// when other trees overlap it.
 #[derive(Resource, Debug, Default, Clone)]
 pub(crate) struct TreeCollisions {
-    pub entries: Vec<TreeCollisionEntry>,
+    pub entries: BTreeMap<usize, TreeCollisionEntry>,
 }
 
 impl TreeCollisions {
     pub(crate) fn apply(&self, obstacles: &mut LudifexObstacles) {
         obstacles.static_boxes = self
             .entries
-            .iter()
+            .values()
             .filter(|entry| entry.alive)
             .flat_map(|entry| std::iter::once(entry.trunk).chain(entry.boxes.iter().copied()))
             .collect();
         obstacles.canopy_platforms = self
             .entries
-            .iter()
+            .values()
             .filter(|entry| entry.alive)
             .flat_map(|entry| entry.platforms.iter().copied())
             .collect();
@@ -277,7 +278,7 @@ fn process_tree_requests(
         .filter_map(|(entity, root, transform, _)| {
             collisions
                 .entries
-                .get(root.index)
+                .get(&root.index)
                 .is_some_and(|entry| entry.alive)
                 .then_some((
                     root.index,
@@ -381,7 +382,7 @@ fn fall_tree(
     index: usize,
     death: TreeDeath,
 ) -> bool {
-    let Some(entry) = collisions.entries.get_mut(index) else {
+    let Some(entry) = collisions.entries.get_mut(&index) else {
         return false;
     };
     if !entry.alive {
@@ -689,23 +690,26 @@ mod tests {
         app.world_mut()
             .resource_mut::<TreeCollisions>()
             .entries
-            .push(TreeCollisionEntry {
-                trunk: CollisionBox {
-                    center: [1.0, 0.0],
-                    half: [0.2, 0.2],
-                    rotation: 0.0,
-                    bottom: 0.0,
-                    top: 5.0,
+            .insert(
+                0,
+                TreeCollisionEntry {
+                    trunk: CollisionBox {
+                        center: [1.0, 0.0],
+                        half: [0.2, 0.2],
+                        rotation: 0.0,
+                        bottom: 0.0,
+                        top: 5.0,
+                    },
+                    boxes: Vec::new(),
+                    platforms: vec![CanopyPlatform {
+                        center: [1.0, 0.0],
+                        half: [0.6, 0.6],
+                        top: 4.0,
+                        thickness: 0.15,
+                    }],
+                    alive: true,
                 },
-                boxes: Vec::new(),
-                platforms: vec![CanopyPlatform {
-                    center: [1.0, 0.0],
-                    half: [0.6, 0.6],
-                    top: 4.0,
-                    thickness: 0.15,
-                }],
-                alive: true,
-            });
+            );
         app
     }
 
@@ -716,7 +720,7 @@ mod tests {
             radius: 5.0,
         });
         app.update();
-        assert!(!app.world().resource::<TreeCollisions>().entries[0].alive);
+        assert!(!app.world().resource::<TreeCollisions>().entries[&0].alive);
         assert!(
             app.world()
                 .resource::<LudifexObstacles>()
@@ -757,7 +761,7 @@ mod tests {
             range: 4.0,
         });
         app.update();
-        assert!(!app.world().resource::<TreeCollisions>().entries[0].alive);
+        assert!(!app.world().resource::<TreeCollisions>().entries[&0].alive);
         assert!(
             app.world()
                 .resource::<LudifexObstacles>()
@@ -815,20 +819,26 @@ mod tests {
             top: 3.5,
         };
         let collisions = TreeCollisions {
-            entries: vec![
-                TreeCollisionEntry {
-                    trunk: box_a,
-                    boxes: vec![cover],
-                    platforms: vec![platform],
-                    alive: false,
-                },
-                TreeCollisionEntry {
-                    trunk: box_b,
-                    boxes: vec![live_cover],
-                    platforms: Vec::new(),
-                    alive: true,
-                },
-            ],
+            entries: BTreeMap::from([
+                (
+                    0,
+                    TreeCollisionEntry {
+                        trunk: box_a,
+                        boxes: vec![cover],
+                        platforms: vec![platform],
+                        alive: false,
+                    },
+                ),
+                (
+                    1,
+                    TreeCollisionEntry {
+                        trunk: box_b,
+                        boxes: vec![live_cover],
+                        platforms: Vec::new(),
+                        alive: true,
+                    },
+                ),
+            ]),
         };
         let mut obstacles = LudifexObstacles::default();
         obstacles.static_boxes.push(box_a);

@@ -30,14 +30,13 @@ mod ui;
 mod viewport_frame;
 mod wooden;
 
-use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
 use bevy::image::Image;
 use bevy::light::NotShadowCaster;
-use bevy::mesh::{Indices, Mesh as BevyMesh, PrimitiveTopology};
+use bevy::mesh::Mesh as BevyMesh;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
@@ -558,6 +557,7 @@ fn main() {
                 sync_character_rig,
                 drive_training_target,
                 sync_character_rings,
+                sync_teleport_lines,
                 mannequin::start_mannequin_animations,
                 mannequin::drive_mannequin_animations,
             )
@@ -676,15 +676,9 @@ fn setup_scene(
         .filter(|value| value.is_finite())
         .map(|value| value.clamp(0.0, 1.0))
         .unwrap_or(DEFAULT_DIRECTIONAL_TREE_SHARE);
-    let mut vegetation: Vec<_> = map
-        .scatter_vegetation_with_tree_ratio(directional_share)
-        .into_iter()
-        .filter(|instance| {
-            let dx = instance.position[0] - center_x;
-            let dz = instance.position[2] - center_z;
-            dx * dx + dz * dz > clearing_radius * clearing_radius
-        })
-        .collect();
+    // Only the static clearing extras live here; the rest of the super-large
+    // map scatters deterministically chunk-by-chunk when its terrain loads.
+    let mut vegetation: Vec<VegetationInstance> = Vec::new();
     // One showcase canopy tree inside the clearing so the interactive planks
     // are reachable from the starting spot.
     let showcase_tree = (center_x + 6.0, center_z - 4.5);
@@ -872,48 +866,9 @@ fn setup_scene(
             top: gy + 1.75,
         });
     }
-    // Grass and tall hiding grass: 1-inch square pillars randomly clustered;
-    // top supports, sides pass through; dark outline rendered separately.
-    for instance in &vegetation {
-        if matches!(
-            instance.kind,
-            VegetationKind::GrassTuft | VegetationKind::TallGrass
-        ) {
-            let cluster_seed = canopy::seed_for(instance.position, seed.0 ^ 0x6772_6173_7300);
-            let cluster = if instance.kind == VegetationKind::TallGrass {
-                grass::GrassCluster::generate_tall(cluster_seed)
-            } else {
-                grass::GrassCluster::generate(cluster_seed)
-            };
-            let origin_y = instance.position[1] + 0.02;
-            let [half_x, half_z] = cluster.top_half_extents();
-            obstacles.grass_platforms.push(CanopyPlatform {
-                center: [instance.position[0], instance.position[2]],
-                half: [half_x * instance.scale, half_z * instance.scale],
-                top: origin_y + cluster.max_height() * instance.scale,
-                thickness: 0.04,
-            });
-        }
-    }
     let base_cylinders = obstacles.cylinders.clone();
     let base_canopy_boards = obstacles.canopy_boards.clone();
-    let mut tree_collisions = tree_lifecycle::TreeCollisions::default();
-    for _ in &vegetation {
-        tree_collisions
-            .entries
-            .push(tree_lifecycle::TreeCollisionEntry {
-                trunk: CollisionBox {
-                    center: [0.0, 0.0],
-                    half: [0.0, 0.0],
-                    rotation: 0.0,
-                    bottom: 0.0,
-                    top: 0.0,
-                },
-                boxes: Vec::new(),
-                platforms: Vec::new(),
-                alive: false,
-            });
-    }
+    let tree_collisions = tree_lifecycle::TreeCollisions::default();
     tree_collisions.apply(&mut obstacles);
     commands.insert_resource(tree_collisions);
     commands.insert_resource(obstacles);
@@ -1035,6 +990,9 @@ fn setup_scene(
         center_x,
         center_z,
         seed: seed.0,
+        directional_share,
+        clearing_radius,
+        clearing_center: [center_x, center_z],
         low_grove_center,
         hero_light_scene,
         hero_1k_scene,
@@ -1155,6 +1113,176 @@ fn sync_character_rings(
         }
     }
     commands.entity(visual.entity).insert(Visibility::Hidden);
+}
+
+/// Teleport VFX drawn with the same 1-screen-pixel line mesh as the
+/// character's own ring: the ring is 1 px thick, and the curtain is pulled up
+/// as thin vertical lines of that same thickness around the ring — no thick
+/// wall or extra outer layer.
+#[allow(clippy::too_many_arguments)]
+fn sync_teleport_lines(
+    teleport: Res<TeleportState>,
+    world: Res<LudifexWorld>,
+    time: Option<Res<Time>>,
+    cameras: Query<(&GlobalTransform, &Projection, &RenderTarget), With<FollowCamera>>,
+    images: Res<Assets<Image>>,
+    mut visual: ResMut<TeleportLineVisual>,
+    mut meshes: ResMut<Assets<BevyMesh>>,
+    mut commands: Commands,
+) {
+    let Some(entity) = visual.entity else {
+        return;
+    };
+    let hide = |commands: &mut Commands| {
+        commands.entity(entity).insert(Visibility::Hidden);
+    };
+    let Some(phase) = teleport.phase else {
+        hide(&mut commands);
+        return;
+    };
+    if teleport.airdrop {
+        hide(&mut commands);
+        return;
+    }
+    let Some(map) = world.0.heightmap() else {
+        hide(&mut commands);
+        return;
+    };
+    let Some((transform, projection, target)) = cameras.iter().next() else {
+        hide(&mut commands);
+        return;
+    };
+    let feet = match phase {
+        TeleportPhase::Arrive => teleport.target.unwrap_or(teleport.source_feet),
+        _ => teleport.source_feet,
+    };
+    let elapsed = teleport.elapsed;
+    let (radius_factor, height, show_base, show_rise, brightness) = match phase {
+        TeleportPhase::Exit => {
+            let u = (elapsed / TELEPORT_RISE_TIME).clamp(0.0, 1.0);
+            (1.0, u * TELEPORT_CURTAIN_HEIGHT, true, u > 0.01, 1.0)
+        }
+        TeleportPhase::Loading => {
+            let breath = 0.5 + 0.5 * (std::f32::consts::TAU * elapsed / TELEPORT_BREATH_SECS).sin();
+            (
+                1.0,
+                TELEPORT_CURTAIN_HEIGHT,
+                true,
+                true,
+                0.55 + 0.85 * breath,
+            )
+        }
+        TeleportPhase::Collapse => {
+            let u = (elapsed / TELEPORT_COLLAPSE_TIME).clamp(0.0, 1.0);
+            (
+                1.0 + (0.015 - 1.0) * u,
+                TELEPORT_CURTAIN_HEIGHT,
+                false,
+                false,
+                1.0,
+            )
+        }
+        TeleportPhase::Arrive => {
+            let descend_start = TELEPORT_ARRIVE_EXPAND;
+            let descend_end = descend_start + TELEPORT_ARRIVE_DESCEND;
+            if elapsed <= descend_start {
+                let u = (elapsed / TELEPORT_ARRIVE_EXPAND).clamp(0.0, 1.0);
+                (
+                    0.015 + (1.0 - 0.015) * u,
+                    TELEPORT_CURTAIN_HEIGHT,
+                    false,
+                    false,
+                    1.0,
+                )
+            } else if elapsed <= descend_end {
+                let u = ((elapsed - descend_start) / TELEPORT_ARRIVE_DESCEND).clamp(0.0, 1.0);
+                let base = elapsed >= descend_end - 0.05;
+                (1.0, TELEPORT_CURTAIN_HEIGHT * (1.0 - u), base, true, 1.0)
+            } else if elapsed
+                < TELEPORT_ARRIVE_EXPAND + TELEPORT_ARRIVE_DESCEND + TELEPORT_ARRIVE_FADE
+            {
+                (1.0, 0.0, true, false, 1.0)
+            } else {
+                hide(&mut commands);
+                return;
+            }
+        }
+    };
+    let segments_per_ring = 40usize;
+    let radius = CHARACTER_RING_RADIUS * radius_factor;
+    let mut segments: Vec<(Vec3, Vec3)> = Vec::new();
+    let ring_point = |angle: f32, base_y: f32| -> Vec3 {
+        let x = feet.x + angle.cos() * radius;
+        let z = feet.z + angle.sin() * radius;
+        let y = if base_y < 0.0 {
+            map.height_at(x, z) + 0.06
+        } else {
+            base_y
+        };
+        Vec3::new(x, y, z)
+    };
+    // Base ring follows the terrain like the character selection ring.
+    if show_base {
+        let mut previous: Option<Vec3> = None;
+        for index in 0..=segments_per_ring {
+            let angle = index as f32 / segments_per_ring as f32 * std::f32::consts::TAU;
+            let point = ring_point(angle, -1.0);
+            if let Some(last) = previous {
+                segments.push((last, point));
+            }
+            previous = Some(point);
+        }
+    }
+    let top_y = feet.y + 0.06 + height;
+    if show_rise && height > 0.005 {
+        let mut previous: Option<Vec3> = None;
+        for index in 0..=segments_per_ring {
+            let angle = index as f32 / segments_per_ring as f32 * std::f32::consts::TAU;
+            let point = ring_point(angle, top_y);
+            if let Some(last) = previous {
+                segments.push((last, point));
+            }
+            previous = Some(point);
+        }
+    }
+    if height > 0.005 {
+        let lines = 48usize;
+        for index in 0..lines {
+            let angle = index as f32 / lines as f32 * std::f32::consts::TAU;
+            let bottom = ring_point(angle, -1.0);
+            let top = ring_point(angle, top_y);
+            segments.push((bottom, top));
+        }
+    }
+    if segments.is_empty() {
+        hide(&mut commands);
+        return;
+    }
+    let (eye, target_height, fov_y) =
+        screen_lines::view_line_metrics(transform, projection, target, &images);
+    let clock = time.map(|time| time.elapsed_secs()).unwrap_or(0.0);
+    let [r, g, b] = CHARACTER_RING_RGB;
+    let color = Color::srgb(r * brightness, g * brightness, b * brightness);
+    let mesh =
+        screen_lines::screen_line_mesh(&segments, eye, target_height, fov_y, 1.0, color, clock);
+    let needs_new = visual
+        .handle
+        .as_ref()
+        .is_none_or(|handle| !meshes.contains(handle));
+    if needs_new {
+        let handle = meshes.add(mesh);
+        visual.handle = Some(handle.clone());
+        commands
+            .entity(entity)
+            .insert((Mesh3d(handle), Visibility::Inherited));
+    } else if let Some(handle) = visual.handle.clone() {
+        if let Some(mut existing) = meshes.get_mut(&handle) {
+            *existing = mesh;
+        }
+        commands
+            .entity(entity)
+            .insert((Mesh3d(handle), Visibility::Inherited));
+    }
 }
 
 /// Flattens a clearing around `center`: fully level inside `radius - 3`, then
@@ -1852,25 +1980,12 @@ const TELEPORT_BREATH_SECS: f32 = 1.4;
 const TELEPORT_CURTAIN_HEIGHT: f32 = 1.85;
 const CHARACTER_RING_RADIUS: f32 = 0.62;
 const CHARACTER_RING_RGB: [f32; 3] = [1.0, 0.95, 0.1];
-const TELEPORT_RING_INNER: f32 = 0.42;
-const TELEPORT_RING_OUTER: f32 = 0.52;
-const TELEPORT_CURTAIN_RADIUS: f32 = CHARACTER_RING_RADIUS;
-const TELEPORT_RING_SCALE: f32 = TELEPORT_CURTAIN_RADIUS / TELEPORT_RING_OUTER;
 const GOD_AIRDROP_HEIGHT: f32 = 18.0;
 
-#[derive(Resource)]
-struct TeleportAssets {
-    ring_mesh: Handle<BevyMesh>,
-    curtain_mesh: Handle<BevyMesh>,
-    ring_material: Handle<StandardMaterial>,
-    curtain_material: Handle<StandardMaterial>,
-}
-
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-enum TeleportVfxKind {
-    BaseRing,
-    RiseRing,
-    Curtain,
+#[derive(Resource, Default)]
+struct TeleportLineVisual {
+    entity: Option<Entity>,
+    handle: Option<Handle<BevyMesh>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1926,44 +2041,6 @@ impl TeleportState {
             )
         )
     }
-}
-
-fn teleport_curtain_mesh() -> BevyMesh {
-    // Open-top annular tube whose wall cross-section is exactly the ring's
-    // torus cross-section: outer radius matches the ring outer radius and the
-    // inner radius matches the ring inner radius, so the curtain is pulled
-    // directly out of the ring rather than wrapping an extra layer around it.
-    let segments = 32usize;
-    let inner = TELEPORT_RING_INNER / TELEPORT_RING_OUTER;
-    let mut positions: Vec<[f32; 3]> = Vec::with_capacity((segments + 1) * 4);
-    let mut normals: Vec<[f32; 3]> = Vec::with_capacity((segments + 1) * 4);
-    let mut indices: Vec<u32> = Vec::with_capacity(segments * 12);
-    for index in 0..=segments {
-        let angle = std::f32::consts::TAU * index as f32 / segments as f32;
-        let (sin, cos) = angle.sin_cos();
-        positions.push([cos, 0.0, sin]);
-        positions.push([cos, 1.0, sin]);
-        positions.push([cos * inner, 0.0, sin * inner]);
-        positions.push([cos * inner, 1.0, sin * inner]);
-        normals.push([cos, 0.0, sin]);
-        normals.push([cos, 0.0, sin]);
-        normals.push([-cos, 0.0, -sin]);
-        normals.push([-cos, 0.0, -sin]);
-    }
-    for index in 0..segments {
-        let base = (index * 4) as u32;
-        // Outer wall and inner wall, both open top and bottom.
-        indices.extend_from_slice(&[base, base + 1, base + 4, base + 4, base + 1, base + 5]);
-        indices.extend_from_slice(&[base + 2, base + 6, base + 3, base + 3, base + 6, base + 7]);
-    }
-    let mut mesh = BevyMesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    );
-    mesh.insert_attribute(BevyMesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(BevyMesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_indices(Indices::U32(indices));
-    mesh
 }
 
 pub(crate) fn handle_marker_command(
@@ -2123,135 +2200,6 @@ pub(crate) fn handle_marker_command(
     true
 }
 
-fn set_teleport_vfx(
-    vfx: &mut Query<(&TeleportVfxKind, &mut Transform, &mut Visibility), With<TeleportVfxKind>>,
-    phase: Option<TeleportPhase>,
-    elapsed: f32,
-    source: Vec3,
-    target: Vec3,
-) {
-    let exit_feet = source;
-    let arrive_feet = target;
-    let arrive_total = TELEPORT_ARRIVE_EXPAND + TELEPORT_ARRIVE_DESCEND + TELEPORT_ARRIVE_FADE;
-    let hide = (Vec3::ZERO, Vec3::splat(0.01), false);
-    for (kind, mut transform, mut visibility) in vfx.iter_mut() {
-        let (position, scale, visible) = match (phase, *kind) {
-            (None, _) => hide,
-            (Some(TeleportPhase::Exit), TeleportVfxKind::BaseRing) => (
-                exit_feet + Vec3::Y * 0.06,
-                Vec3::splat(TELEPORT_RING_SCALE),
-                true,
-            ),
-            (Some(TeleportPhase::Exit), TeleportVfxKind::RiseRing) => {
-                let u = (elapsed / TELEPORT_RISE_TIME).clamp(0.0, 1.0);
-                (
-                    exit_feet + Vec3::Y * (0.06 + u * TELEPORT_CURTAIN_HEIGHT),
-                    Vec3::splat(TELEPORT_RING_SCALE),
-                    true,
-                )
-            }
-            (Some(TeleportPhase::Exit), TeleportVfxKind::Curtain) => {
-                let u = (elapsed / TELEPORT_RISE_TIME).clamp(0.0, 1.0);
-                (
-                    exit_feet,
-                    Vec3::new(
-                        TELEPORT_CURTAIN_RADIUS,
-                        (u * TELEPORT_CURTAIN_HEIGHT).max(0.001),
-                        TELEPORT_CURTAIN_RADIUS,
-                    ),
-                    true,
-                )
-            }
-            (Some(TeleportPhase::Loading), TeleportVfxKind::BaseRing) => (
-                exit_feet + Vec3::Y * 0.06,
-                Vec3::splat(TELEPORT_RING_SCALE),
-                true,
-            ),
-            (Some(TeleportPhase::Loading), TeleportVfxKind::RiseRing) => (
-                exit_feet + Vec3::Y * (0.06 + TELEPORT_CURTAIN_HEIGHT),
-                Vec3::splat(TELEPORT_RING_SCALE),
-                true,
-            ),
-            (Some(TeleportPhase::Loading), TeleportVfxKind::Curtain) => (
-                exit_feet,
-                Vec3::new(
-                    TELEPORT_CURTAIN_RADIUS,
-                    TELEPORT_CURTAIN_HEIGHT,
-                    TELEPORT_CURTAIN_RADIUS,
-                ),
-                true,
-            ),
-            (Some(TeleportPhase::Collapse), TeleportVfxKind::Curtain) => {
-                let u = (elapsed / TELEPORT_COLLAPSE_TIME).clamp(0.0, 1.0);
-                let radius = TELEPORT_CURTAIN_RADIUS + (0.01 - TELEPORT_CURTAIN_RADIUS) * u;
-                (
-                    exit_feet,
-                    Vec3::new(radius, TELEPORT_CURTAIN_HEIGHT, radius),
-                    true,
-                )
-            }
-            (Some(TeleportPhase::Collapse), _) => hide,
-            (Some(TeleportPhase::Arrive), TeleportVfxKind::Curtain) => {
-                let descend_start = TELEPORT_ARRIVE_EXPAND;
-                let descend_end = descend_start + TELEPORT_ARRIVE_DESCEND;
-                if elapsed <= descend_start {
-                    let u = (elapsed / TELEPORT_ARRIVE_EXPAND).clamp(0.0, 1.0);
-                    let radius = 0.01 + (TELEPORT_CURTAIN_RADIUS - 0.01) * u;
-                    (
-                        arrive_feet,
-                        Vec3::new(radius, TELEPORT_CURTAIN_HEIGHT, radius),
-                        true,
-                    )
-                } else if elapsed <= descend_end {
-                    let u = ((elapsed - descend_start) / TELEPORT_ARRIVE_DESCEND).clamp(0.0, 1.0);
-                    (
-                        arrive_feet,
-                        Vec3::new(
-                            TELEPORT_CURTAIN_RADIUS,
-                            (TELEPORT_CURTAIN_HEIGHT * (1.0 - u)).max(0.001),
-                            TELEPORT_CURTAIN_RADIUS,
-                        ),
-                        true,
-                    )
-                } else {
-                    hide
-                }
-            }
-            (Some(TeleportPhase::Arrive), TeleportVfxKind::RiseRing) => {
-                let descend_start = TELEPORT_ARRIVE_EXPAND;
-                let descend_end = descend_start + TELEPORT_ARRIVE_DESCEND;
-                if (descend_start..=descend_end).contains(&elapsed) {
-                    let u = ((elapsed - descend_start) / TELEPORT_ARRIVE_DESCEND).clamp(0.0, 1.0);
-                    let height = (1.0 - u) * TELEPORT_CURTAIN_HEIGHT;
-                    (
-                        arrive_feet + Vec3::Y * (0.06 + height),
-                        Vec3::splat(TELEPORT_RING_SCALE),
-                        true,
-                    )
-                } else {
-                    hide
-                }
-            }
-            (Some(TeleportPhase::Arrive), TeleportVfxKind::BaseRing) => {
-                let visible = elapsed >= TELEPORT_ARRIVE_EXPAND + TELEPORT_ARRIVE_DESCEND - 0.05
-                    && elapsed < arrive_total;
-                (
-                    arrive_feet + Vec3::Y * 0.06,
-                    Vec3::splat(TELEPORT_RING_SCALE),
-                    visible,
-                )
-            }
-        };
-        transform.translation = position;
-        transform.scale = scale;
-        *visibility = if visible {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-    }
-}
-
 #[derive(SystemParam)]
 struct TeleportResources<'w> {
     markers: ResMut<'w, MarkerRegistry>,
@@ -2268,8 +2216,6 @@ fn begin_teleport(
     target: Vec3,
     airdrop: bool,
     map: Option<&HeightMap>,
-    commands: &mut Commands,
-    assets: Option<&TeleportAssets>,
 ) {
     state.source_feet = source;
     state.target = Some(target);
@@ -2292,35 +2238,10 @@ fn begin_teleport(
             }
         }
     }
-    if airdrop {
-        return;
-    }
-    if let Some(assets) = assets {
-        for kind in [
-            TeleportVfxKind::BaseRing,
-            TeleportVfxKind::RiseRing,
-            TeleportVfxKind::Curtain,
-        ] {
-            let (mesh, material) = if kind == TeleportVfxKind::Curtain {
-                (assets.curtain_mesh.clone(), assets.curtain_material.clone())
-            } else {
-                (assets.ring_mesh.clone(), assets.ring_material.clone())
-            };
-            commands.spawn((
-                kind,
-                Mesh3d(mesh),
-                MeshMaterial3d(material),
-                Transform::default(),
-                Visibility::Hidden,
-                NotShadowCaster,
-            ));
-        }
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn drive_teleport(
-    mut commands: Commands,
     time: Res<Time>,
     resources: TeleportResources,
     mut anchor: ResMut<ProtagonistAnchor>,
@@ -2328,12 +2249,8 @@ fn drive_teleport(
     mut console: ResMut<LudifexConsole>,
     world: Res<LudifexWorld>,
     subspace: Res<SubspaceState>,
-    assets: Option<Res<TeleportAssets>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut players: Query<(&mut Transform, &LudifexPlayer), Without<TeleportVfxKind>>,
+    mut players: Query<(&mut Transform, &LudifexPlayer)>,
     terrain: Query<&StreamedTerrainChunk>,
-    mut vfx: Query<(&TeleportVfxKind, &mut Transform, &mut Visibility), With<TeleportVfxKind>>,
-    vfx_entities: Query<(Entity, &TeleportVfxKind)>,
 ) {
     let TeleportResources {
         mut markers,
@@ -2386,15 +2303,7 @@ fn drive_teleport(
                         )
                     })
                     .unwrap_or(target);
-                begin_teleport(
-                    &mut state,
-                    source,
-                    target,
-                    true,
-                    world.0.heightmap(),
-                    &mut commands,
-                    assets.as_deref(),
-                );
+                begin_teleport(&mut state, source, target, true, world.0.heightmap());
                 push_console_line(
                     &mut console,
                     "airdrop",
@@ -2453,15 +2362,7 @@ fn drive_teleport(
                     )
                 })
                 .unwrap_or(target);
-            begin_teleport(
-                &mut state,
-                source,
-                target,
-                god,
-                world.0.heightmap(),
-                &mut commands,
-                assets.as_deref(),
-            );
+            begin_teleport(&mut state, source, target, god, world.0.heightmap());
             push_console_line(
                 &mut console,
                 "teleport",
@@ -2497,30 +2398,9 @@ fn drive_teleport(
     }
     anchor.0 = lock_feet;
     let dt = time.delta_secs();
-    let animate_curtain = |materials: &mut Assets<StandardMaterial>,
-                           phase: TeleportPhase,
-                           t: f32| {
-        let Some(assets) = assets.as_deref() else {
-            return;
-        };
-        if let Some(mut material) = materials.get_mut(&assets.curtain_material) {
-            let [r, g, b] = CHARACTER_RING_RGB;
-            if phase == TeleportPhase::Loading {
-                let breath = 0.5 + 0.5 * (std::f32::consts::TAU * t / TELEPORT_BREATH_SECS).sin();
-                let alpha = 0.28 + 0.42 * breath;
-                let brightness = 0.55 + 0.85 * breath;
-                material.base_color =
-                    Color::srgba(r * brightness, g * brightness, b * brightness, alpha);
-            } else {
-                material.base_color = Color::srgba(r, g, b, 0.5);
-            }
-        }
-    };
     match phase {
         TeleportPhase::Exit => {
             state.elapsed += dt;
-            set_teleport_vfx(&mut vfx, state.phase, state.elapsed, source, target);
-            animate_curtain(&mut materials, TeleportPhase::Exit, 0.0);
             if state.elapsed >= TELEPORT_RISE_TIME {
                 state.phase = Some(TeleportPhase::Loading);
                 state.elapsed = 0.0;
@@ -2528,10 +2408,6 @@ fn drive_teleport(
         }
         TeleportPhase::Loading => {
             state.elapsed += dt;
-            if !state.airdrop {
-                set_teleport_vfx(&mut vfx, state.phase, state.elapsed, source, target);
-                animate_curtain(&mut materials, TeleportPhase::Loading, state.elapsed);
-            }
             for key in &state.focus_chunks {
                 focus.chunks.insert(chunk_from_coords(key.0, key.1));
             }
@@ -2576,8 +2452,6 @@ fn drive_teleport(
         }
         TeleportPhase::Collapse => {
             state.elapsed += dt;
-            set_teleport_vfx(&mut vfx, state.phase, state.elapsed, source, target);
-            animate_curtain(&mut materials, TeleportPhase::Collapse, 0.0);
             if state.elapsed >= TELEPORT_COLLAPSE_TIME {
                 if let Some((mut transform, _)) = players.iter_mut().next() {
                     transform.translation = Vec3::new(target.x, target.y + eye_height, target.z);
@@ -2590,17 +2464,12 @@ fn drive_teleport(
         }
         TeleportPhase::Arrive => {
             state.elapsed += dt;
-            set_teleport_vfx(&mut vfx, state.phase, state.elapsed, source, target);
-            animate_curtain(&mut materials, TeleportPhase::Arrive, 0.0);
             let total = TELEPORT_ARRIVE_EXPAND + TELEPORT_ARRIVE_DESCEND + TELEPORT_ARRIVE_FADE;
             if state.elapsed >= total {
                 state.phase = None;
                 state.target = None;
                 state.elapsed = 0.0;
                 state.focus_chunks.clear();
-                for (entity, _) in &vfx_entities {
-                    commands.entity(entity).despawn();
-                }
             }
         }
     }
@@ -3158,7 +3027,7 @@ fn setup_shared_shell(
     });
     let ring_entity = commands
         .spawn((
-            MeshMaterial3d(ring_material),
+            MeshMaterial3d(ring_material.clone()),
             NotShadowCaster,
             Visibility::Hidden,
         ))
@@ -3207,27 +3076,16 @@ fn setup_shared_shell(
         roof,
         foundation,
     });
-    let ring_mesh = meshes.add(Torus::new(TELEPORT_RING_INNER, TELEPORT_RING_OUTER));
-    let curtain_mesh = meshes.add(teleport_curtain_mesh());
-    let [ring_r, ring_g, ring_b] = CHARACTER_RING_RGB;
-    let ring_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(ring_r, ring_g, ring_b),
-        unlit: true,
-        cull_mode: None,
-        ..default()
-    });
-    let curtain_material = materials.add(StandardMaterial {
-        base_color: Color::srgba(ring_r, ring_g, ring_b, 0.5),
-        alpha_mode: bevy::material::AlphaMode::Blend,
-        unlit: true,
-        cull_mode: None,
-        ..default()
-    });
-    commands.insert_resource(TeleportAssets {
-        ring_mesh,
-        curtain_mesh,
-        ring_material,
-        curtain_material,
+    let teleport_line_entity = commands
+        .spawn((
+            MeshMaterial3d(ring_material.clone()),
+            NotShadowCaster,
+            Visibility::Hidden,
+        ))
+        .id();
+    commands.insert_resource(TeleportLineVisual {
+        entity: Some(teleport_line_entity),
+        handle: None,
     });
 }
 
@@ -3843,6 +3701,19 @@ struct WorldStreaming {
 }
 
 type StreamChunk = (i32, i32);
+const STATIC_VEGETATION_INDEX_BASE: usize = 4_000_000_000;
+
+/// One vegetation chunk being generated progressively across frames; each
+/// frame drains instances until the adaptive time budget is exhausted.
+#[derive(Default)]
+struct PendingVegetationChunk {
+    instances: Vec<(usize, VegetationInstance)>,
+    cursor: usize,
+    tree_indices: Vec<usize>,
+    boards: Vec<ludifex_bevy::CanopyBoard>,
+    grass_platforms: Vec<CanopyPlatform>,
+    lods: Vec<(usize, u8, [f32; 2])>,
+}
 
 /// Live chunks spawned by the content streamer. Trees keep their stable
 /// vegetation index inside `TreeCollisions`; cut trees stay cut across
@@ -3853,9 +3724,11 @@ struct WorldStreamState {
     building_revision: u64,
     pending_building_parts: std::collections::VecDeque<PendingBuildingPart>,
     vegetation_chunks: std::collections::BTreeMap<StreamChunk, Vec<usize>>,
-    vegetation_lods: std::collections::BTreeMap<StreamChunk, Vec<(usize, u8)>>,
+    pending_vegetation: std::collections::BTreeMap<StreamChunk, PendingVegetationChunk>,
+    vegetation_lods: std::collections::BTreeMap<StreamChunk, Vec<(usize, u8, [f32; 2])>>,
     character_chunks: std::collections::BTreeMap<StreamChunk, Vec<CollisionCylinder>>,
     canopy_boards: std::collections::BTreeMap<StreamChunk, Vec<ludifex_bevy::CanopyBoard>>,
+    grass_platforms: std::collections::BTreeMap<StreamChunk, Vec<CanopyPlatform>>,
     cut_trees: std::collections::HashSet<usize>,
 }
 
@@ -3866,6 +3739,9 @@ struct WorldStreamSpec {
     center_x: f32,
     center_z: f32,
     seed: u64,
+    directional_share: f32,
+    clearing_radius: f32,
+    clearing_center: [f32; 2],
     low_grove_center: [f32; 2],
     hero_light_scene: Handle<WorldAsset>,
     hero_1k_scene: Handle<WorldAsset>,
@@ -4097,6 +3973,7 @@ fn spawn_building_part_entity(
 #[derive(SystemParam)]
 struct WorldStreamResources<'w, 's> {
     spec: Option<Res<'w, WorldStreamSpec>>,
+    world: Res<'w, LudifexWorld>,
     state: ResMut<'w, WorldStreamState>,
     streaming: Res<'w, WorldStreaming>,
     subspace: Res<'w, SubspaceState>,
@@ -4143,6 +4020,7 @@ fn stream_world_content(
     let mut tree_changed = false;
     let mut cylinders_changed = false;
     let mut boards_changed = false;
+    let mut grass_changed = false;
     let mut building_changed = false;
 
     // 0. Buildings: rebuild on registry change, unload past keep radius.
@@ -4195,7 +4073,21 @@ fn stream_world_content(
         }
         if let Some(tree_indices) = ctx.state.vegetation_chunks.remove(&key) {
             for tree_index in tree_indices {
-                if let Some(entry) = ctx.tree_collisions.entries.get_mut(tree_index) {
+                if let Some(entry) = ctx.tree_collisions.entries.get_mut(&tree_index) {
+                    if entry.alive {
+                        entry.alive = false;
+                    } else {
+                        ctx.state.cut_trees.insert(tree_index);
+                    }
+                    entry.boxes.clear();
+                    entry.platforms.clear();
+                }
+            }
+            tree_changed = true;
+        }
+        if let Some(pending) = ctx.state.pending_vegetation.remove(&key) {
+            for tree_index in pending.tree_indices {
+                if let Some(entry) = ctx.tree_collisions.entries.get_mut(&tree_index) {
                     if entry.alive {
                         entry.alive = false;
                     } else {
@@ -4210,6 +4102,9 @@ fn stream_world_content(
         if ctx.state.canopy_boards.remove(&key).is_some() {
             boards_changed = true;
         }
+        if ctx.state.grass_platforms.remove(&key).is_some() {
+            grass_changed = true;
+        }
     }
     // Refresh canopy LOD when the player moves closer/farther: rebuild the
     // vegetation chunk whose stored trees need a different LOD tier.
@@ -4219,13 +4114,9 @@ fn stream_world_content(
             continue;
         };
         let mut rebuild = false;
-        for (index, current) in &lods {
-            let Some(instance) = spec.vegetation.get(*index) else {
-                rebuild = true;
-                break;
-            };
-            let dx = instance.position[0] - pos.x;
-            let dz = instance.position[2] - pos.y;
+        for (_, current, position) in &lods {
+            let dx = position[0] - pos.x;
+            let dz = position[1] - pos.y;
             if canopy_lod_tier(dx * dx + dz * dz, Some(*current)) != *current {
                 rebuild = true;
                 break;
@@ -4241,7 +4132,21 @@ fn stream_world_content(
         }
         if let Some(tree_indices) = ctx.state.vegetation_chunks.remove(&key) {
             for tree_index in tree_indices {
-                if let Some(entry) = ctx.tree_collisions.entries.get_mut(tree_index) {
+                if let Some(entry) = ctx.tree_collisions.entries.get_mut(&tree_index) {
+                    if entry.alive {
+                        entry.alive = false;
+                    } else {
+                        ctx.state.cut_trees.insert(tree_index);
+                    }
+                    entry.boxes.clear();
+                    entry.platforms.clear();
+                }
+            }
+            tree_changed = true;
+        }
+        if let Some(pending) = ctx.state.pending_vegetation.remove(&key) {
+            for tree_index in pending.tree_indices {
+                if let Some(entry) = ctx.tree_collisions.entries.get_mut(&tree_index) {
                     if entry.alive {
                         entry.alive = false;
                     } else {
@@ -4255,6 +4160,9 @@ fn stream_world_content(
         }
         if ctx.state.canopy_boards.remove(&key).is_some() {
             boards_changed = true;
+        }
+        if ctx.state.grass_platforms.remove(&key).is_some() {
+            grass_changed = true;
         }
         ctx.state.vegetation_lods.remove(&key);
     }
@@ -4373,127 +4281,212 @@ fn stream_world_content(
             vegetation_candidates.insert(*key);
         }
         for &key in &vegetation_candidates {
-            if !terrain_loaded.contains(&key) || ctx.state.vegetation_chunks.contains_key(&key) {
+            if !terrain_loaded.contains(&key)
+                || ctx.state.vegetation_chunks.contains_key(&key)
+                || ctx.state.pending_vegetation.contains_key(&key)
+            {
                 continue;
             }
-            if std::time::Instant::now() >= deadline {
-                break;
+            let mut chunk_instances: Vec<(usize, VegetationInstance)> = Vec::new();
+            if let Some(map) = ctx.world.0.heightmap() {
+                for (index, instance) in map.scatter_vegetation_in_chunk(
+                    chunk_from_coords(key.0, key.1),
+                    spec.directional_share,
+                ) {
+                    let dx = instance.position[0] - spec.clearing_center[0];
+                    let dz = instance.position[2] - spec.clearing_center[1];
+                    if dx * dx + dz * dz <= spec.clearing_radius * spec.clearing_radius {
+                        continue;
+                    }
+                    chunk_instances.push((index, instance));
+                }
             }
-            {
-                let mut tree_indices = Vec::new();
-                let mut boards = Vec::new();
-                let mut chunk_lods: Vec<(usize, u8)> = Vec::new();
-                for (index, instance) in spec.vegetation.iter().enumerate() {
-                    if chunk_key(instance.position[0], instance.position[2], veg.cell) != key {
-                        continue;
-                    }
-                    let is_tree = is_tree_kind(instance.kind);
-                    if is_tree && ctx.state.cut_trees.contains(&index) {
-                        continue;
-                    }
-                    let dx = instance.position[0] - pos.x;
-                    let dz = instance.position[2] - pos.y;
-                    let distance_sq = dx * dx + dz * dz;
-                    let lod_tier = canopy_lod_tier(distance_sq, None);
-                    let lod = match lod_tier {
-                        0 => canopy::CanopyLod::Detailed,
-                        1 => canopy::CanopyLod::Simple,
-                        _ => canopy::CanopyLod::Distant,
+            for (offset, instance) in spec.vegetation.iter().enumerate() {
+                if chunk_key(instance.position[0], instance.position[2], veg.cell) == key {
+                    chunk_instances.push((STATIC_VEGETATION_INDEX_BASE + offset, *instance));
+                }
+            }
+            ctx.state.pending_vegetation.insert(
+                key,
+                PendingVegetationChunk {
+                    instances: chunk_instances,
+                    ..Default::default()
+                },
+            );
+        }
+        let pending_keys: Vec<StreamChunk> = ctx.state.pending_vegetation.keys().copied().collect();
+        'chunks: for key in pending_keys {
+            loop {
+                if std::time::Instant::now() >= deadline {
+                    break 'chunks;
+                }
+                let next = {
+                    let Some(pending) = ctx.state.pending_vegetation.get_mut(&key) else {
+                        break;
                     };
-                    let tree_seed = canopy::seed_for(instance.position, spec.seed);
-                    let gx = instance.position[0] - spec.low_grove_center[0];
-                    let gz = instance.position[2] - spec.low_grove_center[1];
-                    let low_to_ground = instance.kind == VegetationKind::Broadleaf
-                        && gx * gx + gz * gz <= LOW_GROVE_RADIUS * LOW_GROVE_RADIUS;
-                    let layout = match lod {
-                        canopy::CanopyLod::Detailed => canopy::generate_layout_profiled_mode(
-                            tree_seed,
-                            instance.kind,
-                            instance.scale,
-                            low_to_ground,
-                            instance.defense,
-                        ),
-                        canopy::CanopyLod::Simple => canopy::generate_simple_layout_profiled_mode(
-                            tree_seed,
-                            instance.kind,
-                            instance.scale,
-                            low_to_ground,
-                            instance.defense,
-                        ),
-                        canopy::CanopyLod::Distant => canopy::generate_lod_layout_profiled_mode(
-                            tree_seed,
-                            instance.kind,
-                            instance.scale,
-                            canopy::CanopyLod::Distant,
-                            low_to_ground,
-                            instance.defense,
-                        ),
-                    };
-                    let origin = Vec3::new(
-                        instance.position[0],
-                        instance.position[1] + 0.02,
-                        instance.position[2],
-                    );
-                    let tree_index = is_tree.then_some(index);
-                    if let Some(tree_index) = tree_index {
-                        let base_radius = match instance.kind {
-                            VegetationKind::Willow => 0.115f32,
-                            VegetationKind::Broadleaf => 0.13,
-                            VegetationKind::Conifer => 0.10,
-                            _ => 0.12,
-                        };
-                        let platforms = if lod == canopy::CanopyLod::Detailed {
-                            let chunk_boards = layout.boards(origin);
-                            boards.extend(chunk_boards);
-                            layout.platforms(origin)
-                        } else {
-                            Vec::new()
-                        };
-                        let solid_blocks = if lod == canopy::CanopyLod::Detailed {
-                            layout.solid_boxes(origin)
-                        } else {
-                            Vec::new()
-                        };
-                        let trunk_top = layout.trunk_top;
-                        let trunk_width = (base_radius * 2.0 * instance.scale).max(0.16);
-                        let trunk_box = CollisionBox {
-                            center: [instance.position[0], instance.position[2]],
-                            half: [trunk_width * 0.5, trunk_width * 0.5],
-                            rotation: 0.0,
-                            bottom: instance.position[1],
-                            top: origin.y + trunk_top,
-                        };
-                        if let Some(entry) = ctx.tree_collisions.entries.get_mut(tree_index) {
-                            *entry = tree_lifecycle::TreeCollisionEntry {
-                                trunk: trunk_box,
-                                boxes: solid_blocks,
-                                platforms,
-                                alive: true,
-                            };
+                    if pending.cursor >= pending.instances.len() {
+                        None
+                    } else {
+                        let item = pending.instances[pending.cursor];
+                        pending.cursor += 1;
+                        Some(item)
+                    }
+                };
+                let Some((index, instance)) = next else {
+                    if let Some(pending) = ctx.state.pending_vegetation.remove(&key) {
+                        if !pending.boards.is_empty() {
+                            ctx.state.canopy_boards.insert(key, pending.boards);
+                            boards_changed = true;
                         }
-                        chunk_lods.push((tree_index, lod_tier));
-                        tree_indices.push(tree_index);
-                        tree_changed = true;
+                        if !pending.grass_platforms.is_empty() {
+                            ctx.state
+                                .grass_platforms
+                                .insert(key, pending.grass_platforms);
+                            grass_changed = true;
+                        } else {
+                            ctx.state.grass_platforms.insert(key, Vec::new());
+                        }
+                        ctx.state
+                            .vegetation_chunks
+                            .insert(key, pending.tree_indices);
+                        ctx.state.vegetation_lods.insert(key, pending.lods);
                     }
-                    spawn_streamed_vegetation(
-                        &mut commands,
-                        &mut ctx.meshes,
-                        spec,
-                        &ctx.canopy_materials,
-                        *ctx.season,
-                        *ctx.weather,
-                        instance,
-                        layout,
+                    break;
+                };
+                let is_tree = is_tree_kind(instance.kind);
+                if is_tree && ctx.state.cut_trees.contains(&index) {
+                    continue;
+                }
+                let mut grass_platform: Option<CanopyPlatform> = None;
+                if matches!(
+                    instance.kind,
+                    VegetationKind::GrassTuft | VegetationKind::TallGrass
+                ) {
+                    let cluster_seed =
+                        canopy::seed_for(instance.position, spec.seed ^ 0x6772_6173_7300);
+                    let cluster = if instance.kind == VegetationKind::TallGrass {
+                        grass::GrassCluster::generate_tall(cluster_seed)
+                    } else {
+                        grass::GrassCluster::generate(cluster_seed)
+                    };
+                    let origin_y = instance.position[1] + 0.02;
+                    let [half_x, half_z] = cluster.top_half_extents();
+                    grass_platform = Some(CanopyPlatform {
+                        center: [instance.position[0], instance.position[2]],
+                        half: [half_x * instance.scale, half_z * instance.scale],
+                        top: origin_y + cluster.max_height() * instance.scale,
+                        thickness: 0.04,
+                    });
+                }
+                let dx = instance.position[0] - pos.x;
+                let dz = instance.position[2] - pos.y;
+                let distance_sq = dx * dx + dz * dz;
+                let lod_tier = canopy_lod_tier(distance_sq, None);
+                let lod = match lod_tier {
+                    0 => canopy::CanopyLod::Detailed,
+                    1 => canopy::CanopyLod::Simple,
+                    _ => canopy::CanopyLod::Distant,
+                };
+                let tree_seed = canopy::seed_for(instance.position, spec.seed);
+                let gx = instance.position[0] - spec.low_grove_center[0];
+                let gz = instance.position[2] - spec.low_grove_center[1];
+                let low_to_ground = instance.kind == VegetationKind::Broadleaf
+                    && gx * gx + gz * gz <= LOW_GROVE_RADIUS * LOW_GROVE_RADIUS;
+                let layout = match lod {
+                    canopy::CanopyLod::Detailed => canopy::generate_layout_profiled_mode(
+                        tree_seed,
+                        instance.kind,
+                        instance.scale,
+                        low_to_ground,
+                        instance.defense,
+                    ),
+                    canopy::CanopyLod::Simple => canopy::generate_simple_layout_profiled_mode(
+                        tree_seed,
+                        instance.kind,
+                        instance.scale,
+                        low_to_ground,
+                        instance.defense,
+                    ),
+                    canopy::CanopyLod::Distant => canopy::generate_lod_layout_profiled_mode(
+                        tree_seed,
+                        instance.kind,
+                        instance.scale,
+                        canopy::CanopyLod::Distant,
+                        low_to_ground,
+                        instance.defense,
+                    ),
+                };
+                let origin = Vec3::new(
+                    instance.position[0],
+                    instance.position[1] + 0.02,
+                    instance.position[2],
+                );
+                let tree_index = is_tree.then_some(index);
+                if let Some(tree_index) = tree_index {
+                    let base_radius = match instance.kind {
+                        VegetationKind::Willow => 0.115f32,
+                        VegetationKind::Broadleaf => 0.13,
+                        VegetationKind::Conifer => 0.10,
+                        _ => 0.12,
+                    };
+                    let mut chunk_boards = Vec::new();
+                    let platforms = if lod == canopy::CanopyLod::Detailed {
+                        chunk_boards = layout.boards(origin);
+                        layout.platforms(origin)
+                    } else {
+                        Vec::new()
+                    };
+                    let solid_blocks = if lod == canopy::CanopyLod::Detailed {
+                        layout.solid_boxes(origin)
+                    } else {
+                        Vec::new()
+                    };
+                    let trunk_top = layout.trunk_top;
+                    let trunk_width = (base_radius * 2.0 * instance.scale).max(0.16);
+                    let trunk_box = CollisionBox {
+                        center: [instance.position[0], instance.position[2]],
+                        half: [trunk_width * 0.5, trunk_width * 0.5],
+                        rotation: 0.0,
+                        bottom: instance.position[1],
+                        top: origin.y + trunk_top,
+                    };
+                    ctx.tree_collisions.entries.insert(
                         tree_index,
-                        key,
+                        tree_lifecycle::TreeCollisionEntry {
+                            trunk: trunk_box,
+                            boxes: solid_blocks,
+                            platforms,
+                            alive: true,
+                        },
                     );
+                    tree_changed = true;
+                    if let Some(pending) = ctx.state.pending_vegetation.get_mut(&key) {
+                        pending.boards.extend(chunk_boards);
+                        pending.lods.push((
+                            tree_index,
+                            lod_tier,
+                            [instance.position[0], instance.position[2]],
+                        ));
+                        pending.tree_indices.push(tree_index);
+                    }
                 }
-                ctx.state.vegetation_chunks.insert(key, tree_indices);
-                ctx.state.vegetation_lods.insert(key, chunk_lods);
-                if !boards.is_empty() {
-                    ctx.state.canopy_boards.insert(key, boards);
-                    boards_changed = true;
+                if let (Some(platform), Some(pending)) =
+                    (grass_platform, ctx.state.pending_vegetation.get_mut(&key))
+                {
+                    pending.grass_platforms.push(platform);
                 }
+                spawn_streamed_vegetation(
+                    &mut commands,
+                    &mut ctx.meshes,
+                    spec,
+                    &ctx.canopy_materials,
+                    *ctx.season,
+                    *ctx.weather,
+                    &instance,
+                    layout,
+                    tree_index,
+                    key,
+                );
             }
         }
     }
@@ -4592,6 +4585,14 @@ fn stream_world_content(
     }
     if tree_changed {
         ctx.tree_collisions.apply(&mut ctx.obstacles);
+    }
+    if grass_changed {
+        ctx.obstacles.grass_platforms = ctx
+            .state
+            .grass_platforms
+            .values()
+            .flat_map(|platforms| platforms.iter().copied())
+            .collect();
     }
     if boards_changed {
         ctx.obstacles.canopy_boards = spec.base_canopy_boards.clone();

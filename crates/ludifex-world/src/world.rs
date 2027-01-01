@@ -388,6 +388,23 @@ impl World {
         self.heightmap = Some(map);
     }
 
+    /// Drops dirty marks for heightmap-covered chunks without voxel content;
+    /// streamed terrain meshes/colliders are rebuilt by the async terrain path.
+    pub fn discard_heightmap_dirty_chunks(&mut self) {
+        let Some(map) = self.heightmap.as_ref() else {
+            return;
+        };
+        let remove: Vec<ChunkId> = self
+            .dirty
+            .iter()
+            .copied()
+            .filter(|chunk| map.contains_chunk(*chunk) && !self.voxels.contains_key(chunk))
+            .collect();
+        for chunk in remove {
+            self.dirty.remove(&chunk);
+        }
+    }
+
     pub fn heightmap(&self) -> Option<&HeightMap> {
         self.heightmap.as_ref()
     }

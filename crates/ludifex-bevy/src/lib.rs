@@ -50,8 +50,8 @@ use ludifex_op::{NodeId, Op, SubtreeHash};
 use ludifex_world::{
     CHUNK_SIZE, ChunkId, ColliderSink, Command, CommandOutcome, Envelope, HeightMap,
     ReferenceStrength, Region, SculptMode, TargetId, TerrainGenerator, TerrainMesh,
-    Transform as LudifexTransform, TreeId, VoxelChunk, World, apply, apply_from, chunk_of_point,
-    chunk_origin, hlod_proxy_mesh, visible_chunks,
+    Transform as LudifexTransform, TreeId, VoxelChunk, World, apply, apply_from, chunk_from_coords,
+    chunk_of_point, chunk_origin, hlod_proxy_mesh, visible_chunks,
 };
 
 /// A tree of the ludifex world attached to this entity.
@@ -2738,8 +2738,31 @@ fn sync_heightmap_streaming(
         }
         current_version.insert(finished_chunk);
     }
-    let mut wanted: Vec<(f32, ChunkId)> = map
-        .chunk_ids()
+    // Only inspect chunks around the focus (plus explicit streaming focus
+    // chunks); scanning every chunk of a 2 km map every frame is wasteful.
+    let candidates: Vec<ChunkId> = if let Some(focus) = focus {
+        let cx = (focus.x / 16.0).floor() as i32;
+        let cz = (focus.y / 16.0).floor() as i32;
+        let reach = (streaming.load_radius / 16.0).ceil() as i32 + 1;
+        let mut list = Vec::new();
+        for dz in -reach..=reach {
+            for dx in -reach..=reach {
+                let chunk = chunk_from_coords(cx + dx, cz + dz);
+                if map.contains_chunk(chunk) {
+                    list.push(chunk);
+                }
+            }
+        }
+        for chunk in &streaming_focus.chunks {
+            if map.contains_chunk(*chunk) {
+                list.push(*chunk);
+            }
+        }
+        list
+    } else {
+        map.chunk_ids()
+    };
+    let mut wanted: Vec<(f32, ChunkId)> = candidates
         .into_iter()
         .filter(|chunk| !current_version.contains(chunk) && !pending.contains_key(chunk))
         .filter(|chunk| {
@@ -2749,6 +2772,7 @@ fn sync_heightmap_streaming(
         .map(|chunk| (chunk_distance(chunk), chunk))
         .collect();
     wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    wanted.dedup_by_key(|(_, chunk)| *chunk);
     let max_pending = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
@@ -2778,14 +2802,22 @@ fn sync_heightmap_colliders(
     visibility: Res<ChunkVisibility>,
     chunks: Query<(Entity, &LudifexChunk)>,
 ) {
+    world.0.discard_heightmap_dirty_chunks();
     let dirty = world.0.dirty_chunks();
     let meshes: BTreeMap<ChunkId, KernelMesh> = {
         let Some(map) = world.0.heightmap() else {
             return;
         };
+        // Only build meshes for visible dirty chunks. On the 2 km map the
+        // heightmap covers ~16k chunks and set_heightmap marks them all dirty;
+        // meshing invisible chunks every frame stalls the whole app.
         dirty
             .iter()
-            .filter(|chunk| map.contains_chunk(**chunk) && world.0.chunk_voxels(**chunk).is_none())
+            .filter(|chunk| {
+                visibility.is_visible(**chunk)
+                    && map.contains_chunk(**chunk)
+                    && world.0.chunk_voxels(**chunk).is_none()
+            })
             .filter_map(|chunk| {
                 map.chunk_mesh(*chunk)
                     .map(|mesh| (*chunk, mesh.to_kernel_mesh()))
