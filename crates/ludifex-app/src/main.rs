@@ -1135,10 +1135,14 @@ fn sync_teleport_lines(
         return;
     };
     let surface_entity = visual.surface_entity;
+    let glow_entity = visual.glow_entity;
     let hide = |commands: &mut Commands| {
         commands.entity(entity).insert(Visibility::Hidden);
         if let Some(surface) = surface_entity {
             commands.entity(surface).insert(Visibility::Hidden);
+        }
+        if let Some(glow) = glow_entity {
+            commands.entity(glow).insert(Visibility::Hidden);
         }
     };
     let Some(phase) = teleport.phase else {
@@ -1165,7 +1169,8 @@ fn sync_teleport_lines(
     let floor = feet.y + 0.06;
     let full_top = floor + TELEPORT_CURTAIN_HEIGHT;
     let mid = floor + TELEPORT_CURTAIN_HEIGHT * 0.5;
-    let (radius_factor, bottom_y, top_y, show_base, show_rise, brightness, show_surface) =
+    let point_half = 0.015;
+    let (radius_factor, bottom_y, top_y, show_base, show_rise, brightness, show_surface, glow) =
         match phase {
             TeleportPhase::Exit => {
                 let u = (elapsed / TELEPORT_RISE_TIME).clamp(0.0, 1.0);
@@ -1177,12 +1182,22 @@ fn sync_teleport_lines(
                     u > 0.01,
                     1.0,
                     true,
+                    0.0,
                 )
             }
             TeleportPhase::Loading => {
                 let breath =
                     0.5 + 0.5 * (std::f32::consts::TAU * elapsed / TELEPORT_BREATH_SECS).sin();
-                (1.0, None, full_top, true, true, 0.55 + 0.85 * breath, true)
+                (
+                    1.0,
+                    None,
+                    full_top,
+                    true,
+                    true,
+                    0.55 + 0.85 * breath,
+                    true,
+                    0.0,
+                )
             }
             TeleportPhase::Collapse => {
                 let line_end = TELEPORT_COLLAPSE_LINE_TIME;
@@ -1198,23 +1213,35 @@ fn sync_teleport_lines(
                         false,
                         1.0,
                         true,
+                        u,
                     )
                 } else if elapsed < line_hold_end {
-                    (0.015, Some(floor), full_top, false, false, 1.0, false)
+                    (0.015, Some(floor), full_top, false, false, 1.0, false, 1.0)
                 } else if elapsed < point_end {
                     let u =
                         ((elapsed - line_hold_end) / TELEPORT_COLLAPSE_POINT_TIME).clamp(0.0, 1.0);
+                    let half = (TELEPORT_CURTAIN_HEIGHT * 0.5 * (1.0 - u)).max(point_half);
                     (
                         0.015,
-                        Some(floor + TELEPORT_CURTAIN_HEIGHT * 0.5 * u),
-                        floor + TELEPORT_CURTAIN_HEIGHT * (1.0 - 0.5 * u),
+                        Some(mid - half),
+                        mid + half,
                         false,
                         false,
                         1.0,
                         false,
+                        1.0 + u,
                     )
                 } else {
-                    (0.015, Some(mid), mid, false, false, 1.0, false)
+                    (
+                        0.015,
+                        Some(mid - point_half),
+                        mid + point_half,
+                        false,
+                        false,
+                        1.0,
+                        false,
+                        2.0,
+                    )
                 }
             }
             TeleportPhase::Arrive => {
@@ -1227,17 +1254,19 @@ fn sync_teleport_lines(
                 let total = descend_hold_end + TELEPORT_ARRIVE_FADE;
                 if elapsed < point_end {
                     let u = (elapsed / TELEPORT_ARRIVE_POINT).clamp(0.0, 1.0);
+                    let half = (TELEPORT_CURTAIN_HEIGHT * 0.5 * u).max(point_half);
                     (
                         0.015,
-                        Some(mid - TELEPORT_CURTAIN_HEIGHT * 0.5 * u),
-                        mid + TELEPORT_CURTAIN_HEIGHT * 0.5 * u,
+                        Some(mid - half),
+                        mid + half,
                         false,
                         false,
                         1.0,
                         false,
+                        2.0 - u,
                     )
                 } else if elapsed < point_hold_end {
-                    (0.015, Some(floor), full_top, false, false, 1.0, false)
+                    (0.015, Some(floor), full_top, false, false, 1.0, false, 1.0)
                 } else if elapsed < expand_end {
                     let u = ((elapsed - point_hold_end) / TELEPORT_ARRIVE_EXPAND).clamp(0.0, 1.0);
                     (
@@ -1248,9 +1277,10 @@ fn sync_teleport_lines(
                         false,
                         1.0,
                         true,
+                        1.0 - u,
                     )
                 } else if elapsed < expand_hold_end {
-                    (1.0, None, full_top, false, false, 1.0, true)
+                    (1.0, None, full_top, false, false, 1.0, true, 0.0)
                 } else if elapsed < descend_end {
                     let u = ((elapsed - expand_hold_end) / TELEPORT_ARRIVE_DESCEND).clamp(0.0, 1.0);
                     let base = elapsed >= descend_end - 0.05;
@@ -1262,12 +1292,13 @@ fn sync_teleport_lines(
                         true,
                         1.0,
                         true,
+                        0.0,
                     )
                 } else if elapsed < descend_hold_end {
-                    (1.0, None, floor, true, false, 1.0, false)
+                    (1.0, None, floor, true, false, 1.0, false, 0.0)
                 } else if elapsed < total {
                     let u = ((elapsed - descend_hold_end) / TELEPORT_ARRIVE_FADE).clamp(0.0, 1.0);
-                    (1.0, None, floor, true, false, 1.0 - u, false)
+                    (1.0, None, floor, true, false, 1.0 - u, false, 0.0)
                 } else {
                     hide(&mut commands);
                     return;
@@ -1389,6 +1420,60 @@ fn sync_teleport_lines(
         }
     } else if let Some(surface_entity) = surface_entity {
         commands.entity(surface_entity).insert(Visibility::Hidden);
+    }
+    let glow_mesh = if glow > 0.001 {
+        if show_surface && curtain_height > 0.005 {
+            Some(teleport_curtain_surface_mesh(
+                map,
+                feet,
+                radius * 1.03,
+                bottom_y,
+                top_y,
+                segments_per_ring,
+            ))
+        } else if !segments.is_empty() {
+            Some(screen_lines::screen_line_mesh(
+                &segments,
+                eye,
+                target_height,
+                fov_y,
+                1.0 + 3.0 * glow,
+                Color::srgb(r, g, b),
+                clock,
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let (Some(glow_entity), Some(material_handle)) = (glow_entity, visual.glow_material.clone())
+    {
+        if let Some(glow_mesh) = glow_mesh {
+            if let Some(mut material) = materials.get_mut(&material_handle) {
+                material.base_color = Color::srgba(r, g, b, (0.16 * glow).clamp(0.0, 0.5));
+            }
+            let needs_new = visual
+                .glow_handle
+                .as_ref()
+                .is_none_or(|handle| !meshes.contains(handle));
+            if needs_new {
+                let handle = meshes.add(glow_mesh);
+                visual.glow_handle = Some(handle.clone());
+                commands
+                    .entity(glow_entity)
+                    .insert((Mesh3d(handle), Visibility::Inherited));
+            } else if let Some(handle) = visual.glow_handle.clone() {
+                if let Some(mut existing) = meshes.get_mut(&handle) {
+                    *existing = glow_mesh;
+                }
+                commands
+                    .entity(glow_entity)
+                    .insert((Mesh3d(handle), Visibility::Inherited));
+            }
+        } else {
+            commands.entity(glow_entity).insert(Visibility::Hidden);
+        }
     }
 }
 
@@ -2157,6 +2242,9 @@ struct TeleportLineVisual {
     surface_entity: Option<Entity>,
     surface_material: Option<Handle<StandardMaterial>>,
     surface_handle: Option<Handle<BevyMesh>>,
+    glow_entity: Option<Entity>,
+    glow_material: Option<Handle<StandardMaterial>>,
+    glow_handle: Option<Handle<BevyMesh>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3280,12 +3368,34 @@ fn setup_shared_shell(
             Visibility::Hidden,
         ))
         .id();
+    let teleport_glow_material = materials.add(StandardMaterial {
+        base_color: Color::srgba(
+            CHARACTER_RING_RGB[0],
+            CHARACTER_RING_RGB[1],
+            CHARACTER_RING_RGB[2],
+            0.0,
+        ),
+        alpha_mode: bevy::material::AlphaMode::Add,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    let teleport_glow_entity = commands
+        .spawn((
+            MeshMaterial3d(teleport_glow_material.clone()),
+            NotShadowCaster,
+            Visibility::Hidden,
+        ))
+        .id();
     commands.insert_resource(TeleportLineVisual {
         entity: Some(teleport_line_entity),
         handle: None,
         surface_entity: Some(teleport_surface_entity),
         surface_material: Some(teleport_surface_material),
         surface_handle: None,
+        glow_entity: Some(teleport_glow_entity),
+        glow_material: Some(teleport_glow_material),
+        glow_handle: None,
     });
 }
 
