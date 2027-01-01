@@ -1549,6 +1549,21 @@ fn flatten_clearing(map: &mut HeightMap, center: [f32; 2], radius: f32) {
             map.heights[index] = flat + (map.heights[index] - flat) * blend;
         }
     }
+    // The chunk mesh emits a flat water quad per river cell at the carved
+    // surface level; levelling the ground leaves those levels detached from
+    // the terrain (floating blue sheets above the levelled camp), so drop the
+    // river surface on every cell the flatten touches.
+    for j in 0..map.cells {
+        for i in 0..map.cells {
+            let x = (i as f32 + 0.5) * map.cell_size;
+            let z = (j as f32 + 0.5) * map.cell_size;
+            let dx = x - center[0];
+            let dz = z - center[1];
+            if (dx * dx + dz * dz).sqrt() <= radius + map.cell_size {
+                map.river[j * map.cells + i] = f32::NAN;
+            }
+        }
+    }
     map.version += 1;
 }
 
@@ -4995,6 +5010,42 @@ mod tests {
             [12.0, 8.0, 34.0]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flatten_clearing_drops_river_water_inside_the_clearing() {
+        let mut map = HeightMap::dev(7);
+        let center = [map.extent() * 0.5, map.extent() * 0.5];
+        let radius = 18.0f32;
+        let cells = map.cells;
+        let cell_size = map.cell_size;
+        let distance = |index: usize| {
+            let i = index % cells;
+            let j = index / cells;
+            let x = (i as f32 + 0.5) * cell_size - center[0];
+            let z = (j as f32 + 0.5) * cell_size - center[1];
+            (x * x + z * z).sqrt()
+        };
+        let before = map
+            .river
+            .iter()
+            .enumerate()
+            .filter(|(index, level)| level.is_finite() && distance(*index) <= radius)
+            .count();
+        assert!(before > 0, "fixture must have river cells in the clearing");
+        flatten_clearing(&mut map, center, radius);
+        for (index, level) in map.river.iter().enumerate() {
+            if distance(index) <= radius {
+                assert!(
+                    level.is_nan(),
+                    "river cell {index} survived the clearing and would float a water quad"
+                );
+            }
+        }
+        assert!(
+            map.river.iter().any(|level| level.is_finite()),
+            "water outside the clearing must stay"
+        );
     }
 
     #[test]
