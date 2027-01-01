@@ -3844,6 +3844,8 @@ dependencies = [
  "ludifex-kernel",
  "ludifex-logic",
  "ludifex-world",
+ "postcard",
+ "serde",
  "winit",
 ]
 
