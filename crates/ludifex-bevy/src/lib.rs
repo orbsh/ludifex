@@ -609,6 +609,8 @@ pub struct LudifexObstacles {
     pub built_boxes: Vec<CollisionBox>,
     /// Static full-collision boxes: square tree trunks extending into canopies.
     pub static_boxes: Vec<CollisionBox>,
+    /// Streamed building wall boxes loaded around the player.
+    pub building_boxes: Vec<CollisionBox>,
     pub canopy_platforms: Vec<CanopyPlatform>,
     /// Top-collidable grass pillar clusters (horizontal pass-through below top).
     pub grass_platforms: Vec<CanopyPlatform>,
@@ -707,7 +709,12 @@ impl LudifexObstacles {
                     p = closest + normal * min_distance;
                 }
             }
-            for box_collider in self.built_boxes.iter().chain(self.static_boxes.iter()) {
+            for box_collider in self
+                .built_boxes
+                .iter()
+                .chain(self.static_boxes.iter())
+                .chain(self.building_boxes.iter())
+            {
                 if feet_y >= box_collider.top || feet_y + body_height <= box_collider.bottom {
                     continue;
                 }
@@ -2635,6 +2642,7 @@ fn sync_heightmap_streaming(
             material
         }
     };
+    let mut new_chunk_budget = 2usize;
     for chunk in map.chunk_ids() {
         let current = existing
             .iter()
@@ -2649,6 +2657,12 @@ fn sync_heightmap_streaming(
             && streamed.version == version
         {
             continue;
+        }
+        if current.is_none() {
+            if new_chunk_budget == 0 {
+                continue;
+            }
+            new_chunk_budget -= 1;
         }
         let Some(mesh) = map.chunk_mesh(chunk) else {
             continue;

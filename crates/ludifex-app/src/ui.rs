@@ -140,6 +140,7 @@ fn handle_ui_keys(
     anchor: Res<crate::ProtagonistAnchor>,
     mut subspace: ResMut<crate::SubspaceState>,
     mut fog: ResMut<crate::FogState>,
+    mut buildings: ResMut<crate::BuildingRegistry>,
 ) {
     for event in keyboard.read() {
         if event.state != ButtonState::Pressed {
@@ -167,6 +168,9 @@ fn handle_ui_keys(
                         continue;
                     }
                     if crate::handle_fog_command(&line, &mut fog, &mut console) {
+                        continue;
+                    }
+                    if crate::handle_building_command(&line, &mut buildings, &mut console) {
                         continue;
                     }
                     let mut ctx = ConsoleContext {

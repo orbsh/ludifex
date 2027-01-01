@@ -153,6 +153,120 @@ impl SceneId {
     }
 }
 
+/// A persisted, streamed building. Only placement and dimensions are stored;
+/// walls/roof geometry and collision boxes are generated when its chunk loads.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct BuildingPlacement {
+    id: u32,
+    position: [f32; 3],
+    yaw: f32,
+    width: f32,
+    depth: f32,
+    height: f32,
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct BuildingRegistry {
+    buildings: Vec<BuildingPlacement>,
+    next_id: u32,
+    pending_add: Option<[f32; 3]>,
+    revision: u64,
+}
+
+impl BuildingRegistry {
+    fn from_world_snapshot(snapshot: Option<&SceneSnapshot>, map: &HeightMap) -> Self {
+        let buildings = snapshot
+            .map(|snapshot| snapshot.buildings.clone())
+            .filter(|buildings| !buildings.is_empty())
+            .unwrap_or_else(|| default_world_buildings(map));
+        let next_id = buildings.iter().map(|b| b.id + 1).max().unwrap_or(1);
+        Self {
+            buildings,
+            next_id,
+            pending_add: None,
+            revision: 0,
+        }
+    }
+}
+
+#[derive(Resource)]
+struct BuildingAssets {
+    cube: Handle<BevyMesh>,
+    wall: Handle<StandardMaterial>,
+    roof: Handle<StandardMaterial>,
+    foundation: Handle<StandardMaterial>,
+}
+
+fn default_world_buildings(map: &HeightMap) -> Vec<BuildingPlacement> {
+    let c = map.extent() * 0.5;
+    let specs: [(f32, f32, f32, f32, f32, f32); 6] = [
+        (24.0, -18.0, 0.25, 8.0, 6.0, 4.2),
+        (-42.0, 30.0, -0.8, 10.0, 7.0, 4.8),
+        (0.0, 46.0, 1.35, 7.0, 6.0, 3.8),
+        (-68.0, -52.0, 2.1, 9.0, 6.0, 4.5),
+        (86.0, 72.0, 0.0, 12.0, 8.0, 5.2),
+        (-120.0, 96.0, 1.0, 10.0, 7.0, 4.6),
+    ];
+    specs
+        .iter()
+        .enumerate()
+        .map(|(index, (dx, dz, yaw, width, depth, height))| {
+            let x = c + dx;
+            let z = c + dz;
+            BuildingPlacement {
+                id: index as u32 + 1,
+                position: [x, map.height_at(x, z), z],
+                yaw: *yaw,
+                width: *width,
+                depth: *depth,
+                height: *height,
+            }
+        })
+        .collect()
+}
+
+fn building_wall_boxes(building: &BuildingPlacement) -> Vec<CollisionBox> {
+    let thickness = 0.35;
+    let door = 1.6f32.min(building.width * 0.45);
+    let (sin, cos) = building.yaw.sin_cos();
+    let base_y = building.position[1] + 0.25;
+    let top_y = base_y + building.height;
+    let mut boxes = Vec::new();
+    let mut push = |lx: f32, lz: f32, half_x: f32, half_z: f32| {
+        let cx = building.position[0] + lx * cos - lz * sin;
+        let cz = building.position[2] + lx * sin + lz * cos;
+        boxes.push(CollisionBox {
+            center: [cx, cz],
+            half: [half_x, half_z],
+            rotation: building.yaw,
+            bottom: base_y,
+            top: top_y,
+        });
+    };
+    let half_w = building.width * 0.5;
+    let half_d = building.depth * 0.5;
+    push(-half_w + thickness * 0.5, 0.0, thickness * 0.5, half_d);
+    push(half_w - thickness * 0.5, 0.0, thickness * 0.5, half_d);
+    push(0.0, -half_d + thickness * 0.5, half_w, thickness * 0.5);
+    let segment_half = (building.width - door).max(0.0) * 0.25;
+    if segment_half > 0.05 {
+        let offset = door * 0.5 + segment_half;
+        push(
+            -offset,
+            half_d - thickness * 0.5,
+            segment_half,
+            thickness * 0.5,
+        );
+        push(
+            offset,
+            half_d - thickness * 0.5,
+            segment_half,
+            thickness * 0.5,
+        );
+    }
+    boxes
+}
+
 /// Serializable per-scene snapshot. Scenes are stored in separate files under
 /// the scene store root so the main world and subspaces never share storage.
 #[derive(Clone, Serialize, Deserialize)]
@@ -165,6 +279,8 @@ struct SceneSnapshot {
     player_pitch: f32,
     player_speed: f32,
     anchor: [f32; 3],
+    #[serde(default)]
+    buildings: Vec<BuildingPlacement>,
 }
 
 #[derive(Resource, Clone)]
@@ -220,6 +336,7 @@ fn capture_scene_snapshot(
     player: &LudifexPlayer,
     anchor: Vec3,
     world_seed: u64,
+    buildings: &[BuildingPlacement],
 ) -> SceneSnapshot {
     SceneSnapshot {
         version: 1,
@@ -230,6 +347,7 @@ fn capture_scene_snapshot(
         player_pitch: player.pitch,
         player_speed: player.speed,
         anchor: anchor.to_array(),
+        buildings: buildings.to_vec(),
     }
 }
 
@@ -294,6 +412,7 @@ fn main() {
             (
                 apply_season_ground,
                 drive_subspace,
+                drive_buildings,
                 drive_fog,
                 stream_world_content,
                 sync_fog_tiles,
@@ -368,6 +487,7 @@ fn setup_scene(
             &mut visibility,
             &storage,
         );
+        commands.insert_resource(BuildingRegistry::default());
         return;
     }
     // Heightfield showcase map is 8x8 chunks; cover the whole map so far
@@ -381,6 +501,8 @@ fn setup_scene(
         .unwrap_or_else(|| HeightMap::large(seed.0));
     let center_x = map.extent() * 0.5;
     let center_z = map.extent() * 0.5;
+    let building_registry = BuildingRegistry::from_world_snapshot(saved_snapshot.as_ref(), &map);
+    commands.insert_resource(building_registry);
     let clearing_radius = 18.0f32;
     let fence_radius = 10.0f32;
     let mut map = map;
@@ -1525,6 +1647,122 @@ struct FogTile {
     chunk: StreamChunk,
 }
 
+pub(crate) fn handle_building_command(
+    line: &str,
+    registry: &mut BuildingRegistry,
+    console: &mut LudifexConsole,
+) -> bool {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if !matches!(parts.first().copied(), Some("building" | "buildings")) {
+        return false;
+    }
+    let reply = match parts.get(1).copied() {
+        Some("add") => {
+            let width = parts
+                .get(2)
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(8.0)
+                .clamp(2.0, 40.0);
+            let depth = parts
+                .get(3)
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(6.0)
+                .clamp(2.0, 40.0);
+            let height = parts
+                .get(4)
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(4.2)
+                .clamp(2.0, 20.0);
+            if registry.pending_add.is_some() {
+                "building add already pending".to_string()
+            } else {
+                registry.pending_add = Some([width, depth, height]);
+                format!("building add queued: {width:.1} x {depth:.1} x {height:.1}")
+            }
+        }
+        Some("list") => {
+            let list: Vec<String> = registry
+                .buildings
+                .iter()
+                .map(|b| {
+                    format!(
+                        "#{} @({:.1},{:.1}) {:.1}x{:.1}x{:.1}",
+                        b.id, b.position[0], b.position[2], b.width, b.depth, b.height
+                    )
+                })
+                .collect();
+            if list.is_empty() {
+                "no buildings".to_string()
+            } else {
+                list.join(" | ")
+            }
+        }
+        Some("remove") => {
+            if let Some(id) = parts.get(2).and_then(|v| v.parse::<u32>().ok()) {
+                let before = registry.buildings.len();
+                registry.buildings.retain(|b| b.id != id);
+                if registry.buildings.len() != before {
+                    registry.revision = registry.revision.wrapping_add(1);
+                    format!("removed building #{id}")
+                } else {
+                    format!("building #{id} not found")
+                }
+            } else {
+                "usage: building remove <id>".to_string()
+            }
+        }
+        _ => "usage: building add [width depth height] | building list | building remove <id>"
+            .to_string(),
+    };
+    push_console_line(console, line, &reply);
+    true
+}
+
+fn drive_buildings(
+    mut registry: ResMut<BuildingRegistry>,
+    world: Res<LudifexWorld>,
+    players: Query<(&Transform, &LudifexPlayer)>,
+    mut console: ResMut<LudifexConsole>,
+) {
+    let Some([width, depth, height]) = registry.pending_add.take() else {
+        return;
+    };
+    let Some((transform, player)) = players.iter().next() else {
+        return;
+    };
+    let Some(map) = world.0.heightmap() else {
+        return;
+    };
+    let dir = Vec2::new(-player.yaw.sin(), -player.yaw.cos());
+    let x = transform.translation.x + dir.x * 8.0;
+    let z = transform.translation.z + dir.y * 8.0;
+    if !map.contains_point(x, z) {
+        push_console_line(
+            &mut console,
+            "building add",
+            "refused: position outside the map footprint",
+        );
+        return;
+    }
+    let id = registry.next_id;
+    registry.next_id += 1;
+    let y = map.height_at(x, z);
+    registry.buildings.push(BuildingPlacement {
+        id,
+        position: [x, y, z],
+        yaw: player.yaw,
+        width,
+        depth,
+        height,
+    });
+    registry.revision = registry.revision.wrapping_add(1);
+    push_console_line(
+        &mut console,
+        "building add",
+        &format!("placed building #{id} at ({x:.1}, {y:.1}, {z:.1})"),
+    );
+}
+
 fn push_console_line(console: &mut LudifexConsole, line: &str, reply: &str) {
     console.output.push(format!("> {}", line.trim()));
     console.output.push(reply.to_string());
@@ -1844,6 +2082,34 @@ fn setup_shared_shell(
         mesh: fog_mesh,
         material: fog_material,
     });
+    let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let wall = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.56, 0.41, 0.27),
+        metallic: 0.0,
+        perceptual_roughness: 0.92,
+        reflectance: 0.0,
+        ..default()
+    });
+    let roof = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.24, 0.19, 0.16),
+        metallic: 0.0,
+        perceptual_roughness: 0.95,
+        reflectance: 0.0,
+        ..default()
+    });
+    let foundation = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.38, 0.36, 0.33),
+        metallic: 0.0,
+        perceptual_roughness: 0.95,
+        reflectance: 0.0,
+        ..default()
+    });
+    commands.insert_resource(BuildingAssets {
+        cube,
+        wall,
+        roof,
+        foundation,
+    });
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2060,6 +2326,7 @@ struct SubspaceResources<'w, 's> {
     terrain_streaming: ResMut<'w, TerrainStreaming>,
     storage: Res<'w, SceneStorage>,
     dev_seed: Res<'w, DevSeed>,
+    buildings: Res<'w, BuildingRegistry>,
     _marker: std::marker::PhantomData<&'s ()>,
 }
 
@@ -2087,6 +2354,7 @@ fn drive_subspace(
         mut terrain_streaming,
         storage,
         dev_seed,
+        buildings,
         _marker: _,
     } = ctx;
     if let Some(enter) = state.request.take() {
@@ -2106,8 +2374,14 @@ fn drive_subspace(
                 player: *player,
                 selected_characters: console.selected_characters.clone(),
             });
-            let snapshot =
-                capture_scene_snapshot(&world.0, *player_transform, player, anchor.0, dev_seed.0);
+            let snapshot = capture_scene_snapshot(
+                &world.0,
+                *player_transform,
+                player,
+                anchor.0,
+                dev_seed.0,
+                &buildings.buildings,
+            );
             if let Err(error) = storage.save(SceneId::World, &snapshot) {
                 eprintln!("scene save failed: {error}");
             }
@@ -2123,6 +2397,7 @@ fn drive_subspace(
                     player,
                     anchor.0,
                     dev_seed.0,
+                    &[],
                 );
                 if let Err(error) = storage.save(SceneId::Arena, &snapshot) {
                     eprintln!("scene save failed: {error}");
@@ -2245,7 +2520,13 @@ fn drive_subspace(
                         console.selected_characters = backup.selected_characters.clone();
                     }
                 }
-                2 => {}
+                2 => {
+                    for (object, mut visibility) in &mut world_objects {
+                        if object.layer == SceneLayer::Buildings {
+                            *visibility = Visibility::Inherited;
+                        }
+                    }
+                }
                 3 => {
                     for (object, mut visibility) in &mut world_objects {
                         if object.layer == SceneLayer::Vegetation {
@@ -2293,18 +2574,32 @@ fn save_active_scene(
     anchor: Vec3,
     player_transform: Transform,
     player: &LudifexPlayer,
+    buildings: &BuildingRegistry,
 ) -> Result<(), String> {
     let scene = if state.inside || state.loading.as_ref().is_some_and(|load| load.entering) {
         SceneId::Arena
     } else {
         SceneId::World
     };
-    let snapshot = capture_scene_snapshot(&world.0, player_transform, player, anchor, seed.0);
+    let building_list: &[BuildingPlacement] = if scene == SceneId::World {
+        &buildings.buildings
+    } else {
+        &[]
+    };
+    let snapshot = capture_scene_snapshot(
+        &world.0,
+        player_transform,
+        player,
+        anchor,
+        seed.0,
+        building_list,
+    );
     storage.save(scene, &snapshot).map(|_| ())
 }
 
 /// Saves the active scene snapshot when the app exits. The main world and the
 /// arena live in separate files; a subspace exit also saves before restoring.
+#[allow(clippy::too_many_arguments)]
 fn save_scene_on_exit(
     mut exits: MessageReader<AppExit>,
     state: Res<SubspaceState>,
@@ -2312,6 +2607,7 @@ fn save_scene_on_exit(
     world: Res<LudifexWorld>,
     seed: Res<DevSeed>,
     anchor: Res<ProtagonistAnchor>,
+    buildings: Res<BuildingRegistry>,
     players: Query<(&Transform, &LudifexPlayer)>,
 ) {
     if exits.read().next().is_none() {
@@ -2328,6 +2624,7 @@ fn save_scene_on_exit(
         anchor.0,
         *player_transform,
         player,
+        &buildings,
     ) {
         eprintln!("scene save failed: {error}");
     }
@@ -2344,6 +2641,7 @@ fn autosave_scene(
     world: Res<LudifexWorld>,
     seed: Res<DevSeed>,
     anchor: Res<ProtagonistAnchor>,
+    buildings: Res<BuildingRegistry>,
     players: Query<(&Transform, &LudifexPlayer)>,
 ) {
     if time.elapsed_secs() - *last_save < 2.0 {
@@ -2361,6 +2659,7 @@ fn autosave_scene(
         anchor.0,
         *player_transform,
         player,
+        &buildings,
     ) {
         eprintln!("scene save failed: {error}");
     }
@@ -2388,6 +2687,7 @@ impl Default for StreamRadii {
 /// cell, and layers are processed in order without any loading animation.
 #[derive(Resource, Clone, Copy, Default)]
 struct WorldStreaming {
+    buildings: StreamRadii,
     vegetation: StreamRadii,
     characters: StreamRadii,
 }
@@ -2399,6 +2699,8 @@ type StreamChunk = (i32, i32);
 /// unload/reload.
 #[derive(Resource, Default)]
 struct WorldStreamState {
+    building_chunks: std::collections::BTreeMap<StreamChunk, Vec<CollisionBox>>,
+    building_revision: u64,
     vegetation_chunks: std::collections::BTreeMap<StreamChunk, Vec<usize>>,
     character_chunks: std::collections::BTreeMap<StreamChunk, Vec<CollisionCylinder>>,
     canopy_boards: std::collections::BTreeMap<StreamChunk, Vec<ludifex_bevy::CanopyBoard>>,
@@ -2607,6 +2909,109 @@ fn spawn_streamed_vegetation(
     }
 }
 
+fn spawn_building_part(
+    commands: &mut Commands,
+    assets: &BuildingAssets,
+    translation: Vec3,
+    scale: Vec3,
+    material: Handle<StandardMaterial>,
+) -> Entity {
+    commands
+        .spawn((
+            Mesh3d(assets.cube.clone()),
+            MeshMaterial3d(material),
+            Transform::from_translation(translation).with_scale(scale),
+        ))
+        .id()
+}
+
+fn spawn_streamed_building(
+    commands: &mut Commands,
+    assets: &BuildingAssets,
+    building: &BuildingPlacement,
+    layer: SceneLayer,
+    chunk: StreamChunk,
+) -> Entity {
+    let thickness = 0.35;
+    let door = 1.6f32.min(building.width * 0.45);
+    let wall_height = building.height;
+    let wall_y = 0.25 + wall_height * 0.5;
+    let parent = commands
+        .spawn((
+            Transform::from_xyz(
+                building.position[0],
+                building.position[1],
+                building.position[2],
+            )
+            .with_rotation(Quat::from_rotation_y(building.yaw)),
+            Visibility::Inherited,
+            WorldSceneObject { layer },
+            StreamedEntity { layer, chunk },
+        ))
+        .id();
+    let foundation = spawn_building_part(
+        commands,
+        assets,
+        Vec3::new(0.0, 0.125, 0.0),
+        Vec3::new(building.width + 0.4, 0.25, building.depth + 0.4),
+        assets.foundation.clone(),
+    );
+    let half_w = building.width * 0.5;
+    let half_d = building.depth * 0.5;
+    let left = spawn_building_part(
+        commands,
+        assets,
+        Vec3::new(-half_w + thickness * 0.5, wall_y, 0.0),
+        Vec3::new(thickness, wall_height, building.depth),
+        assets.wall.clone(),
+    );
+    let right = spawn_building_part(
+        commands,
+        assets,
+        Vec3::new(half_w - thickness * 0.5, wall_y, 0.0),
+        Vec3::new(thickness, wall_height, building.depth),
+        assets.wall.clone(),
+    );
+    let back = spawn_building_part(
+        commands,
+        assets,
+        Vec3::new(0.0, wall_y, -half_d + thickness * 0.5),
+        Vec3::new(building.width, wall_height, thickness),
+        assets.wall.clone(),
+    );
+    let segment_width = (building.width - door).max(0.0) * 0.5;
+    let mut children = vec![foundation, left, right, back];
+    if segment_width > 0.1 {
+        let offset = door * 0.5 + segment_width * 0.5;
+        let front_left = spawn_building_part(
+            commands,
+            assets,
+            Vec3::new(-offset, wall_y, half_d - thickness * 0.5),
+            Vec3::new(segment_width, wall_height, thickness),
+            assets.wall.clone(),
+        );
+        let front_right = spawn_building_part(
+            commands,
+            assets,
+            Vec3::new(offset, wall_y, half_d - thickness * 0.5),
+            Vec3::new(segment_width, wall_height, thickness),
+            assets.wall.clone(),
+        );
+        children.push(front_left);
+        children.push(front_right);
+    }
+    let roof = spawn_building_part(
+        commands,
+        assets,
+        Vec3::new(0.0, 0.25 + wall_height + 0.15, 0.0),
+        Vec3::new(building.width + 0.6, 0.3, building.depth + 0.6),
+        assets.roof.clone(),
+    );
+    children.push(roof);
+    commands.entity(parent).add_children(&children);
+    parent
+}
+
 #[derive(SystemParam)]
 struct WorldStreamResources<'w, 's> {
     spec: Option<Res<'w, WorldStreamSpec>>,
@@ -2614,6 +3019,10 @@ struct WorldStreamResources<'w, 's> {
     streaming: Res<'w, WorldStreaming>,
     subspace: Res<'w, SubspaceState>,
     fog: Res<'w, FogState>,
+    buildings: Res<'w, BuildingRegistry>,
+    building_assets: Res<'w, BuildingAssets>,
+    world: Res<'w, LudifexWorld>,
+    terrain_streaming: Res<'w, TerrainStreaming>,
     tree_collisions: ResMut<'w, tree_lifecycle::TreeCollisions>,
     obstacles: ResMut<'w, LudifexObstacles>,
     canopy_materials: Res<'w, canopy::CanopyMaterials>,
@@ -2635,6 +3044,7 @@ fn stream_world_content(
     mut ctx: WorldStreamResources,
     players: Query<&Transform, With<LudifexPlayer>>,
     entities: Query<(Entity, &StreamedEntity)>,
+    terrain: Query<&StreamedTerrainChunk>,
 ) {
     let Some(spec) = ctx.spec.as_deref() else {
         return;
@@ -2649,6 +3059,37 @@ fn stream_world_content(
     let mut tree_changed = false;
     let mut cylinders_changed = false;
     let mut boards_changed = false;
+    let mut building_changed = false;
+
+    // 0. Buildings: rebuild on registry change, unload past keep radius.
+    if ctx.state.building_revision != ctx.buildings.revision {
+        for (entity, streamed) in &entities {
+            if streamed.layer == SceneLayer::Buildings {
+                commands.entity(entity).despawn();
+            }
+        }
+        ctx.state.building_chunks.clear();
+        ctx.state.building_revision = ctx.buildings.revision;
+        building_changed = true;
+    }
+    let building_keys: Vec<StreamChunk> = ctx.state.building_chunks.keys().copied().collect();
+    let bld = ctx.streaming.buildings;
+    let bld_keep_sq = bld.keep * bld.keep;
+    for key in building_keys {
+        if chunk_distance_sq(key, bld.cell, pos) <= bld_keep_sq
+            || ctx.fog.revealed.contains_key(&key)
+        {
+            continue;
+        }
+        for (entity, streamed) in &entities {
+            if streamed.layer == SceneLayer::Buildings && streamed.chunk == key {
+                commands.entity(entity).despawn();
+            }
+        }
+        if ctx.state.building_chunks.remove(&key).is_some() {
+            building_changed = true;
+        }
+    }
 
     // 1. Unload vegetation chunks outside the keep radius.
     let vegetation_keys: Vec<StreamChunk> = ctx.state.vegetation_chunks.keys().copied().collect();
@@ -2700,218 +3141,325 @@ fn stream_world_content(
         cylinders_changed = true;
     }
 
-    // 3. Load vegetation chunks inside the load radius.
-    let veg = ctx.streaming.vegetation;
-    let load_sq = veg.load * veg.load;
-    let min_x = ((pos.x - veg.load) / veg.cell).floor() as i32;
-    let max_x = ((pos.x + veg.load) / veg.cell).floor() as i32;
-    let min_z = ((pos.y - veg.load) / veg.cell).floor() as i32;
-    let max_z = ((pos.y + veg.load) / veg.cell).floor() as i32;
-    let mut vegetation_candidates = std::collections::BTreeSet::new();
-    for cx in min_x..=max_x {
-        for cz in min_z..=max_z {
-            let key = (cx, cz);
-            if chunk_distance_sq(key, veg.cell, pos) <= load_sq {
-                vegetation_candidates.insert(key);
+    // Loading is strictly layered: terrain settles first, then buildings,
+    // then vegetation, and characters last. Each layer has a per-frame chunk
+    // budget, so content appears in order instead of all at once.
+    let map = ctx.world.0.heightmap();
+    let terrain_settled = if let Some(map) = map {
+        let cell = FOG_CELL;
+        let radius = ctx.terrain_streaming.load_radius;
+        let reach = (radius / cell).ceil() as i32;
+        let pc = ((pos.x / cell).floor() as i32, (pos.y / cell).floor() as i32);
+        let mut needed = std::collections::BTreeSet::new();
+        for dz in -reach..=reach {
+            for dx in -reach..=reach {
+                let key = (pc.0 + dx, pc.1 + dz);
+                if chunk_distance_sq(key, cell, pos) <= radius * radius
+                    && map.contains_chunk(chunk_from_coords(key.0, key.1))
+                {
+                    needed.insert(key);
+                }
             }
         }
-    }
-    for key in ctx.fog.revealed.keys() {
-        vegetation_candidates.insert(*key);
-    }
-    for key in vegetation_candidates {
-        if ctx.state.vegetation_chunks.contains_key(&key) {
-            continue;
+        for key in ctx.fog.revealed.keys() {
+            needed.insert(*key);
         }
-        {
-            let mut tree_indices = Vec::new();
-            let mut boards = Vec::new();
-            for (index, instance) in spec.vegetation.iter().enumerate() {
-                if chunk_key(instance.position[0], instance.position[2], veg.cell) != key {
-                    continue;
-                }
-                let is_tree = is_tree_kind(instance.kind);
-                if is_tree && ctx.state.cut_trees.contains(&index) {
-                    continue;
-                }
-                let dx = instance.position[0] - pos.x;
-                let dz = instance.position[2] - pos.y;
-                let distance_sq = dx * dx + dz * dz;
-                let lod = if distance_sq <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS {
-                    canopy::CanopyLod::Detailed
-                } else if distance_sq <= DISTANT_CANOPY_RADIUS * DISTANT_CANOPY_RADIUS {
-                    canopy::CanopyLod::Simple
-                } else {
-                    canopy::CanopyLod::Distant
-                };
-                let tree_seed = canopy::seed_for(instance.position, spec.seed);
-                let gx = instance.position[0] - spec.low_grove_center[0];
-                let gz = instance.position[2] - spec.low_grove_center[1];
-                let low_to_ground = instance.kind == VegetationKind::Broadleaf
-                    && gx * gx + gz * gz <= LOW_GROVE_RADIUS * LOW_GROVE_RADIUS;
-                let layout = match lod {
-                    canopy::CanopyLod::Detailed => canopy::generate_layout_profiled_mode(
-                        tree_seed,
-                        instance.kind,
-                        instance.scale,
-                        low_to_ground,
-                        instance.defense,
-                    ),
-                    canopy::CanopyLod::Simple => canopy::generate_simple_layout_profiled_mode(
-                        tree_seed,
-                        instance.kind,
-                        instance.scale,
-                        low_to_ground,
-                        instance.defense,
-                    ),
-                    canopy::CanopyLod::Distant => canopy::generate_lod_layout_profiled_mode(
-                        tree_seed,
-                        instance.kind,
-                        instance.scale,
-                        canopy::CanopyLod::Distant,
-                        low_to_ground,
-                        instance.defense,
-                    ),
-                };
-                let origin = Vec3::new(
-                    instance.position[0],
-                    instance.position[1] + 0.02,
-                    instance.position[2],
-                );
-                let tree_index = is_tree.then_some(index);
-                if let Some(tree_index) = tree_index {
-                    let base_radius = match instance.kind {
-                        VegetationKind::Willow => 0.115f32,
-                        VegetationKind::Broadleaf => 0.13,
-                        VegetationKind::Conifer => 0.10,
-                        _ => 0.12,
-                    };
-                    let platforms = if lod == canopy::CanopyLod::Detailed {
-                        let chunk_boards = layout.boards(origin);
-                        boards.extend(chunk_boards);
-                        layout.platforms(origin)
-                    } else {
-                        Vec::new()
-                    };
-                    let solid_blocks = if lod == canopy::CanopyLod::Detailed {
-                        layout.solid_boxes(origin)
-                    } else {
-                        Vec::new()
-                    };
-                    let trunk_top = layout.trunk_top;
-                    let trunk_width = (base_radius * 2.0 * instance.scale).max(0.16);
-                    let trunk_box = CollisionBox {
-                        center: [instance.position[0], instance.position[2]],
-                        half: [trunk_width * 0.5, trunk_width * 0.5],
-                        rotation: 0.0,
-                        bottom: instance.position[1],
-                        top: origin.y + trunk_top,
-                    };
-                    if let Some(entry) = ctx.tree_collisions.entries.get_mut(tree_index) {
-                        *entry = tree_lifecycle::TreeCollisionEntry {
-                            trunk: trunk_box,
-                            boxes: solid_blocks,
-                            platforms,
-                            alive: true,
-                        };
-                    }
-                    tree_indices.push(tree_index);
-                    tree_changed = true;
-                }
-                spawn_streamed_vegetation(
+        let loaded: std::collections::BTreeSet<StreamChunk> = terrain
+            .iter()
+            .map(|streamed| chunk_coords(streamed.chunk))
+            .collect();
+        needed.iter().all(|key| loaded.contains(key))
+    } else {
+        true
+    };
+
+    let mut buildings_settled = false;
+    if terrain_settled {
+        let b = ctx.streaming.buildings;
+        let load_sq = b.load * b.load;
+        let candidate_buildings: Vec<BuildingPlacement> = ctx
+            .buildings
+            .buildings
+            .iter()
+            .filter(|building| {
+                let key = chunk_key(building.position[0], building.position[2], b.cell);
+                chunk_distance_sq(key, b.cell, pos) <= load_sq
+                    || ctx.fog.revealed.contains_key(&key)
+            })
+            .cloned()
+            .collect();
+        let mut candidate_keys = std::collections::BTreeSet::new();
+        let mut budget = 2usize;
+        for building in &candidate_buildings {
+            let key = chunk_key(building.position[0], building.position[2], b.cell);
+            candidate_keys.insert(key);
+            if ctx.state.building_chunks.contains_key(&key) || budget == 0 {
+                continue;
+            }
+            let mut boxes = Vec::new();
+            for placed in candidate_buildings
+                .iter()
+                .filter(|placed| chunk_key(placed.position[0], placed.position[2], b.cell) == key)
+            {
+                spawn_streamed_building(
                     &mut commands,
-                    &mut ctx.meshes,
-                    spec,
-                    &ctx.canopy_materials,
-                    *ctx.season,
-                    *ctx.weather,
-                    instance,
-                    layout,
-                    tree_index,
+                    &ctx.building_assets,
+                    placed,
+                    SceneLayer::Buildings,
                     key,
                 );
+                boxes.extend(building_wall_boxes(placed));
             }
-            ctx.state.vegetation_chunks.insert(key, tree_indices);
-            if !boards.is_empty() {
-                ctx.state.canopy_boards.insert(key, boards);
-                boards_changed = true;
+            ctx.state.building_chunks.insert(key, boxes);
+            building_changed = true;
+            budget -= 1;
+        }
+        buildings_settled = candidate_keys
+            .iter()
+            .all(|key| ctx.state.building_chunks.contains_key(key));
+    }
+
+    let mut vegetation_settled = false;
+    if buildings_settled {
+        // 3. Load vegetation chunks inside the load radius.
+        let veg = ctx.streaming.vegetation;
+        let load_sq = veg.load * veg.load;
+        let min_x = ((pos.x - veg.load) / veg.cell).floor() as i32;
+        let max_x = ((pos.x + veg.load) / veg.cell).floor() as i32;
+        let min_z = ((pos.y - veg.load) / veg.cell).floor() as i32;
+        let max_z = ((pos.y + veg.load) / veg.cell).floor() as i32;
+        let mut vegetation_candidates = std::collections::BTreeSet::new();
+        for cx in min_x..=max_x {
+            for cz in min_z..=max_z {
+                let key = (cx, cz);
+                if chunk_distance_sq(key, veg.cell, pos) <= load_sq {
+                    vegetation_candidates.insert(key);
+                }
             }
         }
+        for key in ctx.fog.revealed.keys() {
+            vegetation_candidates.insert(*key);
+        }
+        let mut veg_budget = 2usize;
+        for &key in &vegetation_candidates {
+            if ctx.state.vegetation_chunks.contains_key(&key) {
+                continue;
+            }
+            if veg_budget == 0 {
+                break;
+            }
+            veg_budget -= 1;
+            {
+                let mut tree_indices = Vec::new();
+                let mut boards = Vec::new();
+                for (index, instance) in spec.vegetation.iter().enumerate() {
+                    if chunk_key(instance.position[0], instance.position[2], veg.cell) != key {
+                        continue;
+                    }
+                    let is_tree = is_tree_kind(instance.kind);
+                    if is_tree && ctx.state.cut_trees.contains(&index) {
+                        continue;
+                    }
+                    let dx = instance.position[0] - pos.x;
+                    let dz = instance.position[2] - pos.y;
+                    let distance_sq = dx * dx + dz * dz;
+                    let lod = if distance_sq <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS {
+                        canopy::CanopyLod::Detailed
+                    } else if distance_sq <= DISTANT_CANOPY_RADIUS * DISTANT_CANOPY_RADIUS {
+                        canopy::CanopyLod::Simple
+                    } else {
+                        canopy::CanopyLod::Distant
+                    };
+                    let tree_seed = canopy::seed_for(instance.position, spec.seed);
+                    let gx = instance.position[0] - spec.low_grove_center[0];
+                    let gz = instance.position[2] - spec.low_grove_center[1];
+                    let low_to_ground = instance.kind == VegetationKind::Broadleaf
+                        && gx * gx + gz * gz <= LOW_GROVE_RADIUS * LOW_GROVE_RADIUS;
+                    let layout = match lod {
+                        canopy::CanopyLod::Detailed => canopy::generate_layout_profiled_mode(
+                            tree_seed,
+                            instance.kind,
+                            instance.scale,
+                            low_to_ground,
+                            instance.defense,
+                        ),
+                        canopy::CanopyLod::Simple => canopy::generate_simple_layout_profiled_mode(
+                            tree_seed,
+                            instance.kind,
+                            instance.scale,
+                            low_to_ground,
+                            instance.defense,
+                        ),
+                        canopy::CanopyLod::Distant => canopy::generate_lod_layout_profiled_mode(
+                            tree_seed,
+                            instance.kind,
+                            instance.scale,
+                            canopy::CanopyLod::Distant,
+                            low_to_ground,
+                            instance.defense,
+                        ),
+                    };
+                    let origin = Vec3::new(
+                        instance.position[0],
+                        instance.position[1] + 0.02,
+                        instance.position[2],
+                    );
+                    let tree_index = is_tree.then_some(index);
+                    if let Some(tree_index) = tree_index {
+                        let base_radius = match instance.kind {
+                            VegetationKind::Willow => 0.115f32,
+                            VegetationKind::Broadleaf => 0.13,
+                            VegetationKind::Conifer => 0.10,
+                            _ => 0.12,
+                        };
+                        let platforms = if lod == canopy::CanopyLod::Detailed {
+                            let chunk_boards = layout.boards(origin);
+                            boards.extend(chunk_boards);
+                            layout.platforms(origin)
+                        } else {
+                            Vec::new()
+                        };
+                        let solid_blocks = if lod == canopy::CanopyLod::Detailed {
+                            layout.solid_boxes(origin)
+                        } else {
+                            Vec::new()
+                        };
+                        let trunk_top = layout.trunk_top;
+                        let trunk_width = (base_radius * 2.0 * instance.scale).max(0.16);
+                        let trunk_box = CollisionBox {
+                            center: [instance.position[0], instance.position[2]],
+                            half: [trunk_width * 0.5, trunk_width * 0.5],
+                            rotation: 0.0,
+                            bottom: instance.position[1],
+                            top: origin.y + trunk_top,
+                        };
+                        if let Some(entry) = ctx.tree_collisions.entries.get_mut(tree_index) {
+                            *entry = tree_lifecycle::TreeCollisionEntry {
+                                trunk: trunk_box,
+                                boxes: solid_blocks,
+                                platforms,
+                                alive: true,
+                            };
+                        }
+                        tree_indices.push(tree_index);
+                        tree_changed = true;
+                    }
+                    spawn_streamed_vegetation(
+                        &mut commands,
+                        &mut ctx.meshes,
+                        spec,
+                        &ctx.canopy_materials,
+                        *ctx.season,
+                        *ctx.weather,
+                        instance,
+                        layout,
+                        tree_index,
+                        key,
+                    );
+                }
+                ctx.state.vegetation_chunks.insert(key, tree_indices);
+                if !boards.is_empty() {
+                    ctx.state.canopy_boards.insert(key, boards);
+                    boards_changed = true;
+                }
+            }
+        }
+
+        vegetation_settled = vegetation_candidates
+            .iter()
+            .all(|key| ctx.state.vegetation_chunks.contains_key(key));
     }
 
     // 4. Load character chunks last, after vegetation chunks in this pass.
-    let chars = ctx.streaming.characters;
-    let char_load_sq = chars.load * chars.load;
-    let c_min_x = ((pos.x - chars.load) / chars.cell).floor() as i32;
-    let c_max_x = ((pos.x + chars.load) / chars.cell).floor() as i32;
-    let c_min_z = ((pos.y - chars.load) / chars.cell).floor() as i32;
-    let c_max_z = ((pos.y + chars.load) / chars.cell).floor() as i32;
-    let mut character_candidates = std::collections::BTreeSet::new();
-    for cx in c_min_x..=c_max_x {
-        for cz in c_min_z..=c_max_z {
-            let key = (cx, cz);
-            if chunk_distance_sq(key, chars.cell, pos) <= char_load_sq {
-                character_candidates.insert(key);
+    if vegetation_settled {
+        let chars = ctx.streaming.characters;
+        let char_load_sq = chars.load * chars.load;
+        let c_min_x = ((pos.x - chars.load) / chars.cell).floor() as i32;
+        let c_max_x = ((pos.x + chars.load) / chars.cell).floor() as i32;
+        let c_min_z = ((pos.y - chars.load) / chars.cell).floor() as i32;
+        let c_max_z = ((pos.y + chars.load) / chars.cell).floor() as i32;
+        let mut character_candidates = std::collections::BTreeSet::new();
+        for cx in c_min_x..=c_max_x {
+            for cz in c_min_z..=c_max_z {
+                let key = (cx, cz);
+                if chunk_distance_sq(key, chars.cell, pos) <= char_load_sq {
+                    character_candidates.insert(key);
+                }
             }
         }
-    }
-    for key in ctx.fog.revealed.keys() {
-        character_candidates.insert(*key);
-    }
-    for key in character_candidates {
-        if ctx.state.character_chunks.contains_key(&key) {
-            continue;
+        for key in ctx.fog.revealed.keys() {
+            character_candidates.insert(*key);
         }
-        {
-            let mut chunk_spawns: Vec<CharacterSpawn> = spec
-                .characters
-                .iter()
-                .filter(|spawn| chunk_key(spawn.position[0], spawn.position[2], chars.cell) == key)
-                .cloned()
-                .collect();
-            for spawn in &mut chunk_spawns {
-                if spawn.scene.is_none()
-                    && let Some(path) = &spawn.asset_path
-                {
-                    spawn.scene = Some(
-                        ctx.asset_server
-                            .load(GltfAssetLabel::Scene(0).from_asset(path.clone())),
+        let mut char_budget = 2usize;
+        for &key in &character_candidates {
+            if ctx.state.character_chunks.contains_key(&key) {
+                continue;
+            }
+            if char_budget == 0 {
+                break;
+            }
+            char_budget -= 1;
+            {
+                let mut chunk_spawns: Vec<CharacterSpawn> = spec
+                    .characters
+                    .iter()
+                    .filter(|spawn| {
+                        chunk_key(spawn.position[0], spawn.position[2], chars.cell) == key
+                    })
+                    .cloned()
+                    .collect();
+                for spawn in &mut chunk_spawns {
+                    if spawn.scene.is_none()
+                        && let Some(path) = &spawn.asset_path
+                    {
+                        spawn.scene = Some(
+                            ctx.asset_server
+                                .load(GltfAssetLabel::Scene(0).from_asset(path.clone())),
+                        );
+                    }
+                }
+                if !chunk_spawns.is_empty() {
+                    let spawned = spawn_characters(
+                        &mut commands,
+                        &mut ctx.meshes,
+                        &mut ctx.materials,
+                        &ctx.mannequin_assets,
+                        spec.hero_light_scene.clone(),
+                        &chunk_spawns,
+                        spec.face_budget,
                     );
+                    for entity in spawned {
+                        commands.entity(entity).insert((
+                            WorldSceneObject {
+                                layer: SceneLayer::Characters,
+                            },
+                            StreamedEntity {
+                                layer: SceneLayer::Characters,
+                                chunk: key,
+                            },
+                        ));
+                    }
                 }
-            }
-            if !chunk_spawns.is_empty() {
-                let spawned = spawn_characters(
-                    &mut commands,
-                    &mut ctx.meshes,
-                    &mut ctx.materials,
-                    &ctx.mannequin_assets,
-                    spec.hero_light_scene.clone(),
-                    &chunk_spawns,
-                    spec.face_budget,
-                );
-                for entity in spawned {
-                    commands.entity(entity).insert((
-                        WorldSceneObject {
-                            layer: SceneLayer::Characters,
-                        },
-                        StreamedEntity {
-                            layer: SceneLayer::Characters,
-                            chunk: key,
-                        },
-                    ));
+                let cylinders: Vec<CollisionCylinder> =
+                    chunk_spawns.iter().map(character_cylinder).collect();
+                if !cylinders.is_empty() {
+                    ctx.state.character_chunks.insert(key, cylinders);
+                    cylinders_changed = true;
+                } else {
+                    ctx.state.character_chunks.insert(key, Vec::new());
                 }
-            }
-            let cylinders: Vec<CollisionCylinder> =
-                chunk_spawns.iter().map(character_cylinder).collect();
-            if !cylinders.is_empty() {
-                ctx.state.character_chunks.insert(key, cylinders);
-                cylinders_changed = true;
-            } else {
-                ctx.state.character_chunks.insert(key, Vec::new());
             }
         }
     }
 
+    if building_changed {
+        ctx.obstacles.building_boxes = ctx
+            .state
+            .building_chunks
+            .values()
+            .flat_map(|boxes| boxes.iter().copied())
+            .collect();
+    }
     if tree_changed {
         ctx.tree_collisions.apply(&mut ctx.obstacles);
     }
@@ -2943,6 +3491,14 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let storage = SceneStorage { root: dir.clone() };
         let map = HeightMap::hex(7);
+        let building = BuildingPlacement {
+            id: 4,
+            position: [14.0, 6.0, 30.0],
+            yaw: 0.25,
+            width: 8.0,
+            depth: 6.0,
+            height: 4.2,
+        };
         let world_snapshot = SceneSnapshot {
             version: 1,
             world_seed: 7,
@@ -2952,6 +3508,7 @@ mod tests {
             player_pitch: -0.2,
             player_speed: 4.0,
             anchor: [12.0, 7.0, 34.0],
+            buildings: vec![building.clone()],
         };
         storage.save(SceneId::World, &world_snapshot).unwrap();
         assert!(storage.load(SceneId::Arena).unwrap().is_none());
@@ -2959,9 +3516,11 @@ mod tests {
         assert_eq!(loaded.world_seed, 7);
         assert_eq!(loaded.player_position, [12.0, 8.0, 34.0]);
         assert_eq!(loaded.heightmap.unwrap().heights, map.heights);
+        assert_eq!(loaded.buildings, vec![building]);
         let arena_snapshot = SceneSnapshot {
             heightmap: None,
             player_position: [32.0, 1.7, 32.0],
+            buildings: Vec::new(),
             ..world_snapshot
         };
         storage.save(SceneId::Arena, &arena_snapshot).unwrap();
@@ -2982,6 +3541,37 @@ mod tests {
             [12.0, 8.0, 34.0]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn building_command_and_wall_boxes_work() {
+        let map = HeightMap::new_flat(32, 1.0, 0.0);
+        let mut registry = BuildingRegistry::from_world_snapshot(None, &map);
+        assert!(!registry.buildings.is_empty());
+        assert!(!building_wall_boxes(&registry.buildings[0]).is_empty());
+        let mut console = LudifexConsole::default();
+        assert!(handle_building_command(
+            "building remove 1",
+            &mut registry,
+            &mut console
+        ));
+        assert!(!registry.buildings.iter().any(|b| b.id == 1));
+        assert!(handle_building_command(
+            "building add 9 7 4",
+            &mut registry,
+            &mut console
+        ));
+        assert_eq!(registry.pending_add, Some([9.0, 7.0, 4.0]));
+        assert!(handle_building_command(
+            "building list",
+            &mut registry,
+            &mut console
+        ));
+        assert!(!handle_building_command(
+            "sniper reveal",
+            &mut registry,
+            &mut console
+        ));
     }
 
     #[test]

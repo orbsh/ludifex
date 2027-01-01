@@ -1325,8 +1325,11 @@ fn heightmap_terrain_streams_as_grid_meshes_with_colliders() {
         .resource_mut::<LudifexWorld>()
         .0
         .set_heightmap(HeightMap::dev(3));
-    app.update();
-    app.update();
+    // Terrain streaming spends a small per-frame chunk budget so the map loads
+    // progressively; run enough frames for all 64 chunks.
+    for _ in 0..40 {
+        app.update();
+    }
     let mut query = app.world_mut().query::<(&StreamedTerrainChunk, &Mesh3d)>();
     let entries: Vec<_> = query
         .iter(app.world())
