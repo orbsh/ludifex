@@ -24,6 +24,8 @@ pub(crate) struct TreeTrunkRoot {
 #[derive(Debug, Clone)]
 pub(crate) struct TreeCollisionEntry {
     pub trunk: CollisionBox,
+    /// Solid full-collision blocks from thickened omni canopy slabs.
+    pub boxes: Vec<CollisionBox>,
     pub platforms: Vec<CanopyPlatform>,
     pub alive: bool,
 }
@@ -42,7 +44,7 @@ impl TreeCollisions {
             .entries
             .iter()
             .filter(|entry| entry.alive)
-            .map(|entry| entry.trunk)
+            .flat_map(|entry| std::iter::once(entry.trunk).chain(entry.boxes.iter().copied()))
             .collect();
         obstacles.canopy_platforms = self
             .entries
@@ -695,6 +697,7 @@ mod tests {
                     bottom: 0.0,
                     top: 5.0,
                 },
+                boxes: Vec::new(),
                 platforms: vec![CanopyPlatform {
                     center: [1.0, 0.0],
                     half: [0.6, 0.6],
@@ -797,15 +800,31 @@ mod tests {
             top: 4.0,
             thickness: 0.15,
         };
+        let cover = CollisionBox {
+            center: [1.0, 2.0],
+            half: [0.5, 0.5],
+            rotation: 0.0,
+            bottom: 3.0,
+            top: 3.6,
+        };
+        let live_cover = CollisionBox {
+            center: [5.0, 2.0],
+            half: [0.4, 0.4],
+            rotation: 0.0,
+            bottom: 3.0,
+            top: 3.5,
+        };
         let collisions = TreeCollisions {
             entries: vec![
                 TreeCollisionEntry {
                     trunk: box_a,
+                    boxes: vec![cover],
                     platforms: vec![platform],
                     alive: false,
                 },
                 TreeCollisionEntry {
                     trunk: box_b,
+                    boxes: vec![live_cover],
                     platforms: Vec::new(),
                     alive: true,
                 },
@@ -815,7 +834,7 @@ mod tests {
         obstacles.static_boxes.push(box_a);
         obstacles.canopy_platforms.push(platform);
         collisions.apply(&mut obstacles);
-        assert_eq!(obstacles.static_boxes, vec![box_b]);
+        assert_eq!(obstacles.static_boxes, vec![box_b, live_cover]);
         assert!(obstacles.canopy_platforms.is_empty());
     }
 }

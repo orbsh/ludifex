@@ -24,8 +24,8 @@ use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ColorWrites, Face};
 use bevy::shader::ShaderRef;
-use ludifex_bevy::{CanopyBoard, CanopyPlatform};
-use ludifex_world::VegetationKind;
+use ludifex_bevy::{CanopyBoard, CanopyPlatform, CollisionBox};
+use ludifex_world::{TreeDefense, VegetationKind};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
@@ -72,6 +72,11 @@ const CONIFER_RING_GAP: f32 = BAR_SIZE;
 const ARM_LENGTH: f32 = 0.60;
 pub(crate) const OUTLINE_MARGIN: f32 = 0.022;
 const SUN_CHECK_INTERVAL: f32 = 600.0;
+/// Omni-directional trees (ADR-0031) drop all vertical faces and randomly
+/// thicken some horizontal blocks into cover/obstacle slabs.
+const OMNI_THICKEN_CHANCE: f32 = 0.28;
+const OMNI_BROADLEAF_MAX_EXTRA: f32 = 0.75;
+const OMNI_CONIFER_MAX_EXTRA: f32 = 0.30;
 
 #[derive(Resource, Debug, Clone, Copy)]
 pub(crate) struct CanopySun {
@@ -614,6 +619,7 @@ pub(crate) fn generate_simple_layout(seed: u64, kind: VegetationKind, scale: f32
     generate_lod_layout(seed, kind, scale, CanopyLod::Simple)
 }
 
+#[cfg(test)]
 pub(crate) fn generate_layout_profiled(
     seed: u64,
     kind: VegetationKind,
@@ -623,13 +629,31 @@ pub(crate) fn generate_layout_profiled(
     generate_lod_layout_profiled(seed, kind, scale, CanopyLod::Detailed, low_to_ground)
 }
 
-pub(crate) fn generate_simple_layout_profiled(
+pub(crate) fn generate_layout_profiled_mode(
     seed: u64,
     kind: VegetationKind,
     scale: f32,
     low_to_ground: bool,
+    defense: TreeDefense,
 ) -> CanopyLayout {
-    generate_lod_layout_profiled(seed, kind, scale, CanopyLod::Simple, low_to_ground)
+    generate_lod_layout_profiled_mode(
+        seed,
+        kind,
+        scale,
+        CanopyLod::Detailed,
+        low_to_ground,
+        defense,
+    )
+}
+
+pub(crate) fn generate_simple_layout_profiled_mode(
+    seed: u64,
+    kind: VegetationKind,
+    scale: f32,
+    low_to_ground: bool,
+    defense: TreeDefense,
+) -> CanopyLayout {
+    generate_lod_layout_profiled_mode(seed, kind, scale, CanopyLod::Simple, low_to_ground, defense)
 }
 
 #[cfg(test)]
@@ -642,6 +666,7 @@ pub(crate) fn generate_lod_layout(
     generate_lod_layout_profiled(seed, kind, scale, lod, false)
 }
 
+#[cfg(test)]
 pub(crate) fn generate_lod_layout_profiled(
     seed: u64,
     kind: VegetationKind,
@@ -649,7 +674,25 @@ pub(crate) fn generate_lod_layout_profiled(
     lod: CanopyLod,
     low_to_ground: bool,
 ) -> CanopyLayout {
-    match kind {
+    generate_lod_layout_profiled_mode(
+        seed,
+        kind,
+        scale,
+        lod,
+        low_to_ground,
+        TreeDefense::Directional,
+    )
+}
+
+pub(crate) fn generate_lod_layout_profiled_mode(
+    seed: u64,
+    kind: VegetationKind,
+    scale: f32,
+    lod: CanopyLod,
+    low_to_ground: bool,
+    defense: TreeDefense,
+) -> CanopyLayout {
+    let layout = match kind {
         VegetationKind::Willow => generate_palm(seed, kind, scale, lod),
         VegetationKind::Conifer => generate_conifer(seed, kind, scale, lod),
         VegetationKind::Broadleaf => generate_broadleaf(seed, kind, scale, lod, low_to_ground),
@@ -659,7 +702,63 @@ pub(crate) fn generate_lod_layout_profiled(
         VegetationKind::GrassTuft | VegetationKind::TallGrass => {
             generate_grass_block(seed, kind, scale, lod)
         }
+    };
+    apply_tree_defense(layout, defense, seed, lod)
+}
+
+fn is_tree_kind(kind: VegetationKind) -> bool {
+    matches!(
+        kind,
+        VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
+    )
+}
+
+/// ADR-0031: default omni trees remove every vertical face; detailed blocks
+/// randomly thicken some horizontal slabs into cover/obstacle volumes (their
+/// top stays unchanged so one-way platforms and supports keep the same level).
+fn apply_tree_defense(
+    mut layout: CanopyLayout,
+    defense: TreeDefense,
+    seed: u64,
+    lod: CanopyLod,
+) -> CanopyLayout {
+    if defense == TreeDefense::Directional || !is_tree_kind(layout.kind) {
+        return layout;
     }
+    layout
+        .pieces
+        .retain(|piece| piece.kind == PieceKind::Horizontal);
+    if lod == CanopyLod::Detailed {
+        let max_extra = if layout.kind == VegetationKind::Conifer {
+            OMNI_CONIFER_MAX_EXTRA
+        } else {
+            OMNI_BROADLEAF_MAX_EXTRA
+        };
+        let steps = (max_extra / SNAP).round().max(1.0) as usize;
+        for (index, piece) in layout.pieces.iter_mut().enumerate() {
+            let key = 0x0b10_0000u64.wrapping_add(index as u64 * 17);
+            if rand_unit(seed, key, 1) >= OMNI_THICKEN_CHANCE {
+                continue;
+            }
+            let step = ((rand_unit(seed, key, 2) * steps as f32).floor() as usize).min(steps - 1);
+            let extra = SNAP * (step + 1) as f32;
+            piece.center[1] -= extra * 0.5;
+            piece.half[1] += extra * 0.5;
+        }
+    }
+    layout.supports = layout
+        .pieces
+        .iter()
+        .filter(|piece| piece.kind == PieceKind::Horizontal)
+        .map(|piece| CanopySupport {
+            x: piece.center[0],
+            z: piece.center[2],
+            hx: piece.half[0],
+            hz: piece.half[2],
+            top: piece.center[1] + piece.half[1],
+        })
+        .collect();
+    layout
 }
 
 fn to_single_face(mut piece: CanopyPiece) -> CanopyPiece {
@@ -1968,6 +2067,25 @@ impl CanopyLayout {
                 half: [support.hx, support.hz],
                 top: origin.y + support.top,
                 thickness: 0.15,
+            })
+            .collect()
+    }
+
+    /// Thickened omni horizontal blocks are solid cover/obstacles (full
+    /// collision boxes), distinct from the thin one-way floor platforms.
+    pub(crate) fn solid_boxes(&self, origin: Vec3) -> Vec<CollisionBox> {
+        let base = platform_thickness(self.kind);
+        self.pieces
+            .iter()
+            .filter(|piece| {
+                piece.kind == PieceKind::Horizontal && piece.half[1] * 2.0 - base > 0.05
+            })
+            .map(|piece| CollisionBox {
+                center: [origin.x + piece.center[0], origin.z + piece.center[2]],
+                half: [piece.half[0], piece.half[2]],
+                rotation: 0.0,
+                bottom: origin.y + piece.center[1] - piece.half[1],
+                top: origin.y + piece.center[1] + piece.half[1],
             })
             .collect()
     }
@@ -3374,5 +3492,47 @@ mod tests {
             })
             .unwrap_or_default();
         assert_eq!(side_normals.len(), 8, "eight distinct trunk side normals");
+    }
+    #[test]
+    fn omni_trees_drop_vertical_faces_and_add_thick_cover_blocks() {
+        for kind in [
+            VegetationKind::Willow,
+            VegetationKind::Broadleaf,
+            VegetationKind::Conifer,
+        ] {
+            let directional =
+                generate_layout_profiled_mode(19, kind, 1.0, false, TreeDefense::Directional);
+            if kind != VegetationKind::Willow {
+                assert!(
+                    directional
+                        .pieces
+                        .iter()
+                        .any(|piece| piece.kind == PieceKind::Vertical)
+                );
+            }
+            let base = platform_thickness(kind);
+            let mut saw_thick = false;
+            for seed in [19u64, 7, 42, 2026] {
+                let omni = generate_layout_profiled_mode(seed, kind, 1.0, false, TreeDefense::Omni);
+                assert!(!omni.pieces.is_empty());
+                assert!(
+                    omni.pieces
+                        .iter()
+                        .all(|piece| piece.kind == PieceKind::Horizontal),
+                    "omni {kind:?} must have no vertical faces"
+                );
+                let thick = omni
+                    .pieces
+                    .iter()
+                    .filter(|piece| piece.half[1] * 2.0 - base > 0.05)
+                    .count();
+                if thick > 0 {
+                    assert_eq!(omni.solid_boxes(Vec3::ZERO).len(), thick);
+                    saw_thick = true;
+                }
+                assert!(!omni.supports.is_empty());
+            }
+            assert!(saw_thick, "omni {kind:?} randomly thickens some slabs");
+        }
     }
 }

@@ -43,8 +43,8 @@ pub use envelope::{
     encode_envelope,
 };
 pub use heightmap::{
-    HEIGHTMAP_CELL_SIZE, HEIGHTMAP_CELLS, HeightMap, SculptMode, TerrainMesh, VegetationInstance,
-    VegetationKind,
+    DEFAULT_DIRECTIONAL_TREE_SHARE, HEIGHTMAP_CELL_SIZE, HEIGHTMAP_CELLS, HeightMap, SculptMode,
+    TerrainMesh, TreeDefense, VegetationInstance, VegetationKind,
 };
 pub use naming::{terrain_chunk_from_name, terrain_chunk_name};
 pub use pick::VoxelHit;

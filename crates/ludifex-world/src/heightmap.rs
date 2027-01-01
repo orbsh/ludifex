@@ -42,10 +42,24 @@ pub enum VegetationKind {
     TallGrass,
 }
 
+/// Tree defense mode (ADR-0031): omni-directional trees have no vertical
+/// faces and are the default; directional trees keep the layered occluding
+/// generation as a selectable defensive kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TreeDefense {
+    #[default]
+    Omni,
+    Directional,
+}
+
+/// Default share of directional defensive trees in the dev scene mix (8:2).
+pub const DEFAULT_DIRECTIONAL_TREE_SHARE: f32 = 0.2;
+
 /// One vegetation placement in world space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VegetationInstance {
     pub kind: VegetationKind,
+    pub defense: TreeDefense,
     pub position: [f32; 3],
     pub scale: f32,
     pub rotation: f32,
@@ -477,6 +491,16 @@ impl HeightMap {
     /// Deterministic rule-based vegetation scatter: jittered grid candidates
     /// checked against the river mask and typed by moisture, sunlight and slope.
     pub fn scatter_vegetation(&self) -> Vec<VegetationInstance> {
+        self.scatter_vegetation_with_tree_ratio(DEFAULT_DIRECTIONAL_TREE_SHARE)
+    }
+
+    /// Same scatter with an explicit directional-tree share (0 = all omni,
+    /// 1 = all directional). The dev scene uses 0.2 (8:2 omni:directional).
+    pub fn scatter_vegetation_with_tree_ratio(
+        &self,
+        directional_tree_share: f32,
+    ) -> Vec<VegetationInstance> {
+        let directional_tree_share = directional_tree_share.clamp(0.0, 1.0);
         let mut instances = Vec::new();
         let cells = self.cells;
         for j in 0..cells {
@@ -568,8 +592,24 @@ impl HeightMap {
                 }
                 let scale = 0.75 + ((hash >> 32) & 0xff) as f32 / 255.0 * 0.7;
                 let rotation = ((hash >> 40) & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
+                let defense = if matches!(
+                    kind,
+                    VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
+                ) {
+                    let mode_roll = (cell_hash(self.seed, i as i64, j as i64, 0x7def) & 0xffff)
+                        as f32
+                        / 65535.0;
+                    if mode_roll < directional_tree_share {
+                        TreeDefense::Directional
+                    } else {
+                        TreeDefense::Omni
+                    }
+                } else {
+                    TreeDefense::Omni
+                };
                 instances.push(VegetationInstance {
                     kind,
+                    defense,
                     position: [wx, self.height_at(wx, wz), wz],
                     scale,
                     rotation,
@@ -780,4 +820,44 @@ fn smoothstep(t: f32) -> f32 {
 fn normalize(v: [f32; 3]) -> [f32; 3] {
     let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
     [v[0] / len, v[1] / len, v[2] / len]
+}
+
+#[cfg(test)]
+mod tree_defense_tests {
+    use super::*;
+
+    #[test]
+    fn dev_scene_mixes_omni_and_directional_trees_8_to_2() {
+        let map = HeightMap::dev(2026);
+        let instances = map.scatter_vegetation();
+        let trees: Vec<&VegetationInstance> = instances
+            .iter()
+            .filter(|instance| {
+                matches!(
+                    instance.kind,
+                    VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
+                )
+            })
+            .collect();
+        assert!(!trees.is_empty());
+        let directional = trees
+            .iter()
+            .filter(|instance| instance.defense == TreeDefense::Directional)
+            .count();
+        let share = directional as f32 / trees.len() as f32;
+        assert!(
+            (share - DEFAULT_DIRECTIONAL_TREE_SHARE).abs() < 0.08,
+            "directional tree share {share} should be near 0.2"
+        );
+        let all_omni = map.scatter_vegetation_with_tree_ratio(0.0);
+        assert!(
+            all_omni
+                .iter()
+                .filter(|instance| matches!(
+                    instance.kind,
+                    VegetationKind::Willow | VegetationKind::Broadleaf | VegetationKind::Conifer
+                ))
+                .all(|instance| instance.defense == TreeDefense::Omni)
+        );
+    }
 }

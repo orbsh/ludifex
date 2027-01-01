@@ -49,7 +49,9 @@ use ludifex_bevy::{
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
-use ludifex_world::{HeightMap, VegetationInstance, VegetationKind};
+use ludifex_world::{
+    DEFAULT_DIRECTIONAL_TREE_SHARE, HeightMap, TreeDefense, VegetationInstance, VegetationKind,
+};
 use ui::LudifexUiPlugin;
 
 const DEFAULT_SEED: u64 = 2026;
@@ -255,8 +257,14 @@ fn setup_scene(
     let spawn_x = center_x;
     let spawn_z = center_z;
     let spawn_y = map.height_at(spawn_x, spawn_z) + 1.7;
+    let directional_share = std::env::var("LUDIFEX_DIRECTIONAL_TREE_RATIO")
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|value| value.is_finite())
+        .map(|value| value.clamp(0.0, 1.0))
+        .unwrap_or(DEFAULT_DIRECTIONAL_TREE_SHARE);
     let mut vegetation: Vec<_> = map
-        .scatter_vegetation()
+        .scatter_vegetation_with_tree_ratio(directional_share)
         .into_iter()
         .filter(|instance| {
             let dx = instance.position[0] - center_x;
@@ -269,6 +277,7 @@ fn setup_scene(
     let showcase_tree = (center_x + 6.0, center_z - 4.5);
     vegetation.push(VegetationInstance {
         kind: VegetationKind::Broadleaf,
+        defense: TreeDefense::Omni,
         position: [
             showcase_tree.0,
             map.height_at(showcase_tree.0, showcase_tree.1),
@@ -276,6 +285,20 @@ fn setup_scene(
         ],
         scale: 1.0,
         rotation: 0.35,
+    });
+    // Pair the showcase omni tree with one directional defensive tree so the
+    // two modes can be compared side by side at spawn (ADR-0031).
+    let showcase_directional = (center_x - 6.0, center_z - 4.5);
+    vegetation.push(VegetationInstance {
+        kind: VegetationKind::Broadleaf,
+        defense: TreeDefense::Directional,
+        position: [
+            showcase_directional.0,
+            map.height_at(showcase_directional.0, showcase_directional.1),
+            showcase_directional.1,
+        ],
+        scale: 1.0,
+        rotation: -0.35,
     });
     // A few grass clumps around the protagonist / spawn point.
     for index in 0..12u64 {
@@ -286,6 +309,7 @@ fn setup_scene(
         let z = spawn_z + angle.sin() * radius;
         vegetation.push(VegetationInstance {
             kind: VegetationKind::GrassTuft,
+            defense: TreeDefense::Omni,
             position: [x, map.height_at(x, z), z],
             scale: 0.85 + 0.35 * lowpoly::rand_unit(seed.0, index, 13),
             rotation: lowpoly::rand_unit(seed.0, index, 14) * std::f32::consts::TAU,
@@ -301,6 +325,7 @@ fn setup_scene(
         let z = spawn_z + angle.sin() * radius;
         vegetation.push(VegetationInstance {
             kind: VegetationKind::TallGrass,
+            defense: TreeDefense::Omni,
             position: [x, map.height_at(x, z), z],
             scale: 0.95 + 0.18 * lowpoly::rand_unit(seed.0, index, 23),
             rotation: lowpoly::rand_unit(seed.0, index, 24) * std::f32::consts::TAU,
@@ -496,24 +521,27 @@ fn setup_scene(
         let low_to_ground = instance.kind == VegetationKind::Broadleaf
             && gx * gx + gz * gz <= LOW_GROVE_RADIUS * LOW_GROVE_RADIUS;
         let layout = match lod {
-            canopy::CanopyLod::Detailed => canopy::generate_layout_profiled(
+            canopy::CanopyLod::Detailed => canopy::generate_layout_profiled_mode(
                 tree_seed,
                 instance.kind,
                 instance.scale,
                 low_to_ground,
+                instance.defense,
             ),
-            canopy::CanopyLod::Simple => canopy::generate_simple_layout_profiled(
+            canopy::CanopyLod::Simple => canopy::generate_simple_layout_profiled_mode(
                 tree_seed,
                 instance.kind,
                 instance.scale,
                 low_to_ground,
+                instance.defense,
             ),
-            canopy::CanopyLod::Distant => canopy::generate_lod_layout_profiled(
+            canopy::CanopyLod::Distant => canopy::generate_lod_layout_profiled_mode(
                 tree_seed,
                 instance.kind,
                 instance.scale,
                 canopy::CanopyLod::Distant,
                 low_to_ground,
+                instance.defense,
             ),
         };
         if is_tree {
@@ -531,6 +559,11 @@ fn setup_scene(
             } else {
                 Vec::new()
             };
+            let solid_blocks = if lod == canopy::CanopyLod::Detailed {
+                layout.solid_boxes(origin)
+            } else {
+                Vec::new()
+            };
             let trunk_top = layout.trunk_top;
             let trunk_width = (base_radius * 2.0 * instance.scale).max(0.16);
             let trunk_box = CollisionBox {
@@ -545,6 +578,7 @@ fn setup_scene(
                 .entries
                 .push(tree_lifecycle::TreeCollisionEntry {
                     trunk: trunk_box,
+                    boxes: solid_blocks,
                     platforms,
                     alive: true,
                 });

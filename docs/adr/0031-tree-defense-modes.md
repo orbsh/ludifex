@@ -1,6 +1,6 @@
 # 0031 — Tree defense modes: omni-directional default and directional defensive trees
 
-Status: Accepted 2026-12-31 (design ruling; implementation pending)
+Status: Accepted 2026-12-31 (tree modes landed 2027-01-01; special construction UI pending)
 
 ## Context
 
@@ -21,7 +21,6 @@ Trees currently all use the layered canopy generation from ADR-0027 with vertica
 
 ## Consequences
 
-- Tree data needs a kind/collision-mode axis: omni-directional default trees (no vertical faces, randomly thickened horizontal cover blocks) and selectable directional defensive trees (existing generation).
-- Scene scattering and placement need a configurable omni:directional ratio; the dev scene default is 8:2 for side-by-side debugging.
-- Directional trees get a special construction path and destruction by rushing to the base to chop or by bombardment; wall enclosure becomes an effective fortification pattern.
-- ADR-0027's layered canopy mechanism is the implementation of the optional directional kind; implementation of the two-kind split is pending.
+- `VegetationInstance` carries `TreeDefense { Omni (default), Directional }`. Omni generation reuses each species layout, drops every vertical face, and in detailed LOD thickens 28% of horizontal slabs downward by 0.15–0.75 m (conifer cap 0.30 m) with the top level unchanged; thickened slabs become full-collision cover boxes (stored in `TreeCollisionEntry.boxes`, merged into `LudifexObstacles.static_boxes`, removed on felling) instead of mere one-way planks.
+- Scatter uses `DEFAULT_DIRECTIONAL_TREE_SHARE = 0.2` (8:2 omni:directional); the app can override it with `LUDIFEX_DIRECTIONAL_TREE_RATIO=0..1`. The dev clearing places a showcase omni tree and a directional tree side by side for comparison.
+- Directional trees keep the ADR-0027 layered generation unchanged and are off by default; existing chop/shockwave felling applies to both kinds. A special defensive construction UI and wall-enclosure fortification interaction remain pending.
