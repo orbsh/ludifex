@@ -2101,9 +2101,7 @@ fn drive_player(
             ];
             let resolved =
                 obstacles.resolve(from, desired, locomotion.feet_y, PLAYER_RADIUS, body_height);
-            let extent = map.cells as f32 * map.cell_size;
-            let next_x = resolved[0].clamp(0.0, extent);
-            let next_z = resolved[1].clamp(0.0, extent);
+            let [next_x, next_z] = map.clamp_point(resolved[0], resolved[1]);
             let blocked =
                 (resolved[0] - desired[0]).abs() + (resolved[1] - desired[1]).abs() > 0.01;
             let forward_held = input.move_axis[2] > 0.3;

@@ -49,4 +49,6 @@ ludifex-bevy = { path = "../ludifex-bevy" }
 ludifex-kernel = { path = "../ludifex-kernel", features = ["mesh-backend"] }
 ludifex-logic = { path = "../ludifex-logic" }
 ludifex-world = { path = "../ludifex-world" }
+serde.workspace = true
+postcard.workspace = true
 winit = { version = "0.30.13", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "rwh_06"] }

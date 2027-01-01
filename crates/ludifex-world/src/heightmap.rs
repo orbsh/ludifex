@@ -82,7 +82,19 @@ impl TerrainMesh {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// Footprint of the heightfield: a full rectangle or a flat-top hexagon
+/// centred in a square grid (diameter = 2 * radius). Points outside the hex
+/// are not land: meshes, scatter, movement and chunks clip to it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub enum MapShape {
+    #[default]
+    Rect,
+    Hex {
+        radius: f32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeightMap {
     pub cells: usize,
     pub cell_size: f32,
@@ -95,6 +107,8 @@ pub struct HeightMap {
     /// Per cell sunlight 0..1 (slope + hillshade ray march).
     pub sunlight: Vec<f32>,
     pub version: u64,
+    #[serde(default)]
+    pub shape: MapShape,
 }
 
 impl HeightMap {
@@ -113,6 +127,7 @@ impl HeightMap {
             moisture: vec![0.0; cells * cells],
             sunlight: vec![1.0; cells * cells],
             version: 0,
+            shape: MapShape::Rect,
         }
     }
 
@@ -155,11 +170,110 @@ impl HeightMap {
             moisture: vec![0.0; cells * cells],
             sunlight: vec![1.0; cells * cells],
             version: 1,
+            shape: MapShape::Rect,
         };
         map.carve_rivers();
         map.compute_moisture();
         map.compute_sunlight();
         map
+    }
+
+    /// Default 100 m diameter flat-top hexagon map: 112 m square grid so the
+    /// 16 m chunk lattice stays integral; playable land is the centred hex
+    /// of radius 50 m. Height composition follows the dev showcase map seeded
+    /// with hex-relative peaks, rivers, moisture and sunlight fields.
+    pub fn hex(seed: u64) -> Self {
+        let cells = 112usize;
+        let cell_size = 1.0f32;
+        let n = cells + 1;
+        let center = cells as f32 * cell_size * 0.5;
+        let radius = 50.0f32;
+        let mut heights = vec![0.0f32; n * n];
+        let peaks = [
+            (center + 22.0, center - 24.0, 26.0f32, 34.0f32),
+            (center - 26.0, center + 22.0, 17.0, 28.0),
+            (center - 12.0, center - 28.0, 10.0, 24.0),
+        ];
+        for j in 0..n {
+            for i in 0..n {
+                let x = i as f32 * cell_size;
+                let z = j as f32 * cell_size;
+                let rolling = value_noise(seed, x / 34.0, z / 34.0) * 4.2
+                    + value_noise(seed ^ 0x55aa, x / 15.0, z / 15.0) * 1.3;
+                let mut mountains = 0.0f32;
+                for (px, pz, ph, pr) in peaks {
+                    let d2 = ((x - px).powi(2) + (z - pz).powi(2)) / (pr * pr);
+                    let falloff = (-d2 * 2.2).exp();
+                    let ridge = 1.0 - value_noise(seed ^ 0x1234, x / 21.0, z / 21.0).abs();
+                    mountains += ph * falloff * (0.55 + 0.55 * ridge * ridge);
+                }
+                let h = (7.0 + rolling + mountains).clamp(1.0, MAX_HEIGHT);
+                heights[j * n + i] = h;
+            }
+        }
+        let mut map = Self {
+            cells,
+            cell_size,
+            seed,
+            heights,
+            river: vec![f32::NAN; cells * cells],
+            moisture: vec![0.0; cells * cells],
+            sunlight: vec![1.0; cells * cells],
+            version: 1,
+            shape: MapShape::Hex { radius },
+        };
+        map.carve_rivers();
+        map.compute_moisture();
+        map.compute_sunlight();
+        map
+    }
+
+    pub fn extent(&self) -> f32 {
+        self.cells as f32 * self.cell_size
+    }
+
+    /// Whether a world-space point is part of the map's playable footprint.
+    pub fn contains_point(&self, world_x: f32, world_z: f32) -> bool {
+        match self.shape {
+            MapShape::Rect => {
+                let extent = self.extent();
+                world_x >= 0.0 && world_z >= 0.0 && world_x <= extent && world_z <= extent
+            }
+            MapShape::Hex { radius } => {
+                let center = self.extent() * 0.5;
+                let dx = (world_x - center).abs();
+                let dz = (world_z - center).abs();
+                let half_h = radius * 0.866_025_4;
+                dx <= radius && dz <= half_h && dx * 0.866_025_4 + dz * 0.5 <= half_h
+            }
+        }
+    }
+
+    /// Clamps a position into the map footprint (rectangle or hexagon).
+    pub fn clamp_point(&self, world_x: f32, world_z: f32) -> [f32; 2] {
+        match self.shape {
+            MapShape::Rect => {
+                let extent = self.extent();
+                [world_x.clamp(0.0, extent), world_z.clamp(0.0, extent)]
+            }
+            MapShape::Hex { radius } => {
+                let center = self.extent() * 0.5;
+                let dx = world_x - center;
+                let dz = world_z - center;
+                let ax = dx.abs();
+                let az = dz.abs();
+                let half_h = radius * 0.866_025_4;
+                let ex = ax / radius;
+                let ez = az / half_h;
+                let es = (ax * 0.866_025_4 + az * 0.5) / half_h;
+                let scale = ex.max(ez).max(es);
+                if scale <= 1.0 {
+                    [world_x, world_z]
+                } else {
+                    [center + dx / scale, center + dz / scale]
+                }
+            }
+        }
     }
 
     fn idx(&self, i: usize, j: usize) -> usize {
@@ -403,7 +517,10 @@ impl HeightMap {
         let mut chunks = Vec::with_capacity(per_side * per_side);
         for cz in 0..per_side {
             for cx in 0..per_side {
-                chunks.push(chunk_from_coords(cx as i32, cz as i32));
+                let chunk = chunk_from_coords(cx as i32, cz as i32);
+                if self.contains_chunk(chunk) {
+                    chunks.push(chunk);
+                }
             }
         }
         chunks
@@ -412,7 +529,27 @@ impl HeightMap {
     pub fn contains_chunk(&self, chunk: ChunkId) -> bool {
         let (cx, cz) = chunk_coords(chunk);
         let per_side = (self.cells as f32 * self.cell_size / CHUNK_SIZE as f32) as i32;
-        cx >= 0 && cz >= 0 && cx < per_side && cz < per_side
+        if cx < 0 || cz < 0 || cx >= per_side || cz >= per_side {
+            return false;
+        }
+        match self.shape {
+            MapShape::Rect => true,
+            MapShape::Hex { .. } => {
+                let cells_per_chunk = (CHUNK_SIZE as f32 / self.cell_size) as usize;
+                let base_i = (cx as usize) * cells_per_chunk;
+                let base_j = (cz as usize) * cells_per_chunk;
+                for j in 0..cells_per_chunk {
+                    for i in 0..cells_per_chunk {
+                        let x = (base_i + i) as f32 * self.cell_size + self.cell_size * 0.5;
+                        let z = (base_j + j) as f32 * self.cell_size + self.cell_size * 0.5;
+                        if self.contains_point(x, z) {
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+        }
     }
 
     /// Builds one chunk's heightfield grid mesh plus water quads for river
@@ -444,6 +581,11 @@ impl HeightMap {
         let mut indices = Vec::with_capacity(cells_per_chunk * cells_per_chunk * 2);
         for j in 0..cells_per_chunk {
             for i in 0..cells_per_chunk {
+                let cx_world = origin_x + (i as f32 + 0.5) * self.cell_size;
+                let cz_world = origin_z + (j as f32 + 0.5) * self.cell_size;
+                if !self.contains_point(cx_world, cz_world) {
+                    continue;
+                }
                 let p0 = (j * side + i) as u32;
                 let p1 = p0 + 1;
                 let p3 = p0 + side as u32;
@@ -464,6 +606,11 @@ impl HeightMap {
                 }
                 let level = self.river[self.cell_idx(gi, gj)];
                 if !level.is_finite() {
+                    continue;
+                }
+                let cx_world = origin_x + (i as f32 + 0.5) * self.cell_size;
+                let cz_world = origin_z + (j as f32 + 0.5) * self.cell_size;
+                if !self.contains_point(cx_world, cz_world) {
                     continue;
                 }
                 let base = positions.len() as u32;
@@ -505,6 +652,11 @@ impl HeightMap {
         let cells = self.cells;
         for j in 0..cells {
             for i in 0..cells {
+                let wx = (i as f32 + 0.5) * self.cell_size;
+                let wz = (j as f32 + 0.5) * self.cell_size;
+                if !self.contains_point(wx, wz) {
+                    continue;
+                }
                 let index = self.cell_idx(i, j);
                 if self.river[index].is_finite() {
                     continue;
@@ -585,6 +737,9 @@ impl HeightMap {
                 let jz = ((hash >> 24) & 0xff) as f32 / 255.0;
                 let wx = (i as f32 + jx) * self.cell_size;
                 let wz = (j as f32 + jz) * self.cell_size;
+                if !self.contains_point(wx, wz) {
+                    continue;
+                }
                 let ci = ((wx / self.cell_size).floor() as usize).min(self.cells - 1);
                 let cj = ((wz / self.cell_size).floor() as usize).min(self.cells - 1);
                 if self.river[self.cell_idx(ci, cj)].is_finite() {
@@ -859,5 +1014,35 @@ mod tree_defense_tests {
                 ))
                 .all(|instance| instance.defense == TreeDefense::Omni)
         );
+    }
+
+    #[test]
+    fn hex_map_clips_terrain_scatter_and_movement_to_the_hexagon() {
+        let map = HeightMap::hex(2026);
+        let center = map.extent() * 0.5;
+        assert!(map.contains_point(center, center));
+        assert!(
+            !map.contains_point(0.5, 0.5),
+            "square corner is outside the hex"
+        );
+        assert!(
+            !map.contains_point(111.5, 111.5),
+            "square corner is outside the hex"
+        );
+        let chunks = map.chunk_ids();
+        assert!(
+            chunks.len() > 16 && chunks.len() < 49,
+            "hex clips 7x7 chunks: {}",
+            chunks.len()
+        );
+        let instances = map.scatter_vegetation_with_tree_ratio(0.2);
+        assert!(!instances.is_empty());
+        assert!(
+            instances
+                .iter()
+                .all(|instance| map.contains_point(instance.position[0], instance.position[2]))
+        );
+        let [x, z] = map.clamp_point(-50.0, center);
+        assert!((x - (center - 50.0)).abs() < 0.01 && (z - center).abs() < 0.01);
     }
 }

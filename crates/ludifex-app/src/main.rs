@@ -53,6 +53,8 @@ use ludifex_logic::{ChildSpec, ProcessLogicHost};
 use ludifex_world::{
     DEFAULT_DIRECTIONAL_TREE_SHARE, HeightMap, TreeDefense, VegetationInstance, VegetationKind,
 };
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use ui::LudifexUiPlugin;
 
 const DEFAULT_SEED: u64 = 2026;
@@ -135,6 +137,101 @@ pub(crate) struct CharacterSpawn {
     pub asset_path: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SceneId {
+    World,
+    Arena,
+}
+
+impl SceneId {
+    fn file_name(self) -> &'static str {
+        match self {
+            SceneId::World => "world",
+            SceneId::Arena => "arena",
+        }
+    }
+}
+
+/// Serializable per-scene snapshot. Scenes are stored in separate files under
+/// the scene store root so the main world and subspaces never share storage.
+#[derive(Clone, Serialize, Deserialize)]
+struct SceneSnapshot {
+    version: u32,
+    world_seed: u64,
+    heightmap: Option<HeightMap>,
+    player_position: [f32; 3],
+    player_yaw: f32,
+    player_pitch: f32,
+    player_speed: f32,
+    anchor: [f32; 3],
+}
+
+#[derive(Resource, Clone)]
+struct SceneStorage {
+    root: PathBuf,
+}
+
+impl SceneStorage {
+    fn from_env() -> Self {
+        let root = std::env::var_os("LUDIFEX_SCENE_STORE")
+            .map(PathBuf::from)
+            .or_else(|| {
+                let base = std::env::var_os("XDG_DATA_HOME")
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        std::env::var_os("HOME")
+                            .map(|home| PathBuf::from(home).join(".local").join("share"))
+                    })?;
+                Some(base.join("ludifex").join("scenes"))
+            })
+            .unwrap_or_else(|| PathBuf::from("ludifex-scenes"));
+        Self { root }
+    }
+
+    fn path(&self, scene: SceneId) -> PathBuf {
+        self.root.join(format!("{}.scene", scene.file_name()))
+    }
+
+    fn save(&self, scene: SceneId, snapshot: &SceneSnapshot) -> Result<PathBuf, String> {
+        std::fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
+        let bytes = postcard::to_stdvec(snapshot).map_err(|e| e.to_string())?;
+        let path = self.path(scene);
+        let tmp = path.with_extension("scene.tmp");
+        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+
+    fn load(&self, scene: SceneId) -> Result<Option<SceneSnapshot>, String> {
+        let path = self.path(scene);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        let snapshot: SceneSnapshot = postcard::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        Ok(Some(snapshot))
+    }
+}
+
+fn capture_scene_snapshot(
+    world: &ludifex_world::World,
+    player_transform: Transform,
+    player: &LudifexPlayer,
+    anchor: Vec3,
+    world_seed: u64,
+) -> SceneSnapshot {
+    SceneSnapshot {
+        version: 1,
+        world_seed,
+        heightmap: world.heightmap().cloned(),
+        player_position: player_transform.translation.to_array(),
+        player_yaw: player.yaw,
+        player_pitch: player.pitch,
+        player_speed: player.speed,
+        anchor: anchor.to_array(),
+    }
+}
+
 fn main() {
     let seed = std::env::args()
         .nth(1)
@@ -144,6 +241,7 @@ fn main() {
     let asset_root = format!("{}/../../assets", env!("CARGO_MANIFEST_DIR"));
     App::new()
         .insert_resource(DevSeed(seed))
+        .insert_resource(SceneStorage::from_env())
         .init_resource::<AppliedSeasonGround>()
         .init_resource::<SubspaceState>()
         .init_resource::<WorldStreaming>()
@@ -191,7 +289,13 @@ fn main() {
         .add_systems(Startup, (setup_shared_shell, setup_scene).chain())
         .add_systems(
             Update,
-            (apply_season_ground, drive_subspace, stream_world_content),
+            (
+                apply_season_ground,
+                drive_subspace,
+                stream_world_content,
+                autosave_scene,
+                save_scene_on_exit,
+            ),
         )
         .add_systems(
             PostUpdate,
@@ -235,6 +339,7 @@ fn setup_scene(
     asset_server: Res<AssetServer>,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
     mut modes: ResMut<LudifexModes>,
+    storage: Res<SceneStorage>,
 ) {
     if let Ok(name) = std::env::var("LUDIFEX_START_MODE")
         && let Some(mode) = MainMode::parse(&name)
@@ -256,6 +361,7 @@ fn setup_scene(
             &asset_server,
             &mut animation_graphs,
             &mut visibility,
+            &storage,
         );
         return;
     }
@@ -263,9 +369,13 @@ fn setup_scene(
     // mountains are never distance-culled into transparent sky.
     visibility.radius_chunks = 16;
     visibility.max_distance = 1024.0;
-    let map = HeightMap::dev(seed.0);
-    let center_x = 64.0f32;
-    let center_z = 64.0f32;
+    let saved_snapshot = storage.load(SceneId::World).ok().flatten();
+    let map = saved_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.heightmap.clone())
+        .unwrap_or_else(|| HeightMap::hex(seed.0));
+    let center_x = map.extent() * 0.5;
+    let center_z = map.extent() * 0.5;
     let clearing_radius = 18.0f32;
     let fence_radius = 10.0f32;
     let mut map = map;
@@ -527,14 +637,28 @@ fn setup_scene(
         load_radius: 90.0,
         keep_radius: 120.0,
     });
-    let initial_anchor = spawn_list[0].position.into();
+    let saved_pose = saved_snapshot.as_ref().map(|snapshot| {
+        (
+            Vec3::from_array(snapshot.player_position),
+            snapshot.player_yaw,
+            snapshot.player_pitch,
+            snapshot.player_speed,
+            Vec3::from_array(snapshot.anchor),
+        )
+    });
+    let initial_anchor = saved_pose
+        .map(|(_, _, _, _, anchor)| anchor)
+        .unwrap_or_else(|| spawn_list[0].position.into());
     commands.insert_resource(ProtagonistAnchor(initial_anchor));
+    let (player_pos, player_yaw, player_pitch, player_speed) = saved_pose
+        .map(|(pos, yaw, pitch, speed, _)| (pos, yaw, pitch, speed))
+        .unwrap_or_else(|| (Vec3::new(spawn_x, spawn_y, spawn_z), 0.0, -0.12, 3.2));
     commands.spawn((
-        Transform::from_xyz(spawn_x, spawn_y, spawn_z),
+        Transform::from_translation(player_pos),
         LudifexPlayer {
-            yaw: 0.0,
-            pitch: -0.12,
-            speed: 3.2,
+            yaw: player_yaw,
+            pitch: player_pitch,
+            speed: player_speed,
         },
     ));
 
@@ -1170,12 +1294,17 @@ fn setup_arena_scene(
     asset_server: &AssetServer,
     animation_graphs: &mut Assets<AnimationGraph>,
     visibility: &mut ChunkVisibility,
+    storage: &SceneStorage,
 ) {
     visibility.radius_chunks = 16;
     visibility.max_distance = 1024.0;
     let center = Vec3::new(32.0, 0.0, 32.0);
+    let saved_snapshot = storage.load(SceneId::Arena).ok().flatten();
     // Flat map is tiny (64 m) and cheap; the wooden floor sits just above it.
-    let map = HeightMap::new_flat(64, 1.0, 0.0);
+    let map = saved_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.heightmap.clone())
+        .unwrap_or_else(|| HeightMap::new_flat(64, 1.0, 0.0));
     world.0.set_heightmap(map);
     let mut floor = lowpoly::FlatMesh::default();
     for plank in 0..14 {
@@ -1274,14 +1403,33 @@ fn setup_arena_scene(
         load_radius: 64.0,
         keep_radius: 80.0,
     });
-    commands.insert_resource(ProtagonistAnchor(center));
-    let spawn_y = center.y + 1.7;
+    let saved_pose = saved_snapshot.as_ref().map(|snapshot| {
+        (
+            Vec3::from_array(snapshot.player_position),
+            snapshot.player_yaw,
+            snapshot.player_pitch,
+            snapshot.player_speed,
+            Vec3::from_array(snapshot.anchor),
+        )
+    });
+    let initial_anchor = saved_pose.map(|(_, _, _, _, a)| a).unwrap_or(center);
+    commands.insert_resource(ProtagonistAnchor(initial_anchor));
+    let (player_pos, player_yaw, player_pitch, player_speed) = saved_pose
+        .map(|(pos, yaw, pitch, speed, _)| (pos, yaw, pitch, speed))
+        .unwrap_or_else(|| {
+            (
+                Vec3::new(center.x, center.y + 1.7, center.z),
+                0.0,
+                -0.12,
+                3.2,
+            )
+        });
     commands.spawn((
-        Transform::from_xyz(center.x, spawn_y, center.z),
+        Transform::from_translation(player_pos),
         LudifexPlayer {
-            yaw: 0.0,
-            pitch: -0.12,
-            speed: 3.2,
+            yaw: player_yaw,
+            pitch: player_pitch,
+            speed: player_speed,
         },
     ));
 }
@@ -1621,6 +1769,8 @@ struct SubspaceResources<'w, 's> {
     materials: ResMut<'w, Assets<StandardMaterial>>,
     mannequin_assets: Res<'w, mannequin::MannequinAssets>,
     terrain_streaming: ResMut<'w, TerrainStreaming>,
+    storage: Res<'w, SceneStorage>,
+    dev_seed: Res<'w, DevSeed>,
     _marker: std::marker::PhantomData<&'s ()>,
 }
 
@@ -1646,6 +1796,8 @@ fn drive_subspace(
         mut materials,
         mannequin_assets,
         mut terrain_streaming,
+        storage,
+        dev_seed,
         _marker: _,
     } = ctx;
     if let Some(enter) = state.request.take() {
@@ -1665,11 +1817,28 @@ fn drive_subspace(
                 player: *player,
                 selected_characters: console.selected_characters.clone(),
             });
+            let snapshot =
+                capture_scene_snapshot(&world.0, *player_transform, player, anchor.0, dev_seed.0);
+            if let Err(error) = storage.save(SceneId::World, &snapshot) {
+                eprintln!("scene save failed: {error}");
+            }
             state.loading = Some(SubspaceLoad {
                 entering: true,
                 stage: 0,
             });
         } else if !enter && state.inside && state.loading.is_none() {
+            if let Some((player_transform, player)) = players.iter().next() {
+                let snapshot = capture_scene_snapshot(
+                    &world.0,
+                    *player_transform,
+                    player,
+                    anchor.0,
+                    dev_seed.0,
+                );
+                if let Err(error) = storage.save(SceneId::Arena, &snapshot) {
+                    eprintln!("scene save failed: {error}");
+                }
+            }
             state.loading = Some(SubspaceLoad {
                 entering: false,
                 stage: 0,
@@ -1822,6 +1991,88 @@ fn drive_subspace(
         }
     } else {
         state.loading = Some(load);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn save_active_scene(
+    state: &SubspaceState,
+    storage: &SceneStorage,
+    world: &LudifexWorld,
+    seed: DevSeed,
+    anchor: Vec3,
+    player_transform: Transform,
+    player: &LudifexPlayer,
+) -> Result<(), String> {
+    let scene = if state.inside || state.loading.as_ref().is_some_and(|load| load.entering) {
+        SceneId::Arena
+    } else {
+        SceneId::World
+    };
+    let snapshot = capture_scene_snapshot(&world.0, player_transform, player, anchor, seed.0);
+    storage.save(scene, &snapshot).map(|_| ())
+}
+
+/// Saves the active scene snapshot when the app exits. The main world and the
+/// arena live in separate files; a subspace exit also saves before restoring.
+fn save_scene_on_exit(
+    mut exits: MessageReader<AppExit>,
+    state: Res<SubspaceState>,
+    storage: Res<SceneStorage>,
+    world: Res<LudifexWorld>,
+    seed: Res<DevSeed>,
+    anchor: Res<ProtagonistAnchor>,
+    players: Query<(&Transform, &LudifexPlayer)>,
+) {
+    if exits.read().next().is_none() {
+        return;
+    }
+    let Some((player_transform, player)) = players.iter().next() else {
+        return;
+    };
+    if let Err(error) = save_active_scene(
+        &state,
+        &storage,
+        &world,
+        *seed,
+        anchor.0,
+        *player_transform,
+        player,
+    ) {
+        eprintln!("scene save failed: {error}");
+    }
+}
+
+/// Periodically persists the active scene, so closing the window without a
+/// graceful exit (or a crash) still leaves the scene available next launch.
+#[allow(clippy::too_many_arguments)]
+fn autosave_scene(
+    time: Res<Time>,
+    mut last_save: Local<f32>,
+    state: Res<SubspaceState>,
+    storage: Res<SceneStorage>,
+    world: Res<LudifexWorld>,
+    seed: Res<DevSeed>,
+    anchor: Res<ProtagonistAnchor>,
+    players: Query<(&Transform, &LudifexPlayer)>,
+) {
+    if time.elapsed_secs() - *last_save < 2.0 {
+        return;
+    }
+    *last_save = time.elapsed_secs();
+    let Some((player_transform, player)) = players.iter().next() else {
+        return;
+    };
+    if let Err(error) = save_active_scene(
+        &state,
+        &storage,
+        &world,
+        *seed,
+        anchor.0,
+        *player_transform,
+        player,
+    ) {
+        eprintln!("scene save failed: {error}");
     }
 }
 
@@ -2370,6 +2621,55 @@ mod tests {
     use super::*;
     use ludifex_bevy::{LudifexCamera, LudifexCharacters};
     use ludifex_world::World as TerrainWorld;
+
+    #[test]
+    fn scene_store_keeps_world_and_arena_separate() {
+        use std::fs;
+        let dir =
+            std::env::temp_dir().join(format!("ludifex-scene-store-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let storage = SceneStorage { root: dir.clone() };
+        let map = HeightMap::hex(7);
+        let world_snapshot = SceneSnapshot {
+            version: 1,
+            world_seed: 7,
+            heightmap: Some(map.clone()),
+            player_position: [12.0, 8.0, 34.0],
+            player_yaw: 0.5,
+            player_pitch: -0.2,
+            player_speed: 4.0,
+            anchor: [12.0, 7.0, 34.0],
+        };
+        storage.save(SceneId::World, &world_snapshot).unwrap();
+        assert!(storage.load(SceneId::Arena).unwrap().is_none());
+        let loaded = storage.load(SceneId::World).unwrap().unwrap();
+        assert_eq!(loaded.world_seed, 7);
+        assert_eq!(loaded.player_position, [12.0, 8.0, 34.0]);
+        assert_eq!(loaded.heightmap.unwrap().heights, map.heights);
+        let arena_snapshot = SceneSnapshot {
+            heightmap: None,
+            player_position: [32.0, 1.7, 32.0],
+            ..world_snapshot
+        };
+        storage.save(SceneId::Arena, &arena_snapshot).unwrap();
+        assert_eq!(
+            storage
+                .load(SceneId::Arena)
+                .unwrap()
+                .unwrap()
+                .player_position,
+            [32.0, 1.7, 32.0]
+        );
+        assert_eq!(
+            storage
+                .load(SceneId::World)
+                .unwrap()
+                .unwrap()
+                .player_position,
+            [12.0, 8.0, 34.0]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn subspace_command_validates_enter_and_exit() {
