@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use bevy::material::AlphaMode;
 use bevy::prelude::*;
 use ludifex_bevy::LudifexObstacles;
+use ludifex_world::VegetationKind;
 
 use crate::canopy::{CanopyMaterials, CanopySeason, CanopyVisual};
 use crate::{FollowCamera, ProtagonistAnchor};
@@ -140,10 +141,18 @@ fn fade_canopies(
             .faded_shadow
             .get(&(*season, kind))
             .unwrap_or(&materials.faded_outline);
+        // Winter leafless trees use the transparent-phase winter outline; do
+        // not let the per-frame fade restore the opaque outline material over
+        // it (the opaque hull paints leaf panels black/grey in winter).
+        let outline_normal = if *season == CanopySeason::Winter && kind != VegetationKind::Conifer {
+            &materials.outline_winter
+        } else {
+            &materials.outline
+        };
         let swaps = [
             (
                 visual.outline_child,
-                &materials.outline,
+                outline_normal,
                 &materials.faded_outline,
             ),
             (
