@@ -150,8 +150,9 @@ and large random holes can drop a walker to a lower tier.
     0.10, Blend, no depth write) plus an invisible opaque `WinterDepthMaterial`
     (`winter_depth.wgsl`, color write mask empty, opaque-phase depth write) and a
     transparent-phase alpha=1 `outline_winter`; snow floors use `floor_snow`
-    (alpha 0.90) with the normal outline; clear/rain floors use the
-    `winter_floor` haze mesh and `outline_winter`.
+    (alpha 0.90) with the transparent-phase `outline_winter` backed by the same
+    invisible floor depth prepass; clear/rain floors use the `winter_floor` haze
+    mesh and `outline_winter`.
 
 ## Why not
 

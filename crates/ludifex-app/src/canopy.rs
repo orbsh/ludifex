@@ -2524,13 +2524,14 @@ pub(crate) fn spawn_canopy(
     let floor_visible = vis(look.floor_faces);
     let floor_outline_visible = vis(look.floor_outline);
     let floor_haze_visible = vis(look.floor_haze);
+    let floor_outline_depth_visible = vis(look.floor_haze || look.snow_floor);
     let floor_contour_visible = vis(look.floor_contour);
     let outline_material = if look.leaf_haze {
         materials.outline_winter.clone()
     } else {
         materials.outline.clone()
     };
-    let floor_outline_material = if look.floor_haze {
+    let floor_outline_material = if look.floor_haze || look.snow_floor {
         materials.outline_winter.clone()
     } else {
         materials.outline.clone()
@@ -2624,13 +2625,13 @@ pub(crate) fn spawn_canopy(
             .id()
     };
     let winter_floor_depth_child = if winter_floor_empty {
-        commands.spawn((floor_haze_visible,)).id()
+        commands.spawn((floor_outline_depth_visible,)).id()
     } else {
         commands
             .spawn((
                 Mesh3d(winter_floor_mesh.clone()),
                 MeshMaterial3d(materials.winter_depth.clone()),
-                floor_haze_visible,
+                floor_outline_depth_visible,
             ))
             .id()
     };
@@ -2770,7 +2771,7 @@ fn apply_canopy_season(
         set_vis(
             &mut visibility_nodes,
             visual.winter_floor_depth_child,
-            look.floor_haze,
+            look.floor_haze || look.snow_floor,
         );
         set_vis(
             &mut visibility_nodes,
@@ -2809,7 +2810,7 @@ fn apply_canopy_season(
             &materials.outline
         };
         set_mat(&mut material_nodes, visual.outline_child, outline);
-        let floor_outline = if look.floor_haze {
+        let floor_outline = if look.floor_haze || look.snow_floor {
             &materials.outline_winter
         } else {
             &materials.outline
