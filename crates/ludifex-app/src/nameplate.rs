@@ -69,20 +69,25 @@ pub(crate) fn spawn_nameplate(commands: &mut Commands, target: Entity, text: &st
 fn sync_nameplates(
     frame: Res<ViewportFrame>,
     cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
-    nameplates: Query<(&Nameplate, &Transform)>,
-    mut labels: Query<(&NameplateLabel, &mut Node, &mut Visibility)>,
+    nameplates: Query<(&Nameplate, &Transform, Option<&Visibility>), Without<NameplateLabel>>,
+    mut labels: Query<(Entity, &NameplateLabel, &mut Node, &mut Visibility)>,
+    mut commands: Commands,
 ) {
     let Some((camera, camera_transform)) = cameras.iter().next() else {
         return;
     };
-    for (label, mut node, mut visibility) in &mut labels {
-        let projected = nameplates
-            .get(label.target)
-            .ok()
-            .and_then(|(plate, transform)| {
+    for (label_entity, label, mut node, mut visibility) in &mut labels {
+        let Ok((plate, transform, target_visibility)) = nameplates.get(label.target) else {
+            commands.entity(label_entity).despawn();
+            continue;
+        };
+        let hidden = target_visibility.is_some_and(|visibility| *visibility == Visibility::Hidden);
+        let projected = (!hidden)
+            .then(|| {
                 let anchor = transform.translation + Vec3::Y * plate.height;
                 world_to_frame_screen(&frame, camera, camera_transform, anchor)
-            });
+            })
+            .flatten();
         match projected {
             Some(screen) => {
                 node.left = px(screen.x - LABEL_WIDTH * 0.5);

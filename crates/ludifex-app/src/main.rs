@@ -46,7 +46,7 @@ use ludifex_bevy::{
     ActionState, CanopyPlatform, CharacterInfo, ChunkVisibility, CollisionBox, CollisionCylinder,
     CollisionRing, LudifexAction, LudifexCharacters, LudifexConsole, LudifexModes,
     LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld, MainMode, MoveAction,
-    PlayerLocomotion, StreamedTerrainChunk,
+    PlayerLocomotion, StreamedTerrainChunk, TerrainStreaming,
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
@@ -143,6 +143,7 @@ fn main() {
     App::new()
         .insert_resource(DevSeed(seed))
         .init_resource::<AppliedSeasonGround>()
+        .init_resource::<SubspaceState>()
         .add_plugins(
             DefaultPlugins
                 // Keep the window title, but don't print Bevy's "Creating new
@@ -183,8 +184,18 @@ fn main() {
             nameplate::LudifexNameplatePlugin,
             occlusion::LudifexOcclusionPlugin,
         ))
-        .add_systems(Startup, setup_scene)
-        .add_systems(Update, apply_season_ground)
+        .add_systems(
+            Startup,
+            (setup_shared_shell, setup_scene, spawn_subspace_loading_ui).chain(),
+        )
+        .add_systems(
+            Update,
+            (
+                apply_season_ground,
+                drive_subspace,
+                sync_subspace_loading_ui,
+            ),
+        )
         .add_systems(
             PostUpdate,
             (
@@ -223,7 +234,6 @@ fn setup_scene(
     mut meshes: ResMut<Assets<BevyMesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut depth_materials: ResMut<Assets<canopy::WinterDepthMaterial>>,
-    mut images: ResMut<Assets<Image>>,
     mut visibility: ResMut<ChunkVisibility>,
     asset_server: Res<AssetServer>,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
@@ -248,7 +258,6 @@ fn setup_scene(
             &mut meshes,
             &mut materials,
             &mut depth_materials,
-            &mut images,
             &asset_server,
             &mut animation_graphs,
             &mut visibility,
@@ -623,6 +632,10 @@ fn setup_scene(
         .collect();
     console.selected_characters = vec![0];
 
+    commands.insert_resource(TerrainStreaming {
+        load_radius: 90.0,
+        keep_radius: 120.0,
+    });
     // Logical player focus (no camera component): drive_player moves it.
     let initial_anchor = spawn_list[0].position.into();
     commands.insert_resource(ProtagonistAnchor(initial_anchor));
@@ -634,61 +647,6 @@ fn setup_scene(
             speed: 3.2,
         },
     ));
-    // The 3D scene renders to an offscreen image that the viewport frame
-    // draws; the 2D UI camera composites the frame, overlays and background.
-    let viewport_image = images.add(Image::new_target_texture(
-        1280,
-        720,
-        TextureFormat::Bgra8UnormSrgb,
-        None,
-    ));
-    let scene_camera = commands
-        .spawn((
-            Camera3d::default(),
-            Camera {
-                order: -1,
-                ..default()
-            },
-            RenderTarget::Image(viewport_image.into()),
-            Msaa::Sample4,
-            FollowCamera,
-            Transform::from_xyz(spawn_x, spawn_y, spawn_z),
-            Tonemapping::KhronosPbrNeutral,
-            DistanceFog {
-                color: Color::srgb(0.62, 0.78, 0.92),
-                falloff: FogFalloff::Linear {
-                    start: 80.0,
-                    end: 320.0,
-                },
-                ..default()
-            },
-        ))
-        .id();
-    commands.spawn((
-        Camera2d,
-        IsDefaultUiCamera,
-        Camera {
-            order: 1,
-            clear_color: Color::srgb(0.04, 0.055, 0.08).into(),
-            ..default()
-        },
-    ));
-    viewport_frame::spawn_viewport_frame(&mut commands, scene_camera);
-    commands.spawn((
-        DirectionalLight {
-            color: Color::srgb(1.0, 0.95, 0.84),
-            illuminance: 2_600.0,
-            shadow_maps_enabled: true,
-            ..default()
-        },
-        Transform::from_rotation(canopy::default_sun_rotation()),
-    ));
-    commands.insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.72, 0.82, 1.0),
-        brightness: 2_200.0,
-        ..default()
-    });
-    commands.insert_resource(ClearColor(Color::srgb(0.50, 0.74, 0.94)));
 
     // Procedural low-poly vegetation: parameterized trunk + crown variants per
     // kind (no regular primitive shapes). Materials stay per-kind; bark/stem
@@ -703,7 +661,13 @@ fn setup_scene(
         })
     };
     let fence_mat = mat(&mut materials, 0.36, 0.25, 0.15);
-    commands.spawn((Mesh3d(fence_handle), MeshMaterial3d(fence_mat)));
+    commands.spawn((
+        WorldSceneObject {
+            layer: SceneLayer::Terrain,
+        },
+        Mesh3d(fence_handle),
+        MeshMaterial3d(fence_mat),
+    ));
     let bark_mat = mat(&mut materials, 0.33, 0.23, 0.14);
     let faded_bark = materials.add(StandardMaterial {
         base_color: Color::srgba(0.33, 0.23, 0.14, 0.28),
@@ -767,6 +731,9 @@ fn setup_scene(
                 // trunk is built from 1-foot alternating dark/light bands.
                 let root = commands
                     .spawn((
+                        WorldSceneObject {
+                            layer: SceneLayer::Vegetation,
+                        },
                         trunk_transform,
                         tree_lifecycle::TreeTrunkRoot { index: tree_index },
                     ))
@@ -816,6 +783,9 @@ fn setup_scene(
             } else {
                 let root = commands
                     .spawn((
+                        WorldSceneObject {
+                            layer: SceneLayer::Vegetation,
+                        },
                         Mesh3d(unit_trunk_mesh.clone()),
                         MeshMaterial3d(bark_mat.clone()),
                         trunk_transform,
@@ -853,6 +823,9 @@ fn setup_scene(
             *season,
             *weather,
         );
+        commands.entity(canopy_root).insert(WorldSceneObject {
+            layer: SceneLayer::Vegetation,
+        });
         if let Some(tree_index) = tree_index {
             commands
                 .entity(canopy_root)
@@ -867,7 +840,7 @@ fn setup_scene(
         .and_then(|value| value.parse::<usize>().ok());
     let hero_light_scene =
         asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::LIGHT_ASSET_PATH));
-    let _ = spawn_characters(
+    let spawned_actors = spawn_characters(
         &mut commands,
         &mut meshes,
         &mut materials,
@@ -876,26 +849,13 @@ fn setup_scene(
         &spawn_list,
         face_budget,
     );
-    let ring_material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        unlit: true,
-        cull_mode: None,
-        metallic: 0.0,
-        perceptual_roughness: 0.8,
-        reflectance: 0.0,
-        ..default()
-    });
-    let ring_entity = commands
-        .spawn((
-            MeshMaterial3d(ring_material),
-            NotShadowCaster,
-            Visibility::Hidden,
-        ))
-        .id();
-    commands.insert_resource(CharacterRingVisual {
-        entity: ring_entity,
-        handle: None,
-    });
+    for (spawn, entity) in spawn_list.iter().zip(spawned_actors.iter()) {
+        if !spawn.protagonist {
+            commands.entity(*entity).insert(WorldSceneObject {
+                layer: SceneLayer::Characters,
+            });
+        }
+    }
 }
 
 /// Registers generated part meshes and materials for a non-GLB character.
@@ -931,7 +891,7 @@ fn sync_character_rings(
     cameras: Query<(&GlobalTransform, &Projection, &RenderTarget), With<FollowCamera>>,
     images: Res<Assets<Image>>,
     time: Option<Res<Time>>,
-    actors: Query<(&CharacterActor, &Transform)>,
+    actors: Query<(&CharacterActor, &Transform, Option<&Visibility>)>,
     mut visual: ResMut<CharacterRingVisual>,
     mut meshes: ResMut<Assets<BevyMesh>>,
     mut commands: Commands,
@@ -944,8 +904,10 @@ fn sync_character_rings(
     {
         let segments_per_ring = 40;
         let radius = 0.62;
-        for (actor, actor_transform) in &actors {
-            if !console.selected_characters.contains(&actor.id) {
+        for (actor, actor_transform, actor_visibility) in &actors {
+            if !console.selected_characters.contains(&actor.id)
+                || actor_visibility.is_some_and(|visibility| *visibility == Visibility::Hidden)
+            {
                 continue;
             }
             let center = actor_transform.translation;
@@ -1438,7 +1400,6 @@ fn setup_arena_scene(
     meshes: &mut Assets<BevyMesh>,
     materials: &mut Assets<StandardMaterial>,
     depth_materials: &mut Assets<canopy::WinterDepthMaterial>,
-    images: &mut Assets<Image>,
     asset_server: &AssetServer,
     animation_graphs: &mut Assets<AnimationGraph>,
     visibility: &mut ChunkVisibility,
@@ -1540,6 +1501,10 @@ fn setup_arena_scene(
         })
         .collect();
     console.selected_characters = vec![0];
+    commands.insert_resource(TerrainStreaming {
+        load_radius: 64.0,
+        keep_radius: 80.0,
+    });
     commands.insert_resource(ProtagonistAnchor(center));
     let spawn_y = center.y + 1.7;
     commands.spawn((
@@ -1550,80 +1515,6 @@ fn setup_arena_scene(
             speed: 3.2,
         },
     ));
-    let viewport_image = images.add(Image::new_target_texture(
-        1280,
-        720,
-        TextureFormat::Bgra8UnormSrgb,
-        None,
-    ));
-    let scene_camera = commands
-        .spawn((
-            Camera3d::default(),
-            Camera {
-                order: -1,
-                ..default()
-            },
-            RenderTarget::Image(viewport_image.into()),
-            Msaa::Sample4,
-            FollowCamera,
-            Transform::from_xyz(center.x, spawn_y, center.z),
-            Tonemapping::KhronosPbrNeutral,
-            DistanceFog {
-                color: Color::srgb(0.62, 0.78, 0.92),
-                falloff: FogFalloff::Linear {
-                    start: 20.0,
-                    end: 80.0,
-                },
-                ..default()
-            },
-        ))
-        .id();
-    commands.spawn((
-        Camera2d,
-        IsDefaultUiCamera,
-        Camera {
-            order: 1,
-            clear_color: Color::srgb(0.04, 0.055, 0.08).into(),
-            ..default()
-        },
-    ));
-    viewport_frame::spawn_viewport_frame(commands, scene_camera);
-    commands.spawn((
-        DirectionalLight {
-            color: Color::srgb(1.0, 0.95, 0.84),
-            illuminance: 2_600.0,
-            shadow_maps_enabled: true,
-            ..default()
-        },
-        Transform::from_rotation(canopy::default_sun_rotation()),
-    ));
-    commands.insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.72, 0.82, 1.0),
-        brightness: 2_200.0,
-        ..default()
-    });
-    commands.insert_resource(ClearColor(Color::srgb(0.50, 0.74, 0.94)));
-
-    let ring_material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        unlit: true,
-        cull_mode: None,
-        metallic: 0.0,
-        perceptual_roughness: 0.8,
-        reflectance: 0.0,
-        ..default()
-    });
-    let ring_entity = commands
-        .spawn((
-            MeshMaterial3d(ring_material),
-            NotShadowCaster,
-            Visibility::Hidden,
-        ))
-        .id();
-    commands.insert_resource(CharacterRingVisual {
-        entity: ring_entity,
-        handle: None,
-    });
 }
 
 /// Drives the arena target: kicking close to it starts a short hitstun
@@ -1668,11 +1559,668 @@ fn drive_training_target(
     }
 }
 
+/// Shared presentation shell: one scene camera rendering to the offscreen
+/// viewport image, the UI camera, lights, and the selection-ring mesh entity.
+/// Scene loaders create world/arena content on top of this shell.
+fn setup_shared_shell(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let viewport_image = images.add(Image::new_target_texture(
+        1280,
+        720,
+        TextureFormat::Bgra8UnormSrgb,
+        None,
+    ));
+    let scene_camera = commands
+        .spawn((
+            Camera3d::default(),
+            Camera {
+                order: -1,
+                ..default()
+            },
+            RenderTarget::Image(viewport_image.into()),
+            Msaa::Sample4,
+            FollowCamera,
+            Transform::from_xyz(0.0, 1.7, 0.0),
+            Tonemapping::KhronosPbrNeutral,
+            DistanceFog {
+                color: Color::srgb(0.62, 0.78, 0.92),
+                falloff: FogFalloff::Linear {
+                    start: 80.0,
+                    end: 320.0,
+                },
+                ..default()
+            },
+        ))
+        .id();
+    commands.spawn((
+        Camera2d,
+        IsDefaultUiCamera,
+        Camera {
+            order: 1,
+            clear_color: Color::srgb(0.04, 0.055, 0.08).into(),
+            ..default()
+        },
+    ));
+    viewport_frame::spawn_viewport_frame(&mut commands, scene_camera);
+    commands.spawn((
+        DirectionalLight {
+            color: Color::srgb(1.0, 0.95, 0.84),
+            illuminance: 2_600.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_rotation(canopy::default_sun_rotation()),
+    ));
+    commands.insert_resource(GlobalAmbientLight {
+        color: Color::srgb(0.72, 0.82, 1.0),
+        brightness: 2_200.0,
+        ..default()
+    });
+    commands.insert_resource(ClearColor(Color::srgb(0.50, 0.74, 0.94)));
+    let ring_material = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        unlit: true,
+        cull_mode: None,
+        metallic: 0.0,
+        perceptual_roughness: 0.8,
+        reflectance: 0.0,
+        ..default()
+    });
+    let ring_entity = commands
+        .spawn((
+            MeshMaterial3d(ring_material),
+            NotShadowCaster,
+            Visibility::Hidden,
+        ))
+        .id();
+    commands.insert_resource(CharacterRingVisual {
+        entity: ring_entity,
+        handle: None,
+    });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SceneLayer {
+    Terrain,
+    Player,
+    Vegetation,
+    Characters,
+}
+
+impl SceneLayer {
+    const ALL: [SceneLayer; 4] = [
+        SceneLayer::Terrain,
+        SceneLayer::Player,
+        SceneLayer::Vegetation,
+        SceneLayer::Characters,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            SceneLayer::Terrain => "terrain",
+            SceneLayer::Player => "player",
+            SceneLayer::Vegetation => "vegetation",
+            SceneLayer::Characters => "characters",
+        }
+    }
+}
+
+/// Marker for entities belonging to the main world scene, grouped by loading
+/// layer so subspace enter/exit can hide/unhide them in load order.
+#[derive(Component)]
+pub(crate) struct WorldSceneObject {
+    pub(crate) layer: SceneLayer,
+}
+
+/// Marker for entities created inside a subspace (arena floor, target).
+#[derive(Component)]
+pub(crate) struct SubspaceObject {
+    pub(crate) layer: SceneLayer,
+}
+
+struct SubspaceBackup {
+    world: ludifex_world::World,
+    obstacles: LudifexObstacles,
+    characters: LudifexCharacters,
+    tree_collisions: tree_lifecycle::TreeCollisions,
+    locomotion: PlayerLocomotion,
+    action: LudifexAction,
+    anchor: Vec3,
+    player_transform: Transform,
+    player: LudifexPlayer,
+    selected_characters: Vec<u32>,
+}
+
+struct SubspaceLoad {
+    entering: bool,
+    stage: usize,
+    timer: f32,
+}
+
+/// Runtime subspace controller. `request` is set by the console command
+/// `subspace enter|arena|exit|world`; `drive_subspace` runs the four load
+/// stages in order instead of rebuilding the main world.
+#[derive(Resource, Default)]
+pub(crate) struct SubspaceState {
+    pub(crate) request: Option<bool>,
+    loading: Option<SubspaceLoad>,
+    backup: Option<SubspaceBackup>,
+    inside: bool,
+}
+
+const SUBSPACE_STAGE_TIME: f32 = 0.30;
+const ARENA_CENTER: Vec3 = Vec3::new(32.0, 0.0, 32.0);
+const ARENA_TARGET_POS: Vec3 = Vec3::new(32.0, 0.0, 28.8);
+
+pub(crate) fn handle_subspace_command(
+    line: &str,
+    state: &mut SubspaceState,
+    console: &mut LudifexConsole,
+) -> bool {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.first() != Some(&"subspace") {
+        return false;
+    }
+    let reply = match parts.get(1).copied() {
+        Some("enter" | "arena") => {
+            if state.inside {
+                "already inside subspace".to_string()
+            } else if state.request.is_some() || state.loading.is_some() {
+                "subspace transition already pending".to_string()
+            } else {
+                state.request = Some(true);
+                "entering subspace...".to_string()
+            }
+        }
+        Some("exit" | "world") => {
+            if !state.inside {
+                "not inside subspace".to_string()
+            } else if state.request.is_some() || state.loading.is_some() {
+                "subspace transition already pending".to_string()
+            } else {
+                state.request = Some(false);
+                "leaving subspace...".to_string()
+            }
+        }
+        _ => "usage: subspace enter|arena | subspace exit|world".to_string(),
+    };
+    console.output.push(format!("> {}", line.trim()));
+    console.output.push(reply);
+    if console.output.len() > 120 {
+        let drop = console.output.len() - 120;
+        console.output.drain(0..drop);
+    }
+    console.revision = console.revision.wrapping_add(1);
+    true
+}
+
+/// Loading overlay UI (full-screen scrim, stage label, progress bar). It is
+/// shown by `sync_subspace_loading_ui` while a subspace transition runs.
+#[derive(Component)]
+struct SubspaceLoadingRoot;
+#[derive(Component)]
+struct SubspaceLoadingTitle;
+#[derive(Component)]
+struct SubspaceLoadingStage;
+#[derive(Component)]
+struct SubspaceLoadingBar;
+
+fn spawn_subspace_loading_ui(mut commands: Commands) {
+    commands
+        .spawn((
+            SubspaceLoadingRoot,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                top: px(0),
+                width: percent(100),
+                height: percent(100),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                row_gap: px(14),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.02, 0.03, 0.05, 0.82)),
+            GlobalZIndex(200),
+            Visibility::Hidden,
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                SubspaceLoadingTitle,
+                Text::new("进入亚空间"),
+                TextFont {
+                    font_size: FontSize::Px(28.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.86, 0.92, 1.0)),
+            ));
+            parent.spawn((
+                SubspaceLoadingStage,
+                Text::new("terrain"),
+                TextFont {
+                    font_size: FontSize::Px(15.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.62, 0.78, 0.94)),
+            ));
+            parent
+                .spawn((
+                    Node {
+                        width: px(420),
+                        height: px(16),
+                        border: UiRect::all(px(1)),
+                        border_radius: BorderRadius::all(px(8)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.12, 0.16, 0.22, 0.95)),
+                    BorderColor::all(Color::srgba(0.35, 0.50, 0.68, 0.7)),
+                ))
+                .with_children(|bar| {
+                    bar.spawn((
+                        SubspaceLoadingBar,
+                        Node {
+                            width: percent(0.0),
+                            height: percent(100.0),
+                            border_radius: BorderRadius::all(px(7)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.32, 0.72, 0.92)),
+                    ));
+                });
+        });
+}
+
+fn sync_subspace_loading_ui(
+    state: Res<SubspaceState>,
+    mut roots: Query<&mut Visibility, With<SubspaceLoadingRoot>>,
+    mut title: Query<&mut Text, (With<SubspaceLoadingTitle>, Without<SubspaceLoadingStage>)>,
+    mut stage_text: Query<&mut Text, (With<SubspaceLoadingStage>, Without<SubspaceLoadingTitle>)>,
+    mut bars: Query<&mut Node, With<SubspaceLoadingBar>>,
+) {
+    let loading = state.loading.as_ref();
+    for mut visibility in &mut roots {
+        let want = if loading.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != want {
+            *visibility = want;
+        }
+    }
+    let Some(load) = loading else {
+        return;
+    };
+    if let Ok(mut text) = title.single_mut() {
+        **text = if load.entering {
+            "进入亚空间".to_string()
+        } else {
+            "返回主世界".to_string()
+        };
+    }
+    let layer = SceneLayer::ALL[load.stage.min(SceneLayer::ALL.len() - 1)];
+    if let Ok(mut text) = stage_text.single_mut() {
+        **text = format!("加载阶段：{}", layer.label());
+    }
+    let progress = (load.stage as f32 + (load.timer / SUBSPACE_STAGE_TIME).clamp(0.0, 1.0))
+        / SceneLayer::ALL.len() as f32;
+    for mut node in &mut bars {
+        node.width = percent(progress * 100.0);
+    }
+}
+
+fn face_budget_from_env() -> Option<usize> {
+    std::env::var("LUDIFEX_FACE_BUDGET")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+}
+
+fn spawn_arena_floor(
+    commands: &mut Commands,
+    meshes: &mut Assets<BevyMesh>,
+    materials: &mut Assets<StandardMaterial>,
+    marker: Option<SceneLayer>,
+) {
+    let mut floor = lowpoly::FlatMesh::default();
+    for plank in 0..14 {
+        let x = ARENA_CENTER.x - 6.5 + plank as f32;
+        push_box(
+            &mut floor,
+            Vec3::new(x, ARENA_CENTER.y - 0.04, ARENA_CENTER.z),
+            Vec3::new(0.48, 0.06, 7.0),
+            0.0,
+        );
+    }
+    let floor_handle = meshes.add(floor.into_bevy());
+    let wood = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.46, 0.31, 0.18),
+        metallic: 0.0,
+        perceptual_roughness: 0.9,
+        reflectance: 0.02,
+        ..default()
+    });
+    let mut floor_entity = commands.spawn((Mesh3d(floor_handle), MeshMaterial3d(wood)));
+    if let Some(layer) = marker {
+        floor_entity.insert(SubspaceObject { layer });
+    }
+}
+
+fn spawn_arena_target(
+    commands: &mut Commands,
+    meshes: &mut Assets<BevyMesh>,
+    materials: &mut Assets<StandardMaterial>,
+    mannequin_assets: &mannequin::MannequinAssets,
+    marker: Option<SceneLayer>,
+) -> Option<Entity> {
+    let spawn = CharacterSpawn {
+        id: 1,
+        name: "Target".to_string(),
+        protagonist: false,
+        model: CharacterModel::WoodenMannequin,
+        position: [ARENA_TARGET_POS.x, ARENA_TARGET_POS.y, ARENA_TARGET_POS.z],
+        yaw: std::f32::consts::PI,
+        can_fly: false,
+        scale: 1.0,
+        scene: None,
+    };
+    let spawned = spawn_characters(
+        commands,
+        meshes,
+        materials,
+        mannequin_assets,
+        Handle::default(),
+        std::slice::from_ref(&spawn),
+        face_budget_from_env(),
+    );
+    let entity = spawned.first().copied()?;
+    commands.entity(entity).insert(TrainingTarget {
+        home: ARENA_TARGET_POS,
+        yaw: std::f32::consts::PI,
+        hitstun: 0.0,
+        hit_dir: Vec3::NEG_Z,
+        hit_this_action: false,
+    });
+    if let Some(layer) = marker {
+        commands.entity(entity).insert(SubspaceObject { layer });
+    }
+    Some(entity)
+}
+
+fn arena_obstacles() -> LudifexObstacles {
+    let mut obstacles = LudifexObstacles::default();
+    obstacles.cylinders.push(CollisionCylinder {
+        center: [ARENA_TARGET_POS.x, ARENA_TARGET_POS.z],
+        radius: 0.34,
+        bottom: ARENA_TARGET_POS.y,
+        top: ARENA_TARGET_POS.y + 1.75,
+    });
+    obstacles
+}
+
+#[derive(SystemParam)]
+struct SubspaceResources<'w, 's> {
+    state: ResMut<'w, SubspaceState>,
+    world: ResMut<'w, LudifexWorld>,
+    obstacles: ResMut<'w, LudifexObstacles>,
+    characters: ResMut<'w, LudifexCharacters>,
+    tree_collisions: ResMut<'w, tree_lifecycle::TreeCollisions>,
+    locomotion: ResMut<'w, PlayerLocomotion>,
+    anchor: ResMut<'w, ProtagonistAnchor>,
+    console: ResMut<'w, LudifexConsole>,
+    action: ResMut<'w, LudifexAction>,
+    meshes: ResMut<'w, Assets<BevyMesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+    mannequin_assets: Res<'w, mannequin::MannequinAssets>,
+    terrain_streaming: ResMut<'w, TerrainStreaming>,
+    _marker: std::marker::PhantomData<&'s ()>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive_subspace(
+    time: Res<Time>,
+    mut commands: Commands,
+    ctx: SubspaceResources,
+    mut players: Query<(&mut Transform, &mut LudifexPlayer)>,
+    mut world_objects: Query<(&WorldSceneObject, &mut Visibility)>,
+    subspace_objects: Query<(Entity, &SubspaceObject)>,
+) {
+    let SubspaceResources {
+        mut state,
+        mut world,
+        mut obstacles,
+        mut characters,
+        mut tree_collisions,
+        mut locomotion,
+        mut anchor,
+        mut console,
+        mut action,
+        mut meshes,
+        mut materials,
+        mannequin_assets,
+        mut terrain_streaming,
+        _marker: _,
+    } = ctx;
+    if let Some(enter) = state.request.take() {
+        if enter && !state.inside && state.loading.is_none() {
+            let Some((player_transform, player)) = players.iter().next() else {
+                return;
+            };
+            state.backup = Some(SubspaceBackup {
+                world: world.0.clone(),
+                obstacles: obstacles.clone(),
+                characters: characters.clone(),
+                tree_collisions: tree_collisions.clone(),
+                locomotion: locomotion.clone(),
+                action: action.clone(),
+                anchor: anchor.0,
+                player_transform: *player_transform,
+                player: *player,
+                selected_characters: console.selected_characters.clone(),
+            });
+            state.loading = Some(SubspaceLoad {
+                entering: true,
+                stage: 0,
+                timer: 0.0,
+            });
+        } else if !enter && state.inside && state.loading.is_none() {
+            state.loading = Some(SubspaceLoad {
+                entering: false,
+                stage: 0,
+                timer: 0.0,
+            });
+        }
+    }
+    // keep the loading overlay synced even when no transition is running
+    // (the UI system shares SubspaceState).
+    let Some(mut load) = state.loading.take() else {
+        return;
+    };
+    let dt = time.delta_secs();
+    let stage = load.stage;
+    if load.timer == 0.0 {
+        if load.entering {
+            match stage {
+                0 => {
+                    for (_, mut visibility) in &mut world_objects {
+                        *visibility = Visibility::Hidden;
+                    }
+                    *terrain_streaming = TerrainStreaming {
+                        load_radius: 64.0,
+                        keep_radius: 80.0,
+                    };
+                    let next_version = world
+                        .0
+                        .heightmap()
+                        .map(|map| map.version.wrapping_add(1))
+                        .unwrap_or(1);
+                    let mut map = HeightMap::new_flat(64, 1.0, 0.0);
+                    map.version = next_version;
+                    world.0.set_heightmap(map);
+                    spawn_arena_floor(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        Some(SceneLayer::Terrain),
+                    );
+                    *obstacles = arena_obstacles();
+                }
+                1 => {
+                    if let Some((mut transform, mut player)) = players.iter_mut().next() {
+                        transform.translation =
+                            Vec3::new(ARENA_CENTER.x, ARENA_CENTER.y + 1.7, ARENA_CENTER.z);
+                        player.yaw = 0.0;
+                        player.pitch = -0.12;
+                        player.speed = 3.2;
+                    }
+                    anchor.0 = ARENA_CENTER;
+                    *locomotion = PlayerLocomotion::default();
+                    *action = LudifexAction::default();
+                    console.selected_characters = vec![0];
+                }
+                2 => {}
+                3 => {
+                    let _ = spawn_arena_target(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        &mannequin_assets,
+                        Some(SceneLayer::Characters),
+                    );
+                    characters.characters = vec![
+                        CharacterInfo {
+                            id: 0,
+                            name: "Hero".to_string(),
+                            protagonist: true,
+                            can_fly: true,
+                        },
+                        CharacterInfo {
+                            id: 1,
+                            name: "Target".to_string(),
+                            protagonist: false,
+                            can_fly: false,
+                        },
+                    ];
+                }
+                _ => {}
+            }
+        } else {
+            match stage {
+                0 => {
+                    if let Some(backup) = state.backup.as_ref() {
+                        world.0 = backup.world.clone();
+                        if let Some(mut map) = world.0.heightmap().cloned() {
+                            map.version = map.version.wrapping_add(1);
+                            world.0.set_heightmap(map);
+                        }
+                        *obstacles = backup.obstacles.clone();
+                        *tree_collisions = backup.tree_collisions.clone();
+                        *terrain_streaming = TerrainStreaming {
+                            load_radius: 90.0,
+                            keep_radius: 120.0,
+                        };
+                    }
+                    for (entity, object) in &subspace_objects {
+                        if object.layer == SceneLayer::Terrain {
+                            commands.entity(entity).despawn();
+                        }
+                    }
+                    for (object, mut visibility) in &mut world_objects {
+                        if object.layer == SceneLayer::Terrain {
+                            *visibility = Visibility::Inherited;
+                        }
+                    }
+                }
+                1 => {
+                    if let Some(backup) = state.backup.as_ref() {
+                        if let Some((mut transform, mut player)) = players.iter_mut().next() {
+                            *transform = backup.player_transform;
+                            *player = backup.player;
+                        }
+                        anchor.0 = backup.anchor;
+                        *locomotion = backup.locomotion.clone();
+                        *action = backup.action.clone();
+                        console.selected_characters = backup.selected_characters.clone();
+                    }
+                }
+                2 => {
+                    for (object, mut visibility) in &mut world_objects {
+                        if object.layer == SceneLayer::Vegetation {
+                            *visibility = Visibility::Inherited;
+                        }
+                    }
+                }
+                3 => {
+                    for (entity, object) in &subspace_objects {
+                        if object.layer == SceneLayer::Characters {
+                            commands.entity(entity).despawn();
+                        }
+                    }
+                    if let Some(backup) = state.backup.as_ref() {
+                        *characters = backup.characters.clone();
+                    }
+                    for (object, mut visibility) in &mut world_objects {
+                        if object.layer == SceneLayer::Characters {
+                            *visibility = Visibility::Inherited;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    load.timer += dt;
+    if load.timer >= SUBSPACE_STAGE_TIME {
+        load.timer = 0.0;
+        load.stage += 1;
+        if load.stage >= SceneLayer::ALL.len() {
+            let entering = load.entering;
+            state.inside = entering;
+            if !entering {
+                state.backup = None;
+            }
+        } else {
+            state.loading = Some(load);
+        }
+    } else {
+        state.loading = Some(load);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ludifex_bevy::{LudifexCamera, LudifexCharacters};
     use ludifex_world::World as TerrainWorld;
+
+    #[test]
+    fn subspace_command_validates_enter_and_exit() {
+        let mut state = SubspaceState::default();
+        let mut console = LudifexConsole::default();
+        assert!(handle_subspace_command(
+            "subspace enter",
+            &mut state,
+            &mut console
+        ));
+        assert_eq!(state.request, Some(true));
+        state.request = None;
+        state.inside = true;
+        assert!(handle_subspace_command(
+            "subspace exit",
+            &mut state,
+            &mut console
+        ));
+        assert_eq!(state.request, Some(false));
+        assert!(handle_subspace_command(
+            "subspace nonsense",
+            &mut state,
+            &mut console
+        ));
+        assert_eq!(state.request, Some(false));
+    }
 
     #[test]
     fn rig_locks_camera_to_protagonist_and_switches_to_free_viewport() {

@@ -155,6 +155,25 @@ impl Default for ChunkStreaming {
     }
 }
 
+/// Heightmap terrain streaming radius around the player chunk. Existing
+/// chunks stay until `keep_radius`, new chunks are only built inside
+/// `load_radius` (hysteresis avoids rebuild churn at the boundary). When
+/// visibility culling has no origin yet (headless tests) all chunks stream.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct TerrainStreaming {
+    pub load_radius: f32,
+    pub keep_radius: f32,
+}
+
+impl Default for TerrainStreaming {
+    fn default() -> Self {
+        Self {
+            load_radius: 128.0,
+            keep_radius: 160.0,
+        }
+    }
+}
+
 /// Which representation a streamed chunk entity currently carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChunkLodTier {
@@ -1210,6 +1229,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .insert_resource(LudifexLogic(Arc::clone(&self.logic)))
             .init_resource::<ChunkVisibility>()
             .init_resource::<ChunkStreaming>()
+            .init_resource::<TerrainStreaming>()
             .init_resource::<PlayerInput>()
             .init_resource::<PlayerLocomotion>()
             .init_resource::<LudifexAction>()
@@ -2558,6 +2578,8 @@ fn sync_chunk_colliders(
 fn sync_heightmap_streaming(
     mut commands: Commands,
     world: Res<LudifexWorld>,
+    streaming: Res<TerrainStreaming>,
+    visibility: Res<ChunkVisibility>,
     mut assets: TerrainAssets,
     existing: Query<(Entity, &StreamedTerrainChunk)>,
 ) {
@@ -2568,8 +2590,22 @@ fn sync_heightmap_streaming(
         return;
     };
     let version = map.version;
+    let focus = visibility
+        .culling_enabled()
+        .then(|| visibility.origin)
+        .flatten()
+        .map(|origin| Vec2::new(origin[0] as f32, origin[2] as f32));
+    let chunk_distance = |chunk: ChunkId| -> f32 {
+        let Some(focus) = focus else {
+            return 0.0;
+        };
+        let [x, _, z] = chunk_origin(chunk);
+        (Vec2::new(x as f32 + 8.0, z as f32 + 8.0) - focus).length()
+    };
     for (entity, streamed) in &existing {
-        if !map.contains_chunk(streamed.chunk) {
+        if !map.contains_chunk(streamed.chunk)
+            || chunk_distance(streamed.chunk) > streaming.keep_radius
+        {
             commands.entity(entity).despawn();
         }
     }
@@ -2595,6 +2631,9 @@ fn sync_heightmap_streaming(
         let current = existing
             .iter()
             .find(|(_, streamed)| streamed.chunk == chunk);
+        if current.is_none() && chunk_distance(chunk) > streaming.load_radius {
+            continue;
+        }
         if let Some((_, streamed)) = current
             && streamed.version == version
         {

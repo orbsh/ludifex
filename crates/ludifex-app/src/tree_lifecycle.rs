@@ -33,7 +33,7 @@ pub(crate) struct TreeCollisionEntry {
 /// Per-tree collision snapshot; rebuilding the obstacle lists from the alive
 /// entries removes a felled tree's trunk and canopy platforms cleanly even
 /// when other trees overlap it.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Clone)]
 pub(crate) struct TreeCollisions {
     pub entries: Vec<TreeCollisionEntry>,
 }

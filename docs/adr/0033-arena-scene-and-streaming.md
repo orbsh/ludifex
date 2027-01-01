@@ -1,6 +1,6 @@
 # 0033 — Debug arena scene, scene selection and scene-local world storage
 
-Status: Accepted 2027-01-01 (arena landed; subspace loading and streaming pending)
+Status: Accepted 2027-01-01 (arena, staged subspace loading and terrain streaming landed; vegetation streaming pending)
 
 ## Context
 
@@ -10,8 +10,9 @@ Action work needs a fast, isolated place to test attack timing and target feedba
 
 1. **Arena scene**: `LUDIFEX_SCENE=arena` selects a minimal sparring scene: flat 64 m heightmap (no scatter), a simple wooden plank floor, the protagonist and one algorithm-generated wooden mannequin target. Other values/default select the full dev world. The arena skips canopy layout/mesh generation and the animal/deer GLB set.
 2. **Target hitstun feedback**: `TrainingTarget` tracks a short hitstun timer; when the player's action (`FlyingKick`/`SpinKick`) is active within `TRAINING_TARGET_HIT_RANGE`, the target is knocked back along the away vector, leans back, shakes and squashes, then restores its rest pose. This is the first concrete action-feedback consumer.
-3. **Scene boundary**: scene-local world/state must not write into the main world's journal or okm namespaces. A scene is addressed by a `SceneId`; its map/terrain/vegetation data is stored in scene-scoped storage (dedicated okm namespace or scene file) and loaded into its own world instance; entering a "subspace" scene suspends the main world and swaps active scene state behind a progress/loading presentation. The main world's data stays untouched until the scene is left.
-4. **Streaming target**: first render the protagonist's 50–100 m neighbourhood. For a 100 m diameter hexagon (radius 50 m), divide the map into chunks (hex/axial cells or a square grid clipped to the hex) and generate terrain, vegetation layouts, canopy meshes and colliders on demand around the current focus; unload chunks behind the player, keep only visibility/LOD state for already generated chunks, and mutate only dirty chunks. Current `ChunkStreaming` covers voxel chunks only; heightmap/vegetation streaming is the next step.
+3. **Scene boundary**: scene-local world/state must not write into the main world's journal or okm namespaces. The runtime first slice keeps the main world's `World`/obstacles/characters/collisions in an in-memory backup, hides its scene objects by layer, and loads the arena subspace on top of the shared presentation shell; exiting restores the backup and unhides layers. Console commands are `subspace enter|arena` and `subspace exit|world`. A full `SceneId` + scene-scoped persistent storage (dedicated okm namespace or scene file) remains the next storage step.
+4. **Staged loading order**: terrain → player → vegetation → characters. `drive_subspace` runs these four layers over `SUBSPACE_STAGE_TIME` each with a full-screen loading overlay, progress bar and stage label; the arena spawns its floor in terrain, moves the player in player, (no vegetation), and spawns the target mannequin last in characters. On exit the same four layers restore terrain, player, vegetation and characters in that order. Characters load last so hidden actors are never revealed by an earlier load stage or dropped before the ground/cover exists.
+5. **Terrain streaming**: `TerrainStreaming` (load radius / keep radius hysteresis) limits heightmap chunk mesh generation around the player chunk; world uses 90/120 m, arena/subspace 64/80 m. Chunks outside `keep_radius` despawn, new chunks outside `load_radius` are skipped. Vegetation/canopy and character streaming, and the 100 m hexagon map layout, remain pending.
 
 ## Why not
 
