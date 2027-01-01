@@ -1250,34 +1250,36 @@ fn sync_teleport_lines(
             previous = Some(point);
         }
     }
-    if segments.is_empty() {
-        hide(&mut commands);
-        return;
-    }
     let (eye, target_height, fov_y) =
         screen_lines::view_line_metrics(transform, projection, target, &images);
     let clock = time.map(|time| time.elapsed_secs()).unwrap_or(0.0);
     let [r, g, b] = CHARACTER_RING_RGB;
-    let color = Color::srgb(r * brightness, g * brightness, b * brightness);
-    let mesh =
-        screen_lines::screen_line_mesh(&segments, eye, target_height, fov_y, 1.0, color, clock);
-    let needs_new = visual
-        .handle
-        .as_ref()
-        .is_none_or(|handle| !meshes.contains(handle));
-    if needs_new {
-        let handle = meshes.add(mesh);
-        visual.handle = Some(handle.clone());
-        commands
-            .entity(entity)
-            .insert((Mesh3d(handle), Visibility::Inherited));
-    } else if let Some(handle) = visual.handle.clone() {
-        if let Some(mut existing) = meshes.get_mut(&handle) {
-            *existing = mesh;
+    if segments.is_empty() {
+        // Collapse and arrival-expand draw only the filled surface, so the
+        // rings have no segments here; keep the surface path running.
+        commands.entity(entity).insert(Visibility::Hidden);
+    } else {
+        let color = Color::srgb(r * brightness, g * brightness, b * brightness);
+        let mesh =
+            screen_lines::screen_line_mesh(&segments, eye, target_height, fov_y, 1.0, color, clock);
+        let needs_new = visual
+            .handle
+            .as_ref()
+            .is_none_or(|handle| !meshes.contains(handle));
+        if needs_new {
+            let handle = meshes.add(mesh);
+            visual.handle = Some(handle.clone());
+            commands
+                .entity(entity)
+                .insert((Mesh3d(handle), Visibility::Inherited));
+        } else if let Some(handle) = visual.handle.clone() {
+            if let Some(mut existing) = meshes.get_mut(&handle) {
+                *existing = mesh;
+            }
+            commands
+                .entity(entity)
+                .insert((Mesh3d(handle), Visibility::Inherited));
         }
-        commands
-            .entity(entity)
-            .insert((Mesh3d(handle), Visibility::Inherited));
     }
     if height > 0.005 {
         if let (Some(surface_entity), Some(material_handle)) =
