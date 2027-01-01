@@ -44,8 +44,9 @@ use bevy::render::view::Msaa;
 use bevy::window::WindowPlugin;
 use ludifex_bevy::{
     CanopyPlatform, CharacterInfo, ChunkVisibility, CollisionBox, CollisionCylinder, CollisionRing,
-    LudifexCharacters, LudifexConsole, LudifexModes, LudifexObstacles, LudifexPlayer,
-    LudifexPlugin, LudifexWorld, MainMode, MoveAction, PlayerLocomotion, StreamedTerrainChunk,
+    LudifexAction, LudifexCharacters, LudifexConsole, LudifexModes, LudifexObstacles,
+    LudifexPlayer, LudifexPlugin, LudifexWorld, MainMode, MoveAction, PlayerLocomotion,
+    StreamedTerrainChunk,
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
@@ -1297,6 +1298,7 @@ struct CharacterRig<'w, 's> {
     camera_cfg: Res<'w, ludifex_bevy::LudifexCamera>,
     console: Res<'w, LudifexConsole>,
     locomotion: Option<Res<'w, PlayerLocomotion>>,
+    action: Option<Res<'w, LudifexAction>>,
     world: Res<'w, LudifexWorld>,
     anchor: ResMut<'w, ProtagonistAnchor>,
     players: Query<
@@ -1329,6 +1331,7 @@ fn sync_character_rig(rig: CharacterRig) {
         camera_cfg,
         console,
         locomotion,
+        action,
         world,
         mut anchor,
         players,
@@ -1367,10 +1370,11 @@ fn sync_character_rig(rig: CharacterRig) {
             _ => 1.0,
         })
         .unwrap_or(1.0);
+    let action_spin = action.map(|action| action.spin_angle).unwrap_or(0.0);
     for (actor, mut transform, mut visibility) in &mut actors {
         if actor.id == 0 {
             transform.translation = anchor.0;
-            transform.rotation = Quat::from_rotation_y(player.yaw);
+            transform.rotation = Quat::from_rotation_y(player.yaw + action_spin);
             transform.scale = Vec3::new(1.0, body_scale, 1.0);
             *visibility = if first_person {
                 Visibility::Hidden

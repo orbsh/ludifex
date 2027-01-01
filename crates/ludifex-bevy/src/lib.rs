@@ -19,8 +19,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
+pub mod action;
 pub mod console;
 pub mod modes;
+pub use action::{ActionState, ClashOutcome, LegContact, LudifexAction, resolve_leg_clash};
 pub use console::{
     ConsoleContext, HelpTab, LudifexConsole, LudifexInputCapture, LudifexPointerMode,
     LudifexRenderSettings, PointerMode, Selection, execute_console_line,
@@ -203,6 +205,11 @@ pub struct PlayerInput {
     pub forward_pressed: bool,
     pub left_pressed: bool,
     pub right_pressed: bool,
+    /// Attack button edge; airborne attack starts a flying kick.
+    pub attack_pressed: bool,
+    /// Signed mouse-wheel steps accumulated this frame (first-class action /
+    /// parameter input; positive is wheel up).
+    pub wheel_steps: f32,
 }
 
 /// Current locomotion action chosen by the buffered action controller.
@@ -367,6 +374,7 @@ pub struct LudifexInputMap {
     pub right: KeyCode,
     pub up: KeyCode,
     pub down: KeyCode,
+    pub attack: KeyCode,
     pub dig: MouseButton,
     pub place: MouseButton,
     pub sensitivity: f32,
@@ -382,6 +390,7 @@ impl Default for LudifexInputMap {
             right: KeyCode::KeyD,
             up: KeyCode::Space,
             down: KeyCode::ShiftLeft,
+            attack: KeyCode::KeyF,
             dig: MouseButton::Left,
             place: MouseButton::Right,
             sensitivity: 0.002,
@@ -1203,6 +1212,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<ChunkStreaming>()
             .init_resource::<PlayerInput>()
             .init_resource::<PlayerLocomotion>()
+            .init_resource::<LudifexAction>()
             .init_resource::<LudifexInputMap>()
             .init_resource::<LudifexCamera>()
             .init_resource::<LudifexObstacles>()
@@ -1235,6 +1245,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
                     read_mouse_wheel,
                     select_sculpt_mode,
                     drive_player,
+                    action::drive_actions,
                     apply_voxel_picking,
                     apply_sculpt_picking,
                     generate_terrain_around_view,
@@ -1585,6 +1596,8 @@ fn generate_terrain_around_view(
 fn read_mouse_wheel(
     mut wheel: MessageReader<MouseWheel>,
     capture: Option<Res<LudifexInputCapture>>,
+    action: Option<Res<LudifexAction>>,
+    mut input: ResMut<PlayerInput>,
     mut camera: ResMut<LudifexCamera>,
 ) {
     let mut scroll = 0.0f32;
@@ -1594,7 +1607,17 @@ fn read_mouse_wheel(
             MouseScrollUnit::Pixel => event.y / 60.0,
         };
     }
+    input.wheel_steps = if capture.as_ref().is_some_and(|capture| capture.0) {
+        0.0
+    } else {
+        scroll
+    };
     if capture.is_some_and(|capture| capture.0) {
+        return;
+    }
+    // The wheel is first-class: an active combat action owns it for steering
+    // instead of letting the same scroll zoom the camera.
+    if action.as_ref().is_some_and(|action| action.owns_wheel()) {
         return;
     }
     apply_zoom(&mut camera, scroll);
@@ -1624,6 +1647,7 @@ fn read_keyboard_mouse(
         input.forward_pressed = false;
         input.left_pressed = false;
         input.right_pressed = false;
+        input.attack_pressed = false;
         return;
     }
     if keys.is_none() && motions.is_empty() {
@@ -1638,6 +1662,7 @@ fn read_keyboard_mouse(
     let mut forward_pressed = false;
     let mut left_pressed = false;
     let mut right_pressed = false;
+    let mut attack_pressed = false;
     if let Some(keys) = keys {
         if keys.pressed(map.forward) {
             axis[2] += 1.0;
@@ -1665,6 +1690,7 @@ fn read_keyboard_mouse(
         forward_pressed = keys.just_pressed(map.forward);
         left_pressed = keys.just_pressed(map.left);
         right_pressed = keys.just_pressed(map.right);
+        attack_pressed = keys.just_pressed(map.attack);
     }
     let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
     if length > 1.0 {
@@ -1697,6 +1723,7 @@ fn read_keyboard_mouse(
     input.forward_pressed = forward_pressed;
     input.left_pressed = left_pressed;
     input.right_pressed = right_pressed;
+    input.attack_pressed = attack_pressed;
 }
 
 /// Left click digs the picked voxel, right click places a voxel on the face
