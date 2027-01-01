@@ -1128,13 +1128,18 @@ fn sync_teleport_lines(
     images: Res<Assets<Image>>,
     mut visual: ResMut<TeleportLineVisual>,
     mut meshes: ResMut<Assets<BevyMesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
     let Some(entity) = visual.entity else {
         return;
     };
+    let surface_entity = visual.surface_entity;
     let hide = |commands: &mut Commands| {
         commands.entity(entity).insert(Visibility::Hidden);
+        if let Some(surface) = surface_entity {
+            commands.entity(surface).insert(Visibility::Hidden);
+        }
     };
     let Some(phase) = teleport.phase else {
         hide(&mut commands);
@@ -1283,6 +1288,92 @@ fn sync_teleport_lines(
             .entity(entity)
             .insert((Mesh3d(handle), Visibility::Inherited));
     }
+    if height > 0.005 {
+        if let (Some(surface_entity), Some(material_handle)) =
+            (surface_entity, visual.surface_material.clone())
+        {
+            if let Some(mut material) = materials.get_mut(&material_handle) {
+                let tint = brightness.clamp(0.0, 1.0);
+                material.base_color = Color::srgba(
+                    r * tint,
+                    g * tint,
+                    b * tint,
+                    (TELEPORT_CURTAIN_ALPHA * brightness).clamp(0.0, 0.6),
+                );
+            }
+            let surface_mesh =
+                teleport_curtain_surface_mesh(map, feet, radius, top_y, segments_per_ring);
+            let needs_new = visual
+                .surface_handle
+                .as_ref()
+                .is_none_or(|handle| !meshes.contains(handle));
+            if needs_new {
+                let handle = meshes.add(surface_mesh);
+                visual.surface_handle = Some(handle.clone());
+                commands
+                    .entity(surface_entity)
+                    .insert((Mesh3d(handle), Visibility::Inherited));
+            } else if let Some(handle) = visual.surface_handle.clone() {
+                if let Some(mut existing) = meshes.get_mut(&handle) {
+                    *existing = surface_mesh;
+                }
+                commands
+                    .entity(surface_entity)
+                    .insert((Mesh3d(handle), Visibility::Inherited));
+            }
+        }
+    } else if let Some(surface_entity) = surface_entity {
+        commands.entity(surface_entity).insert(Visibility::Hidden);
+    }
+}
+
+/// Open-top, open-bottom translucent skin stretched between the curtain ribs.
+/// The bottom edge follows the terrain exactly like the base ring; there is no
+/// cap so the cage reads as a curtain rather than a solid cylinder.
+fn teleport_curtain_surface_mesh(
+    map: &HeightMap,
+    feet: Vec3,
+    radius: f32,
+    top_y: f32,
+    segments: usize,
+) -> BevyMesh {
+    let point = |angle: f32, base_y: f32| -> [f32; 3] {
+        let x = feet.x + angle.cos() * radius;
+        let z = feet.z + angle.sin() * radius;
+        let y = if base_y < 0.0 {
+            map.height_at(x, z) + 0.06
+        } else {
+            base_y
+        };
+        [x, y, z]
+    };
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    for index in 0..segments {
+        let a0 = index as f32 / segments as f32 * std::f32::consts::TAU;
+        let a1 = (index + 1) as f32 / segments as f32 * std::f32::consts::TAU;
+        let b0 = point(a0, -1.0);
+        let b1 = point(a1, -1.0);
+        let t0 = point(a0, top_y);
+        let t1 = point(a1, top_y);
+        let mid = (a0 + a1) * 0.5;
+        let normal = [mid.cos(), 0.0, mid.sin()];
+        positions.extend([b0, b1, t1, b0, t1, t0]);
+        normals.extend([normal; 6]);
+    }
+    let mut mesh = BevyMesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(
+        BevyMesh::ATTRIBUTE_POSITION,
+        bevy::mesh::VertexAttributeValues::Float32x3(positions),
+    );
+    mesh.insert_attribute(
+        BevyMesh::ATTRIBUTE_NORMAL,
+        bevy::mesh::VertexAttributeValues::Float32x3(normals),
+    );
+    mesh
 }
 
 /// Flattens a clearing around `center`: fully level inside `radius - 3`, then
@@ -1978,6 +2069,7 @@ const TELEPORT_ARRIVE_DESCEND: f32 = 0.65;
 const TELEPORT_ARRIVE_FADE: f32 = 0.15;
 const TELEPORT_BREATH_SECS: f32 = 1.4;
 const TELEPORT_CURTAIN_HEIGHT: f32 = 1.85;
+const TELEPORT_CURTAIN_ALPHA: f32 = 0.28;
 const CHARACTER_RING_RADIUS: f32 = 0.62;
 const CHARACTER_RING_RGB: [f32; 3] = [1.0, 0.95, 0.1];
 const GOD_AIRDROP_HEIGHT: f32 = 18.0;
@@ -1986,6 +2078,9 @@ const GOD_AIRDROP_HEIGHT: f32 = 18.0;
 struct TeleportLineVisual {
     entity: Option<Entity>,
     handle: Option<Handle<BevyMesh>>,
+    surface_entity: Option<Entity>,
+    surface_material: Option<Handle<StandardMaterial>>,
+    surface_handle: Option<Handle<BevyMesh>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3083,9 +3178,31 @@ fn setup_shared_shell(
             Visibility::Hidden,
         ))
         .id();
+    let teleport_surface_material = materials.add(StandardMaterial {
+        base_color: Color::srgba(
+            CHARACTER_RING_RGB[0],
+            CHARACTER_RING_RGB[1],
+            CHARACTER_RING_RGB[2],
+            0.0,
+        ),
+        alpha_mode: bevy::material::AlphaMode::Blend,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    let teleport_surface_entity = commands
+        .spawn((
+            MeshMaterial3d(teleport_surface_material.clone()),
+            NotShadowCaster,
+            Visibility::Hidden,
+        ))
+        .id();
     commands.insert_resource(TeleportLineVisual {
         entity: Some(teleport_line_entity),
         handle: None,
+        surface_entity: Some(teleport_surface_entity),
+        surface_material: Some(teleport_surface_material),
+        surface_handle: None,
     });
 }
 
