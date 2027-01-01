@@ -170,6 +170,7 @@ pub(crate) struct MarkerRegistry {
     next_id: u32,
     pending_mark: Option<String>,
     pending_teleport: Option<String>,
+    pending_airdrop: Option<[f32; 2]>,
 }
 
 impl MarkerRegistry {
@@ -183,6 +184,7 @@ impl MarkerRegistry {
             next_id,
             pending_mark: None,
             pending_teleport: None,
+            pending_airdrop: None,
         }
     }
 }
@@ -192,6 +194,8 @@ impl MarkerRegistry {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct BuildingPlacement {
     id: u32,
+    #[serde(default)]
+    name: String,
     position: [f32; 3],
     yaw: f32,
     width: f32,
@@ -206,6 +210,7 @@ pub(crate) struct BuildingRegistry {
     buildings: Vec<BuildingPlacement>,
     next_id: u32,
     pending_add: Option<[f32; 3]>,
+    pending_array: Option<String>,
     revision: u64,
 }
 
@@ -221,6 +226,7 @@ impl BuildingRegistry {
             buildings,
             next_id,
             pending_add: None,
+            pending_array: None,
             revision: 0,
         }
     }
@@ -251,6 +257,28 @@ struct BuildingPartSpec {
 /// Rebuilds the part list from saved user input parameters; parts are sorted
 /// bottom-up (foundation → walls → roof) for progressive rendering.
 fn building_parts(building: &BuildingPlacement) -> Vec<BuildingPartSpec> {
+    if building.stages.kind == "teleport_array" {
+        let mut parts = vec![BuildingPartSpec {
+            offset: [0.0, 0.1, 0.0],
+            size: [building.width, 0.2, building.depth],
+            kind: BuildingPartKind::Foundation,
+        }];
+        let half_w = building.width * 0.5 - 0.2;
+        let half_d = building.depth * 0.5 - 0.2;
+        for (x, z) in [
+            (-half_w, -half_d),
+            (half_w, -half_d),
+            (half_w, half_d),
+            (-half_w, half_d),
+        ] {
+            parts.push(BuildingPartSpec {
+                offset: [x, 0.2 + 0.45, z],
+                size: [0.18, 0.9, 0.18],
+                kind: BuildingPartKind::Wall,
+            });
+        }
+        return parts;
+    }
     let thickness = 0.35;
     let door = 1.6f32.min(building.width * 0.45);
     let wall_height = building.height;
@@ -312,6 +340,9 @@ struct PendingBuildingPart {
 }
 
 fn building_wall_boxes(building: &BuildingPlacement) -> Vec<CollisionBox> {
+    if building.stages.kind == "teleport_array" {
+        return Vec::new();
+    }
     let thickness = 0.35;
     let door = 1.6f32.min(building.width * 0.45);
     let (sin, cos) = building.yaw.sin_cos();
@@ -1824,6 +1855,7 @@ const TELEPORT_RING_MESH_OUTER: f32 = 0.52;
 const TELEPORT_RING_SCALE: f32 = TELEPORT_CURTAIN_RADIUS / TELEPORT_RING_MESH_OUTER;
 const CHARACTER_RING_RADIUS: f32 = 0.62;
 const CHARACTER_RING_RGB: [f32; 3] = [1.0, 0.95, 0.1];
+const GOD_AIRDROP_HEIGHT: f32 = 18.0;
 
 #[derive(Resource)]
 struct TeleportAssets {
@@ -1851,16 +1883,46 @@ enum TeleportPhase {
 #[derive(Resource, Default)]
 pub(crate) struct TeleportState {
     phase: Option<TeleportPhase>,
+    source_feet: Vec3,
     target: Option<Vec3>,
     focus_chunks: Vec<StreamChunk>,
     elapsed: f32,
+    airdrop: bool,
 }
 
 impl TeleportState {
+    pub(crate) fn active(&self) -> bool {
+        self.phase.is_some()
+    }
+
     fn hides_protagonist(&self) -> bool {
+        !self.airdrop
+            && matches!(
+                self.phase,
+                Some(TeleportPhase::Loading | TeleportPhase::Collapse)
+            )
+    }
+
+    /// While the light curtain is active, horizontal/side attacks are blocked;
+    /// attacks coming from above the open top can still hit the character.
+    #[allow(dead_code)]
+    pub(crate) fn attack_blocked_from(&self, defender_feet: Vec3, attacker: Vec3) -> bool {
+        if self.airdrop || !self.curtain_active() {
+            return false;
+        }
+        let top = defender_feet.y + TELEPORT_CURTAIN_HEIGHT;
+        attacker.y < top
+    }
+
+    fn curtain_active(&self) -> bool {
         matches!(
             self.phase,
-            Some(TeleportPhase::Loading | TeleportPhase::Collapse)
+            Some(
+                TeleportPhase::Exit
+                    | TeleportPhase::Loading
+                    | TeleportPhase::Collapse
+                    | TeleportPhase::Arrive
+            )
         )
     }
 }
@@ -1895,15 +1957,107 @@ fn teleport_curtain_mesh() -> BevyMesh {
 pub(crate) fn handle_marker_command(
     line: &str,
     registry: &mut MarkerRegistry,
+    buildings: &mut BuildingRegistry,
     console: &mut LudifexConsole,
 ) -> bool {
     let parts: Vec<&str> = line.split_whitespace().collect();
     let command = parts.first().copied().unwrap_or("");
-    if !matches!(command, "mark" | "marker" | "markers" | "tp" | "teleport") {
+    if !matches!(
+        command,
+        "mark" | "marker" | "markers" | "tp" | "teleport" | "array" | "arrays" | "airdrop"
+    ) {
         return false;
     }
-    let reply = if matches!(command, "tp" | "teleport") {
-        if parts.len() < 2 {
+    let reply = if command == "airdrop" {
+        if parts.len() < 3 {
+            "usage: airdrop <x> <z> (god mode)".to_string()
+        } else if let (Ok(x), Ok(z)) = (parts[1].parse::<f32>(), parts[2].parse::<f32>()) {
+            registry.pending_airdrop = Some([x, z]);
+            format!("airdrop queued: ({x:.1}, {z:.1})")
+        } else {
+            "usage: airdrop <x> <z> (god mode)".to_string()
+        }
+    } else if matches!(command, "array" | "arrays") {
+        let arrays = |buildings: &BuildingRegistry| -> Vec<BuildingPlacement> {
+            buildings
+                .buildings
+                .iter()
+                .filter(|b| b.stages.kind == "teleport_array")
+                .cloned()
+                .collect()
+        };
+        match parts.get(1).copied() {
+            Some("add") => {
+                if buildings.pending_array.is_some() {
+                    "array add already pending".to_string()
+                } else {
+                    let name = if parts.len() > 2 {
+                        parts[2..].join(" ")
+                    } else {
+                        format!("array-{}", buildings.next_id)
+                    };
+                    buildings.pending_array = Some(name.clone());
+                    format!("array add queued: {name}")
+                }
+            }
+            Some("list") => {
+                let list = arrays(buildings);
+                if list.is_empty() {
+                    "no teleport arrays".to_string()
+                } else {
+                    list.iter()
+                        .map(|array| {
+                            format!(
+                                "#{} {} @({:.1},{:.1},{:.1})",
+                                array.id,
+                                array.name,
+                                array.position[0],
+                                array.position[1],
+                                array.position[2]
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                }
+            }
+            Some("remove") => {
+                if let Some(id) = parts.get(2).and_then(|v| v.parse::<u32>().ok()) {
+                    let before = buildings.buildings.len();
+                    buildings
+                        .buildings
+                        .retain(|b| !(b.id == id && b.stages.kind == "teleport_array"));
+                    if buildings.buildings.len() != before {
+                        buildings.revision = buildings.revision.wrapping_add(1);
+                        format!("removed teleport array #{id}")
+                    } else {
+                        format!("teleport array #{id} not found")
+                    }
+                } else {
+                    "usage: array remove <id>".to_string()
+                }
+            }
+            Some("teleport" | "tp") => {
+                if parts.len() < 3 {
+                    "usage: array teleport <id|name>".to_string()
+                } else {
+                    let query = parts[2..].join(" ");
+                    registry.pending_teleport = Some(format!("array:{query}"));
+                    format!("teleport queued: array {query}")
+                }
+            }
+            _ => "usage: array add [name] | array list | array remove <id> | array teleport <id|name>"
+                .to_string(),
+        }
+    } else if matches!(command, "tp" | "teleport") {
+        if parts.get(1).copied() == Some("array") {
+            if parts.len() < 3 {
+                "usage: teleport array <id|name>".to_string()
+            } else {
+                let query = parts[2..].join(" ");
+                registry.pending_teleport = Some(format!("array:{query}"));
+                format!("teleport queued: array {query}")
+            }
+        } else if parts.len() < 2 {
             "usage: teleport <id|name>".to_string()
         } else {
             let query = parts[1..].join(" ");
@@ -2086,13 +2240,77 @@ fn set_teleport_vfx(
     }
 }
 
+#[derive(SystemParam)]
+struct TeleportResources<'w> {
+    markers: ResMut<'w, MarkerRegistry>,
+    state: ResMut<'w, TeleportState>,
+    focus: ResMut<'w, StreamingFocus>,
+    buildings: Res<'w, BuildingRegistry>,
+    modes: Res<'w, LudifexModes>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn begin_teleport(
+    state: &mut TeleportState,
+    source: Vec3,
+    target: Vec3,
+    airdrop: bool,
+    map: Option<&HeightMap>,
+    commands: &mut Commands,
+    assets: Option<&TeleportAssets>,
+) {
+    state.source_feet = source;
+    state.target = Some(target);
+    state.elapsed = 0.0;
+    state.airdrop = airdrop;
+    state.phase = Some(if airdrop {
+        TeleportPhase::Loading
+    } else {
+        TeleportPhase::Exit
+    });
+    let chunk = chunk_key(target.x, target.z, FOG_CELL);
+    state.focus_chunks.clear();
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            let key = (chunk.0 + dx, chunk.1 + dz);
+            if let Some(map) = map
+                && map.contains_chunk(chunk_from_coords(key.0, key.1))
+            {
+                state.focus_chunks.push(key);
+            }
+        }
+    }
+    if airdrop {
+        return;
+    }
+    if let Some(assets) = assets {
+        for kind in [
+            TeleportVfxKind::BaseRing,
+            TeleportVfxKind::RiseRing,
+            TeleportVfxKind::Curtain,
+        ] {
+            let (mesh, material) = if kind == TeleportVfxKind::Curtain {
+                (assets.curtain_mesh.clone(), assets.curtain_material.clone())
+            } else {
+                (assets.ring_mesh.clone(), assets.ring_material.clone())
+            };
+            commands.spawn((
+                kind,
+                Mesh3d(mesh),
+                MeshMaterial3d(material),
+                Transform::default(),
+                Visibility::Hidden,
+                NotShadowCaster,
+            ));
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn drive_teleport(
     mut commands: Commands,
     time: Res<Time>,
-    mut markers: ResMut<MarkerRegistry>,
-    mut state: ResMut<TeleportState>,
-    mut focus: ResMut<StreamingFocus>,
+    resources: TeleportResources,
     mut anchor: ResMut<ProtagonistAnchor>,
     mut locomotion: ResMut<PlayerLocomotion>,
     mut console: ResMut<LudifexConsole>,
@@ -2105,9 +2323,17 @@ fn drive_teleport(
     mut vfx: Query<(&TeleportVfxKind, &mut Transform, &mut Visibility), With<TeleportVfxKind>>,
     vfx_entities: Query<(Entity, &TeleportVfxKind)>,
 ) {
+    let TeleportResources {
+        mut markers,
+        mut state,
+        mut focus,
+        buildings,
+        modes,
+    } = resources;
     if subspace.inside || subspace.loading.is_some() {
         return;
     }
+    let god = modes.main == MainMode::God;
     if let Some(name) = markers.pending_mark.take()
         && let Some((transform, _)) = players.iter().next()
     {
@@ -2130,76 +2356,134 @@ fn drive_teleport(
         }
     }
     if state.phase.is_none()
+        && let Some([x, z]) = markers.pending_airdrop.take()
+    {
+        if !god {
+            push_console_line(&mut console, "airdrop", "airdrop is god mode only");
+        } else if let Some(map) = world.0.heightmap() {
+            if map.contains_point(x, z) {
+                let target = Vec3::new(x, map.height_at(x, z), z);
+                let source = players
+                    .iter()
+                    .next()
+                    .map(|(transform, _)| {
+                        Vec3::new(
+                            transform.translation.x,
+                            transform.translation.y - locomotion.eye_height.max(1.7),
+                            transform.translation.z,
+                        )
+                    })
+                    .unwrap_or(target);
+                begin_teleport(
+                    &mut state,
+                    source,
+                    target,
+                    true,
+                    world.0.heightmap(),
+                    &mut commands,
+                    assets.as_deref(),
+                );
+                push_console_line(
+                    &mut console,
+                    "airdrop",
+                    &format!("airdrop queued: ({x:.1}, {z:.1})"),
+                );
+            } else {
+                push_console_line(
+                    &mut console,
+                    "airdrop",
+                    "refused: outside the map footprint",
+                );
+            }
+        }
+    }
+    if state.phase.is_none()
         && let Some(query) = markers.pending_teleport.take()
     {
-        let found = markers
-            .markers
-            .iter()
-            .find(|m| m.id.to_string() == query || m.name.eq_ignore_ascii_case(&query))
-            .cloned();
-        if let Some(marker) = found {
-            let target = Vec3::from_array(marker.position);
-            state.target = Some(target);
-            state.elapsed = 0.0;
-            state.phase = Some(TeleportPhase::Exit);
-            let chunk = chunk_key(target.x, target.z, FOG_CELL);
-            state.focus_chunks.clear();
-            for dz in -1..=1 {
-                for dx in -1..=1 {
-                    let key = (chunk.0 + dx, chunk.1 + dz);
-                    if let Some(map) = world.0.heightmap()
-                        && map.contains_chunk(chunk_from_coords(key.0, key.1))
-                    {
-                        state.focus_chunks.push(key);
-                    }
-                }
-            }
-            if let Some(assets) = assets.as_deref() {
-                for kind in [
-                    TeleportVfxKind::BaseRing,
-                    TeleportVfxKind::RiseRing,
-                    TeleportVfxKind::Curtain,
-                ] {
-                    let (mesh, material) = if kind == TeleportVfxKind::Curtain {
-                        (assets.curtain_mesh.clone(), assets.curtain_material.clone())
-                    } else {
-                        (assets.ring_mesh.clone(), assets.ring_material.clone())
-                    };
-                    commands.spawn((
-                        kind,
-                        Mesh3d(mesh),
-                        MeshMaterial3d(material),
-                        Transform::default(),
-                        Visibility::Hidden,
-                        NotShadowCaster,
-                    ));
-                }
-            }
+        let (found, label) = if let Some(array_query) = query.strip_prefix("array:") {
+            let array = buildings
+                .buildings
+                .iter()
+                .find(|building| {
+                    building.stages.kind == "teleport_array"
+                        && (building.id.to_string() == array_query
+                            || building.name.eq_ignore_ascii_case(array_query))
+                })
+                .map(|building| {
+                    (
+                        Vec3::from_array(building.position),
+                        format!("#{} {}", building.id, building.name),
+                    )
+                });
+            (array, "array")
+        } else {
+            let marker = markers
+                .markers
+                .iter()
+                .find(|m| m.id.to_string() == query || m.name.eq_ignore_ascii_case(&query))
+                .map(|m| {
+                    (
+                        Vec3::from_array(m.position),
+                        format!("#{} {}", m.id, m.name),
+                    )
+                });
+            (marker, "marker")
+        };
+        if let Some((target, target_label)) = found {
+            let source = players
+                .iter()
+                .next()
+                .map(|(transform, _)| {
+                    Vec3::new(
+                        transform.translation.x,
+                        transform.translation.y - locomotion.eye_height.max(1.7),
+                        transform.translation.z,
+                    )
+                })
+                .unwrap_or(target);
+            begin_teleport(
+                &mut state,
+                source,
+                target,
+                god,
+                world.0.heightmap(),
+                &mut commands,
+                assets.as_deref(),
+            );
             push_console_line(
                 &mut console,
                 "teleport",
-                &format!("teleporting to marker #{} {}", marker.id, marker.name),
+                &format!("teleporting to {label} {target_label}"),
             );
         } else {
             push_console_line(
                 &mut console,
                 "teleport",
-                &format!("marker not found: {query}"),
+                &format!("{label} not found: {query}"),
             );
         }
     }
     let Some(phase) = state.phase else {
         return;
     };
-    let Some((transform, _player)) = players.iter().next() else {
-        return;
+    let target = state.target.unwrap_or(state.source_feet);
+    let source = state.source_feet;
+    let eye_height = locomotion.eye_height.max(1.7);
+    // The teleported character stays still for the whole teleport channel;
+    // input capture also suppresses movement/action input.
+    let lock_feet = match phase {
+        TeleportPhase::Arrive => target,
+        _ => source,
     };
-    let source = Vec3::new(
-        transform.translation.x,
-        transform.translation.y - 1.7,
-        transform.translation.z,
-    );
-    let target = state.target.unwrap_or(source);
+    locomotion.horizontal_velocity = Vec2::ZERO;
+    locomotion.vertical_velocity = 0.0;
+    locomotion.grounded = true;
+    locomotion.action = MoveAction::Walk;
+    locomotion.jumps_used = 0;
+    if let Some((mut transform, _)) = players.iter_mut().next() {
+        transform.translation = Vec3::new(lock_feet.x, lock_feet.y + eye_height, lock_feet.z);
+    }
+    anchor.0 = lock_feet;
     let dt = time.delta_secs();
     let animate_curtain = |materials: &mut Assets<StandardMaterial>,
                            phase: TeleportPhase,
@@ -2232,8 +2516,10 @@ fn drive_teleport(
         }
         TeleportPhase::Loading => {
             state.elapsed += dt;
-            set_teleport_vfx(&mut vfx, state.phase, state.elapsed, source, target);
-            animate_curtain(&mut materials, TeleportPhase::Loading, state.elapsed);
+            if !state.airdrop {
+                set_teleport_vfx(&mut vfx, state.phase, state.elapsed, source, target);
+                animate_curtain(&mut materials, TeleportPhase::Loading, state.elapsed);
+            }
             for key in &state.focus_chunks {
                 focus.chunks.insert(chunk_from_coords(key.0, key.1));
             }
@@ -2242,8 +2528,38 @@ fn drive_teleport(
                 .iter()
                 .any(|streamed| chunk_coords(streamed.chunk) == target_chunk);
             if loaded {
-                state.elapsed = 0.0;
-                state.phase = Some(TeleportPhase::Collapse);
+                if state.airdrop {
+                    if let Some((mut transform, _)) = players.iter_mut().next() {
+                        transform.translation = Vec3::new(
+                            target.x,
+                            target.y + GOD_AIRDROP_HEIGHT + eye_height,
+                            target.z,
+                        );
+                    }
+                    anchor.0 = Vec3::new(target.x, target.y + GOD_AIRDROP_HEIGHT, target.z);
+                    locomotion.feet_y = target.y + GOD_AIRDROP_HEIGHT;
+                    locomotion.vertical_velocity = 0.0;
+                    locomotion.horizontal_velocity = Vec2::ZERO;
+                    locomotion.grounded = false;
+                    locomotion.action = MoveAction::Walk;
+                    locomotion.jumps_used = 0;
+                    state.phase = None;
+                    state.target = None;
+                    state.elapsed = 0.0;
+                    state.airdrop = false;
+                    state.focus_chunks.clear();
+                    push_console_line(
+                        &mut console,
+                        "airdrop",
+                        &format!(
+                            "airdrop at ({:.1}, {:.1}) from +{GOD_AIRDROP_HEIGHT:.0}m",
+                            target.x, target.z
+                        ),
+                    );
+                } else {
+                    state.elapsed = 0.0;
+                    state.phase = Some(TeleportPhase::Collapse);
+                }
             }
         }
         TeleportPhase::Collapse => {
@@ -2252,16 +2568,10 @@ fn drive_teleport(
             animate_curtain(&mut materials, TeleportPhase::Collapse, 0.0);
             if state.elapsed >= TELEPORT_COLLAPSE_TIME {
                 if let Some((mut transform, _)) = players.iter_mut().next() {
-                    let eye_height = locomotion.eye_height.max(1.7);
                     transform.translation = Vec3::new(target.x, target.y + eye_height, target.z);
                 }
                 anchor.0 = target;
                 locomotion.feet_y = target.y;
-                locomotion.vertical_velocity = 0.0;
-                locomotion.horizontal_velocity = Vec2::ZERO;
-                locomotion.grounded = true;
-                locomotion.action = MoveAction::Walk;
-                locomotion.jumps_used = 0;
                 state.elapsed = 0.0;
                 state.phase = Some(TeleportPhase::Arrive);
             }
@@ -2405,7 +2715,11 @@ fn drive_buildings(
     players: Query<(&Transform, &LudifexPlayer)>,
     mut console: ResMut<LudifexConsole>,
 ) {
+    let pending_array = registry.pending_array.take();
     let Some([width, depth, height]) = registry.pending_add.take() else {
+        if let Some(name) = pending_array {
+            place_teleport_array(&mut registry, &world, &players, &mut console, name);
+        }
         return;
     };
     let Some((transform, player)) = players.iter().next() else {
@@ -2460,6 +2774,7 @@ fn drive_buildings(
     };
     registry.buildings.push(BuildingPlacement {
         id,
+        name: String::new(),
         position: [x, y, z],
         yaw: player.yaw,
         width,
@@ -2472,6 +2787,64 @@ fn drive_buildings(
         &mut console,
         "building add",
         &format!("placed building #{id} at ({x:.1}, {y:.1}, {z:.1})"),
+    );
+}
+
+fn place_teleport_array(
+    registry: &mut BuildingRegistry,
+    world: &LudifexWorld,
+    players: &Query<(&Transform, &LudifexPlayer)>,
+    console: &mut LudifexConsole,
+    name: String,
+) {
+    let Some((transform, player)) = players.iter().next() else {
+        return;
+    };
+    let Some(map) = world.0.heightmap() else {
+        return;
+    };
+    let dir = Vec2::new(-player.yaw.sin(), -player.yaw.cos());
+    let x = transform.translation.x + dir.x * 4.0;
+    let z = transform.translation.z + dir.y * 4.0;
+    if !map.contains_point(x, z) {
+        push_console_line(
+            console,
+            "array add",
+            "refused: position outside the map footprint",
+        );
+        return;
+    }
+    let id = registry.next_id;
+    registry.next_id += 1;
+    let y = map.height_at(x, z);
+    let width = 3.0f32;
+    let depth = 3.0f32;
+    let height = 0.2f32;
+    registry.buildings.push(BuildingPlacement {
+        id,
+        name: name.clone(),
+        position: [x, y, z],
+        yaw: player.yaw,
+        width,
+        depth,
+        height,
+        stages: StagedBuildingInputs {
+            kind: "teleport_array".to_string(),
+            stage: 3,
+            curve: Vec::new(),
+            closed: true,
+            thickness: 0.2,
+            height,
+            foundations: Vec::new(),
+            decorations: Vec::new(),
+            fill_progress: 1.0,
+        },
+    });
+    registry.revision = registry.revision.wrapping_add(1);
+    push_console_line(
+        console,
+        "array add",
+        &format!("placed teleport array #{id} {name} at ({x:.1}, {y:.1}, {z:.1})"),
     );
 }
 
@@ -4239,6 +4612,7 @@ mod tests {
         map.sculpted = true;
         let building = BuildingPlacement {
             id: 4,
+            name: String::new(),
             position: [14.0, 6.0, 30.0],
             yaw: 0.25,
             width: 8.0,
@@ -4303,10 +4677,12 @@ mod tests {
     #[test]
     fn marker_command_queues_mark_and_teleport() {
         let mut registry = MarkerRegistry::default();
+        let mut buildings = BuildingRegistry::default();
         let mut console = LudifexConsole::default();
         assert!(handle_marker_command(
             "mark camp",
             &mut registry,
+            &mut buildings,
             &mut console
         ));
         assert_eq!(registry.pending_mark.as_deref(), Some("camp"));
@@ -4319,25 +4695,99 @@ mod tests {
         assert!(handle_marker_command(
             "tp camp",
             &mut registry,
+            &mut buildings,
             &mut console
         ));
         assert_eq!(registry.pending_teleport.as_deref(), Some("camp"));
         assert!(handle_marker_command(
             "mark list",
             &mut registry,
+            &mut buildings,
             &mut console
         ));
         assert!(handle_marker_command(
             "mark remove 1",
             &mut registry,
+            &mut buildings,
             &mut console
         ));
         assert!(registry.markers.is_empty());
+        assert!(handle_marker_command(
+            "array add gate",
+            &mut registry,
+            &mut buildings,
+            &mut console
+        ));
+        assert_eq!(buildings.pending_array.as_deref(), Some("gate"));
+        buildings.pending_array = None;
+        buildings.buildings.push(BuildingPlacement {
+            id: 2,
+            name: "gate".to_string(),
+            position: [5.0, 1.0, 6.0],
+            yaw: 0.0,
+            width: 3.0,
+            depth: 3.0,
+            height: 0.2,
+            stages: StagedBuildingInputs {
+                kind: "teleport_array".to_string(),
+                stage: 3,
+                ..default()
+            },
+        });
+        assert!(handle_marker_command(
+            "array teleport gate",
+            &mut registry,
+            &mut buildings,
+            &mut console
+        ));
+        assert_eq!(registry.pending_teleport.as_deref(), Some("array:gate"));
+        assert!(handle_marker_command(
+            "airdrop 12 14",
+            &mut registry,
+            &mut buildings,
+            &mut console
+        ));
+        assert_eq!(registry.pending_airdrop, Some([12.0, 14.0]));
+        assert!(handle_marker_command(
+            "array remove 2",
+            &mut registry,
+            &mut buildings,
+            &mut console
+        ));
+        assert!(
+            !buildings
+                .buildings
+                .iter()
+                .any(|b| b.stages.kind == "teleport_array")
+        );
         assert!(!handle_marker_command(
             "building add",
             &mut registry,
+            &mut buildings,
             &mut console
         ));
+    }
+
+    #[test]
+    fn teleport_curtain_blocks_horizontal_attacks_but_not_from_above() {
+        let mut state = TeleportState {
+            phase: Some(TeleportPhase::Loading),
+            source_feet: Vec3::ZERO,
+            target: Some(Vec3::ZERO),
+            focus_chunks: Vec::new(),
+            elapsed: 0.0,
+            airdrop: false,
+        };
+        let feet = Vec3::ZERO;
+        assert!(state.attack_blocked_from(feet, Vec3::new(1.0, 1.0, 0.0)));
+        assert!(
+            !state.attack_blocked_from(feet, Vec3::new(0.0, TELEPORT_CURTAIN_HEIGHT + 1.0, 0.0))
+        );
+        state.airdrop = true;
+        assert!(!state.attack_blocked_from(feet, Vec3::new(1.0, 1.0, 0.0)));
+        state.airdrop = false;
+        state.phase = None;
+        assert!(!state.attack_blocked_from(feet, Vec3::new(1.0, 1.0, 0.0)));
     }
 
     #[test]
@@ -4354,6 +4804,7 @@ mod tests {
         assert_eq!(registry.pending_add, Some([9.0, 7.0, 4.0]));
         let building = BuildingPlacement {
             id: 1,
+            name: String::new(),
             position: [10.0, 5.0, 10.0],
             yaw: 0.3,
             width: 9.0,

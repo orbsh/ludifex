@@ -65,9 +65,11 @@ impl Plugin for LudifexUiPlugin {
 fn sync_input_capture(
     console: Res<LudifexConsole>,
     build: Res<BuildState>,
+    teleport: Res<crate::TeleportState>,
     mut capture: ResMut<LudifexInputCapture>,
 ) {
-    let value = console.help_open || console.open || build.mode != BuildMode::Idle;
+    let value =
+        console.help_open || console.open || build.mode != BuildMode::Idle || teleport.active();
     if capture.0 != value {
         capture.0 = value;
     }
@@ -181,7 +183,12 @@ fn handle_ui_keys(
                     {
                         continue;
                     }
-                    if crate::handle_marker_command(&line, &mut user_data.markers, &mut console) {
+                    if crate::handle_marker_command(
+                        &line,
+                        &mut user_data.markers,
+                        &mut user_data.buildings,
+                        &mut console,
+                    ) {
                         continue;
                     }
                     let mut ctx = ConsoleContext {
