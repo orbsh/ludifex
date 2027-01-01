@@ -228,6 +228,55 @@ impl HeightMap {
         map
     }
 
+    /// Large dynamically streamed world: 512 m square grid (32x32 chunks of
+    /// 16 m) with the same centred flat-top hex footprint scaled to radius
+    /// 256 m. Only chunks near the player or revealed by a skill are loaded.
+    pub fn large(seed: u64) -> Self {
+        let cells = 512usize;
+        let cell_size = 1.0f32;
+        let n = cells + 1;
+        let center = cells as f32 * cell_size * 0.5;
+        let radius = 256.0f32;
+        let mut heights = vec![0.0f32; n * n];
+        let peaks = [
+            (center + 110.0, center - 120.0, 52.0f32, 150.0f32),
+            (center - 130.0, center + 110.0, 34.0, 120.0),
+            (center - 60.0, center - 140.0, 20.0, 100.0),
+        ];
+        for j in 0..n {
+            for i in 0..n {
+                let x = i as f32 * cell_size;
+                let z = j as f32 * cell_size;
+                let rolling = value_noise(seed, x / 34.0, z / 34.0) * 4.2
+                    + value_noise(seed ^ 0x55aa, x / 15.0, z / 15.0) * 1.3;
+                let mut mountains = 0.0f32;
+                for (px, pz, ph, pr) in peaks {
+                    let d2 = ((x - px).powi(2) + (z - pz).powi(2)) / (pr * pr);
+                    let falloff = (-d2 * 2.2).exp();
+                    let ridge = 1.0 - value_noise(seed ^ 0x1234, x / 21.0, z / 21.0).abs();
+                    mountains += ph * falloff * (0.55 + 0.55 * ridge * ridge);
+                }
+                let h = (7.0 + rolling + mountains).clamp(1.0, MAX_HEIGHT);
+                heights[j * n + i] = h;
+            }
+        }
+        let mut map = Self {
+            cells,
+            cell_size,
+            seed,
+            heights,
+            river: vec![f32::NAN; cells * cells],
+            moisture: vec![0.0; cells * cells],
+            sunlight: vec![1.0; cells * cells],
+            version: 1,
+            shape: MapShape::Hex { radius },
+        };
+        map.carve_rivers();
+        map.compute_moisture();
+        map.compute_sunlight();
+        map
+    }
+
     pub fn extent(&self) -> f32 {
         self.cells as f32 * self.cell_size
     }

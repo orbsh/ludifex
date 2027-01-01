@@ -139,6 +139,7 @@ fn handle_ui_keys(
     mut trees: ResMut<crate::tree_lifecycle::TreeRequests>,
     anchor: Res<crate::ProtagonistAnchor>,
     mut subspace: ResMut<crate::SubspaceState>,
+    mut fog: ResMut<crate::FogState>,
 ) {
     for event in keyboard.read() {
         if event.state != ButtonState::Pressed {
@@ -163,6 +164,9 @@ fn handle_ui_keys(
                         continue;
                     }
                     if crate::handle_subspace_command(&line, &mut subspace, &mut console) {
+                        continue;
+                    }
+                    if crate::handle_fog_command(&line, &mut fog, &mut console) {
                         continue;
                     }
                     let mut ctx = ConsoleContext {

@@ -46,12 +46,13 @@ use ludifex_bevy::{
     ActionState, CanopyPlatform, CharacterInfo, ChunkVisibility, CollisionBox, CollisionCylinder,
     CollisionRing, LudifexAction, LudifexCharacters, LudifexConsole, LudifexModes,
     LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld, MainMode, MoveAction,
-    PlayerLocomotion, StreamedTerrainChunk, TerrainStreaming,
+    PlayerLocomotion, StreamedTerrainChunk, StreamingFocus, TerrainStreaming,
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
 use ludifex_world::{
     DEFAULT_DIRECTIONAL_TREE_SHARE, HeightMap, TreeDefense, VegetationInstance, VegetationKind,
+    chunk_coords, chunk_from_coords,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -242,6 +243,7 @@ fn main() {
     App::new()
         .insert_resource(DevSeed(seed))
         .insert_resource(SceneStorage::from_env())
+        .insert_resource(FogState::new())
         .init_resource::<AppliedSeasonGround>()
         .init_resource::<SubspaceState>()
         .init_resource::<WorldStreaming>()
@@ -292,10 +294,13 @@ fn main() {
             (
                 apply_season_ground,
                 drive_subspace,
+                drive_fog,
                 stream_world_content,
+                sync_fog_tiles,
                 autosave_scene,
                 save_scene_on_exit,
-            ),
+            )
+                .chain(),
         )
         .add_systems(
             PostUpdate,
@@ -373,7 +378,7 @@ fn setup_scene(
     let map = saved_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.heightmap.clone())
-        .unwrap_or_else(|| HeightMap::hex(seed.0));
+        .unwrap_or_else(|| HeightMap::large(seed.0));
     let center_x = map.extent() * 0.5;
     let center_z = map.extent() * 0.5;
     let clearing_radius = 18.0f32;
@@ -1476,6 +1481,275 @@ fn drive_training_target(
     }
 }
 
+const FOG_CELL: f32 = 16.0;
+const FOG_RADIUS_CHUNKS: i32 = 10;
+const SNIPER_MAX_CHARGES: u8 = 2;
+const SNIPER_RECHARGE_SECS: f32 = 12.0;
+const SNIPER_RANGE: f32 = 180.0;
+const SNIPER_HALF_ANGLE_DEG: f32 = 15.0;
+const SNIPER_REVEAL_TTL: f32 = 20.0;
+
+/// Fog-of-war state: unrevealed unloaded chunks are covered by fog tiles.
+/// The sniper skill reveals a directional cone (limited by range, cone angle,
+/// 2 charges with recharge, and a 20 s reveal lifetime), forcing those chunks
+/// to stream in until the reveal expires.
+#[derive(Resource)]
+pub(crate) struct FogState {
+    pending: Option<f32>,
+    charges: u8,
+    recharge: f32,
+    revealed: std::collections::BTreeMap<StreamChunk, f32>,
+    fog_tiles: std::collections::BTreeSet<StreamChunk>,
+}
+
+impl FogState {
+    fn new() -> Self {
+        Self {
+            pending: None,
+            charges: SNIPER_MAX_CHARGES,
+            recharge: 0.0,
+            revealed: std::collections::BTreeMap::new(),
+            fog_tiles: std::collections::BTreeSet::new(),
+        }
+    }
+}
+
+#[derive(Resource)]
+struct FogAssets {
+    mesh: Handle<BevyMesh>,
+    material: Handle<StandardMaterial>,
+}
+
+#[derive(Component)]
+struct FogTile {
+    chunk: StreamChunk,
+}
+
+fn push_console_line(console: &mut LudifexConsole, line: &str, reply: &str) {
+    console.output.push(format!("> {}", line.trim()));
+    console.output.push(reply.to_string());
+    if console.output.len() > 120 {
+        let drop = console.output.len() - 120;
+        console.output.drain(0..drop);
+    }
+    console.revision = console.revision.wrapping_add(1);
+}
+
+pub(crate) fn handle_fog_command(
+    line: &str,
+    state: &mut FogState,
+    console: &mut LudifexConsole,
+) -> bool {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if !matches!(parts.first().copied(), Some("sniper" | "fog")) {
+        return false;
+    }
+    let reply = match parts.get(1).copied() {
+        Some("reveal" | "clear") => {
+            if state.pending.is_some() {
+                "fog reveal already pending".to_string()
+            } else if state.charges == 0 {
+                format!("no charges; next charge in {:.1}s", state.recharge.max(0.0))
+            } else {
+                let offset = parts
+                    .get(2)
+                    .and_then(|value| value.parse::<f32>().ok())
+                    .unwrap_or(0.0);
+                state.pending = Some(offset);
+                format!(
+                    "sniper reveal queued: cone {} deg, range {:.0}m, charges {}/{}",
+                    SNIPER_HALF_ANGLE_DEG * 2.0,
+                    SNIPER_RANGE,
+                    state.charges - 1,
+                    SNIPER_MAX_CHARGES
+                )
+            }
+        }
+        _ => "usage: sniper reveal [offset_deg] | fog reveal [offset_deg]".to_string(),
+    };
+    push_console_line(console, line, &reply);
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive_fog(
+    time: Res<Time>,
+    mut state: ResMut<FogState>,
+    mut focus: ResMut<StreamingFocus>,
+    mut console: ResMut<LudifexConsole>,
+    subspace: Res<SubspaceState>,
+    world: Res<LudifexWorld>,
+    players: Query<(&Transform, &LudifexPlayer)>,
+) {
+    if subspace.inside || subspace.loading.is_some() {
+        focus.chunks.clear();
+        state.pending = None;
+        return;
+    }
+    let dt = time.delta_secs();
+    if state.charges < SNIPER_MAX_CHARGES {
+        state.recharge -= dt;
+        if state.recharge <= 0.0 {
+            state.charges += 1;
+            state.recharge = if state.charges < SNIPER_MAX_CHARGES {
+                SNIPER_RECHARGE_SECS
+            } else {
+                0.0
+            };
+        }
+    }
+    let now = time.elapsed_secs();
+    let before = state.revealed.len();
+    state.revealed.retain(|_, expiry| *expiry > now);
+    let Some(pending_offset) = state.pending.take() else {
+        // keep focus in sync with expiring reveals
+        if state.revealed.len() != before || !focus.chunks.is_empty() {
+            focus.chunks.clear();
+            for key in state.revealed.keys() {
+                focus.chunks.insert(chunk_from_coords(key.0, key.1));
+            }
+        }
+        return;
+    };
+    if state.charges == 0 {
+        push_console_line(
+            &mut console,
+            "sniper reveal",
+            &format!("no charges; next charge in {:.1}s", state.recharge.max(0.0)),
+        );
+        return;
+    }
+    let Some((transform, player)) = players.iter().next() else {
+        return;
+    };
+    let Some(map) = world.0.heightmap() else {
+        return;
+    };
+    let origin = Vec2::new(transform.translation.x, transform.translation.z);
+    let angle = player.yaw + pending_offset.to_radians();
+    let dir = Vec2::new(-angle.sin(), -angle.cos());
+    let half_angle = SNIPER_HALF_ANGLE_DEG.to_radians();
+    let cos_half = half_angle.cos();
+    let reach = (SNIPER_RANGE / FOG_CELL).ceil() as i32;
+    let pcx = (origin.x / FOG_CELL).floor() as i32;
+    let pcz = (origin.y / FOG_CELL).floor() as i32;
+    let mut revealed_count = 0usize;
+    let expiry = now + SNIPER_REVEAL_TTL;
+    for dz in -reach..=reach {
+        for dx in -reach..=reach {
+            let key = (pcx + dx, pcz + dz);
+            let center = Vec2::new(
+                (key.0 as f32 + 0.5) * FOG_CELL,
+                (key.1 as f32 + 0.5) * FOG_CELL,
+            );
+            let rel = center - origin;
+            let dist = rel.length();
+            if dist > SNIPER_RANGE {
+                continue;
+            }
+            if dist >= 12.0 && rel.dot(dir) / dist < cos_half {
+                continue;
+            }
+            if !map.contains_point(center.x, center.y) {
+                continue;
+            }
+            state
+                .revealed
+                .entry(key)
+                .and_modify(|value| *value = expiry)
+                .or_insert(expiry);
+            revealed_count += 1;
+        }
+    }
+    state.charges -= 1;
+    if state.recharge <= 0.0 {
+        state.recharge = SNIPER_RECHARGE_SECS;
+    }
+    focus.chunks.clear();
+    for key in state.revealed.keys() {
+        focus.chunks.insert(chunk_from_coords(key.0, key.1));
+    }
+    push_console_line(
+        &mut console,
+        "sniper reveal",
+        &format!(
+            "revealed {revealed_count} chunks for {:.0}s; charges {}/{}",
+            SNIPER_REVEAL_TTL, state.charges, SNIPER_MAX_CHARGES
+        ),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_fog_tiles(
+    mut commands: Commands,
+    mut state: ResMut<FogState>,
+    subspace: Res<SubspaceState>,
+    spec: Option<Res<WorldStreamSpec>>,
+    world: Res<LudifexWorld>,
+    terrain: Query<&StreamedTerrainChunk>,
+    players: Query<&Transform, With<LudifexPlayer>>,
+    assets: Option<Res<FogAssets>>,
+    tiles: Query<(Entity, &FogTile)>,
+) {
+    if subspace.inside || subspace.loading.is_some() || spec.is_none() {
+        for (entity, _) in &tiles {
+            commands.entity(entity).despawn();
+        }
+        state.fog_tiles.clear();
+        return;
+    }
+    let Some(assets) = assets else {
+        return;
+    };
+    let Some(map) = world.0.heightmap() else {
+        return;
+    };
+    let Some(player) = players.iter().next() else {
+        return;
+    };
+    let loaded: std::collections::BTreeSet<StreamChunk> = terrain
+        .iter()
+        .map(|streamed| chunk_coords(streamed.chunk))
+        .collect();
+    let pc = chunk_key(player.translation.x, player.translation.z, FOG_CELL);
+    let radius_sq = (FOG_RADIUS_CHUNKS * FOG_RADIUS_CHUNKS) as f32;
+    let mut desired = std::collections::BTreeSet::new();
+    for dz in -FOG_RADIUS_CHUNKS..=FOG_RADIUS_CHUNKS {
+        for dx in -FOG_RADIUS_CHUNKS..=FOG_RADIUS_CHUNKS {
+            if (dx * dx + dz * dz) as f32 > radius_sq {
+                continue;
+            }
+            let key = (pc.0 + dx, pc.1 + dz);
+            if loaded.contains(&key) || state.revealed.contains_key(&key) {
+                continue;
+            }
+            let center_x = (key.0 as f32 + 0.5) * FOG_CELL;
+            let center_z = (key.1 as f32 + 0.5) * FOG_CELL;
+            if !map.contains_point(center_x, center_z) {
+                continue;
+            }
+            desired.insert(key);
+        }
+    }
+    for (entity, tile) in &tiles {
+        if !desired.contains(&tile.chunk) {
+            commands.entity(entity).despawn();
+        }
+    }
+    for key in desired.difference(&state.fog_tiles) {
+        let x = (key.0 as f32 + 0.5) * FOG_CELL;
+        let z = (key.1 as f32 + 0.5) * FOG_CELL;
+        commands.spawn((
+            FogTile { chunk: *key },
+            Mesh3d(assets.mesh.clone()),
+            MeshMaterial3d(assets.material.clone()),
+            Transform::from_xyz(x, 20.0, z),
+            NotShadowCaster,
+        ));
+    }
+    state.fog_tiles = desired;
+}
+
 /// Shared presentation shell: one scene camera rendering to the offscreen
 /// viewport image, the UI camera, lights, and the selection-ring mesh entity.
 /// Scene loaders create world/arena content on top of this shell.
@@ -1483,6 +1757,7 @@ fn setup_shared_shell(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<BevyMesh>>,
 ) {
     let viewport_image = images.add(Image::new_target_texture(
         1280,
@@ -1557,20 +1832,34 @@ fn setup_shared_shell(
         entity: ring_entity,
         handle: None,
     });
+    let fog_mesh = meshes.add(Cuboid::new(16.0, 80.0, 16.0));
+    let fog_material = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.045, 0.06, 0.085, 0.88),
+        alpha_mode: bevy::material::AlphaMode::Blend,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    commands.insert_resource(FogAssets {
+        mesh: fog_mesh,
+        material: fog_material,
+    });
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SceneLayer {
     Terrain,
     Player,
+    Buildings,
     Vegetation,
     Characters,
 }
 
 impl SceneLayer {
-    const ALL: [SceneLayer; 4] = [
+    const ALL: [SceneLayer; 5] = [
         SceneLayer::Terrain,
         SceneLayer::Player,
+        SceneLayer::Buildings,
         SceneLayer::Vegetation,
         SceneLayer::Characters,
     ];
@@ -1891,8 +2180,8 @@ fn drive_subspace(
                     *action = LudifexAction::default();
                     console.selected_characters = vec![0];
                 }
-                2 => {}
-                3 => {
+                2 | 3 => {}
+                4 => {
                     let _ = spawn_arena_target(
                         &mut commands,
                         &mut meshes,
@@ -1956,14 +2245,15 @@ fn drive_subspace(
                         console.selected_characters = backup.selected_characters.clone();
                     }
                 }
-                2 => {
+                2 => {}
+                3 => {
                     for (object, mut visibility) in &mut world_objects {
                         if object.layer == SceneLayer::Vegetation {
                             *visibility = Visibility::Inherited;
                         }
                     }
                 }
-                3 => {
+                4 => {
                     for (entity, object) in &subspace_objects {
                         if object.layer == SceneLayer::Characters {
                             commands.entity(entity).despawn();
@@ -2323,6 +2613,7 @@ struct WorldStreamResources<'w, 's> {
     state: ResMut<'w, WorldStreamState>,
     streaming: Res<'w, WorldStreaming>,
     subspace: Res<'w, SubspaceState>,
+    fog: Res<'w, FogState>,
     tree_collisions: ResMut<'w, tree_lifecycle::TreeCollisions>,
     obstacles: ResMut<'w, LudifexObstacles>,
     canopy_materials: Res<'w, canopy::CanopyMaterials>,
@@ -2363,7 +2654,9 @@ fn stream_world_content(
     let vegetation_keys: Vec<StreamChunk> = ctx.state.vegetation_chunks.keys().copied().collect();
     let veg_keep_sq = ctx.streaming.vegetation.keep * ctx.streaming.vegetation.keep;
     for key in vegetation_keys {
-        if chunk_distance_sq(key, ctx.streaming.vegetation.cell, pos) <= veg_keep_sq {
+        if chunk_distance_sq(key, ctx.streaming.vegetation.cell, pos) <= veg_keep_sq
+            || ctx.fog.revealed.contains_key(&key)
+        {
             continue;
         }
         for (entity, streamed) in &entities {
@@ -2393,7 +2686,9 @@ fn stream_world_content(
     let character_keys: Vec<StreamChunk> = ctx.state.character_chunks.keys().copied().collect();
     let char_keep_sq = ctx.streaming.characters.keep * ctx.streaming.characters.keep;
     for key in character_keys {
-        if chunk_distance_sq(key, ctx.streaming.characters.cell, pos) <= char_keep_sq {
+        if chunk_distance_sq(key, ctx.streaming.characters.cell, pos) <= char_keep_sq
+            || ctx.fog.revealed.contains_key(&key)
+        {
             continue;
         }
         for (entity, streamed) in &entities {
@@ -2412,14 +2707,23 @@ fn stream_world_content(
     let max_x = ((pos.x + veg.load) / veg.cell).floor() as i32;
     let min_z = ((pos.y - veg.load) / veg.cell).floor() as i32;
     let max_z = ((pos.y + veg.load) / veg.cell).floor() as i32;
+    let mut vegetation_candidates = std::collections::BTreeSet::new();
     for cx in min_x..=max_x {
         for cz in min_z..=max_z {
             let key = (cx, cz);
-            if ctx.state.vegetation_chunks.contains_key(&key)
-                || chunk_distance_sq(key, veg.cell, pos) > load_sq
-            {
-                continue;
+            if chunk_distance_sq(key, veg.cell, pos) <= load_sq {
+                vegetation_candidates.insert(key);
             }
+        }
+    }
+    for key in ctx.fog.revealed.keys() {
+        vegetation_candidates.insert(*key);
+    }
+    for key in vegetation_candidates {
+        if ctx.state.vegetation_chunks.contains_key(&key) {
+            continue;
+        }
+        {
             let mut tree_indices = Vec::new();
             let mut boards = Vec::new();
             for (index, instance) in spec.vegetation.iter().enumerate() {
@@ -2542,14 +2846,23 @@ fn stream_world_content(
     let c_max_x = ((pos.x + chars.load) / chars.cell).floor() as i32;
     let c_min_z = ((pos.y - chars.load) / chars.cell).floor() as i32;
     let c_max_z = ((pos.y + chars.load) / chars.cell).floor() as i32;
+    let mut character_candidates = std::collections::BTreeSet::new();
     for cx in c_min_x..=c_max_x {
         for cz in c_min_z..=c_max_z {
             let key = (cx, cz);
-            if ctx.state.character_chunks.contains_key(&key)
-                || chunk_distance_sq(key, chars.cell, pos) > char_load_sq
-            {
-                continue;
+            if chunk_distance_sq(key, chars.cell, pos) <= char_load_sq {
+                character_candidates.insert(key);
             }
+        }
+    }
+    for key in ctx.fog.revealed.keys() {
+        character_candidates.insert(*key);
+    }
+    for key in character_candidates {
+        if ctx.state.character_chunks.contains_key(&key) {
+            continue;
+        }
+        {
             let mut chunk_spawns: Vec<CharacterSpawn> = spec
                 .characters
                 .iter()
@@ -2669,6 +2982,34 @@ mod tests {
             [12.0, 8.0, 34.0]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fog_command_queues_reveal_and_respects_charges() {
+        let mut state = FogState::new();
+        let mut console = LudifexConsole::default();
+        assert!(handle_fog_command(
+            "sniper reveal 15",
+            &mut state,
+            &mut console
+        ));
+        assert_eq!(state.pending, Some(15.0));
+        state.pending = None;
+        state.charges = 0;
+        state.recharge = 7.5;
+        assert!(handle_fog_command("fog reveal", &mut state, &mut console));
+        assert_eq!(state.pending, None);
+        assert!(
+            console
+                .output
+                .iter()
+                .any(|line| line.contains("no charges"))
+        );
+        assert!(!handle_fog_command(
+            "subspace enter",
+            &mut state,
+            &mut console
+        ));
     }
 
     #[test]

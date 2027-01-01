@@ -174,6 +174,14 @@ impl Default for TerrainStreaming {
     }
 }
 
+/// Extra chunks forced to stream outside the player-centred radius (e.g. a
+/// sniper skill revealing a cone through the fog of war). The terrain streamer
+/// keeps these chunks loaded until the skill clears them.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct StreamingFocus {
+    pub chunks: std::collections::BTreeSet<ChunkId>,
+}
+
 /// Which representation a streamed chunk entity currently carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChunkLodTier {
@@ -1230,6 +1238,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<ChunkVisibility>()
             .init_resource::<ChunkStreaming>()
             .init_resource::<TerrainStreaming>()
+            .init_resource::<StreamingFocus>()
             .init_resource::<PlayerInput>()
             .init_resource::<PlayerLocomotion>()
             .init_resource::<LudifexAction>()
@@ -2578,6 +2587,7 @@ fn sync_heightmap_streaming(
     world: Res<LudifexWorld>,
     streaming: Res<TerrainStreaming>,
     visibility: Res<ChunkVisibility>,
+    streaming_focus: Res<StreamingFocus>,
     mut assets: TerrainAssets,
     existing: Query<(Entity, &StreamedTerrainChunk)>,
 ) {
@@ -2629,7 +2639,10 @@ fn sync_heightmap_streaming(
         let current = existing
             .iter()
             .find(|(_, streamed)| streamed.chunk == chunk);
-        if current.is_none() && chunk_distance(chunk) > streaming.load_radius {
+        if current.is_none()
+            && !streaming_focus.chunks.contains(&chunk)
+            && chunk_distance(chunk) > streaming.load_radius
+        {
             continue;
         }
         if let Some((_, streamed)) = current
