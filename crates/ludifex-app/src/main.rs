@@ -1850,11 +1850,12 @@ const TELEPORT_ARRIVE_DESCEND: f32 = 0.65;
 const TELEPORT_ARRIVE_FADE: f32 = 0.15;
 const TELEPORT_BREATH_SECS: f32 = 1.4;
 const TELEPORT_CURTAIN_HEIGHT: f32 = 1.85;
-const TELEPORT_CURTAIN_RADIUS: f32 = 0.62;
-const TELEPORT_RING_MESH_OUTER: f32 = 0.52;
-const TELEPORT_RING_SCALE: f32 = TELEPORT_CURTAIN_RADIUS / TELEPORT_RING_MESH_OUTER;
 const CHARACTER_RING_RADIUS: f32 = 0.62;
 const CHARACTER_RING_RGB: [f32; 3] = [1.0, 0.95, 0.1];
+const TELEPORT_RING_INNER: f32 = 0.42;
+const TELEPORT_RING_OUTER: f32 = 0.52;
+const TELEPORT_CURTAIN_RADIUS: f32 = CHARACTER_RING_RADIUS;
+const TELEPORT_RING_SCALE: f32 = TELEPORT_CURTAIN_RADIUS / TELEPORT_RING_OUTER;
 const GOD_AIRDROP_HEIGHT: f32 = 18.0;
 
 #[derive(Resource)]
@@ -1928,21 +1929,32 @@ impl TeleportState {
 }
 
 fn teleport_curtain_mesh() -> BevyMesh {
+    // Open-top annular tube whose wall cross-section is exactly the ring's
+    // torus cross-section: outer radius matches the ring outer radius and the
+    // inner radius matches the ring inner radius, so the curtain is pulled
+    // directly out of the ring rather than wrapping an extra layer around it.
     let segments = 32usize;
-    let mut positions: Vec<[f32; 3]> = Vec::with_capacity((segments + 1) * 2);
-    let mut normals: Vec<[f32; 3]> = Vec::with_capacity((segments + 1) * 2);
-    let mut indices: Vec<u32> = Vec::with_capacity(segments * 6);
+    let inner = TELEPORT_RING_INNER / TELEPORT_RING_OUTER;
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity((segments + 1) * 4);
+    let mut normals: Vec<[f32; 3]> = Vec::with_capacity((segments + 1) * 4);
+    let mut indices: Vec<u32> = Vec::with_capacity(segments * 12);
     for index in 0..=segments {
         let angle = std::f32::consts::TAU * index as f32 / segments as f32;
         let (sin, cos) = angle.sin_cos();
         positions.push([cos, 0.0, sin]);
         positions.push([cos, 1.0, sin]);
+        positions.push([cos * inner, 0.0, sin * inner]);
+        positions.push([cos * inner, 1.0, sin * inner]);
         normals.push([cos, 0.0, sin]);
         normals.push([cos, 0.0, sin]);
+        normals.push([-cos, 0.0, -sin]);
+        normals.push([-cos, 0.0, -sin]);
     }
     for index in 0..segments {
-        let base = (index * 2) as u32;
-        indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
+        let base = (index * 4) as u32;
+        // Outer wall and inner wall, both open top and bottom.
+        indices.extend_from_slice(&[base, base + 1, base + 4, base + 4, base + 1, base + 5]);
+        indices.extend_from_slice(&[base + 2, base + 6, base + 3, base + 3, base + 6, base + 7]);
     }
     let mut mesh = BevyMesh::new(
         PrimitiveTopology::TriangleList,
@@ -3195,7 +3207,7 @@ fn setup_shared_shell(
         roof,
         foundation,
     });
-    let ring_mesh = meshes.add(Torus::new(0.42, 0.52));
+    let ring_mesh = meshes.add(Torus::new(TELEPORT_RING_INNER, TELEPORT_RING_OUTER));
     let curtain_mesh = meshes.add(teleport_curtain_mesh());
     let [ring_r, ring_g, ring_b] = CHARACTER_RING_RGB;
     let ring_material = materials.add(StandardMaterial {
