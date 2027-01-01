@@ -6,6 +6,7 @@
 //! needs a custom post-process or a UiMaterial sampling the view texture.
 
 use crate::build::{BuildMode, BuildState};
+use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::InputSystems;
 use bevy::input::keyboard::KeyboardInput;
@@ -123,6 +124,12 @@ fn sync_render_settings(
     }
 }
 
+#[derive(SystemParam)]
+struct UserDataRegistries<'w> {
+    buildings: ResMut<'w, crate::BuildingRegistry>,
+    markers: ResMut<'w, crate::MarkerRegistry>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_ui_keys(
     mut keyboard: MessageReader<KeyboardInput>,
@@ -140,7 +147,7 @@ fn handle_ui_keys(
     anchor: Res<crate::ProtagonistAnchor>,
     mut subspace: ResMut<crate::SubspaceState>,
     mut fog: ResMut<crate::FogState>,
-    mut buildings: ResMut<crate::BuildingRegistry>,
+    mut user_data: UserDataRegistries,
 ) {
     for event in keyboard.read() {
         if event.state != ButtonState::Pressed {
@@ -170,7 +177,11 @@ fn handle_ui_keys(
                     if crate::handle_fog_command(&line, &mut fog, &mut console) {
                         continue;
                     }
-                    if crate::handle_building_command(&line, &mut buildings, &mut console) {
+                    if crate::handle_building_command(&line, &mut user_data.buildings, &mut console)
+                    {
+                        continue;
+                    }
+                    if crate::handle_marker_command(&line, &mut user_data.markers, &mut console) {
                         continue;
                     }
                     let mut ctx = ConsoleContext {

@@ -17,6 +17,8 @@ use crate::CharacterActor;
 pub(crate) const ASSET_PATH: &str = "wooden-mannequin/stylized-mannequin-rigged.glb";
 /// Another 10x decimation of the hero GLB (2,675 triangles) for visual comparison.
 pub(crate) const LIGHT_ASSET_PATH: &str = "wooden-mannequin/stylized-mannequin-rigged-light.glb";
+/// 1k comparison tier (1,002 triangles) decimated from the 2.7k light asset.
+pub(crate) const ONEK_ASSET_PATH: &str = "wooden-mannequin/stylized-mannequin-rigged-1k.glb";
 const WALK_ANIMATION_INDEX: usize = 1;
 /// glTF characters face +Z; Bevy's forward is -Z.
 const SCENE_YAW: f32 = std::f32::consts::PI;

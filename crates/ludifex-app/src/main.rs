@@ -30,13 +30,14 @@ mod ui;
 mod viewport_frame;
 mod wooden;
 
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
 use bevy::image::Image;
 use bevy::light::NotShadowCaster;
-use bevy::mesh::Mesh as BevyMesh;
+use bevy::mesh::{Indices, Mesh as BevyMesh, PrimitiveTopology};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
@@ -111,6 +112,8 @@ pub(crate) enum CharacterModel {
     Skirted,
     /// Hero GLB decimated another 10x (2,674 triangles), daily-use tier.
     HeroLightMannequin,
+    /// Hero GLB decimated to ~1,000 triangles (1,002 tris), comparison tier.
+    Hero1kMannequin,
 }
 
 impl CharacterModel {
@@ -153,6 +156,63 @@ impl SceneId {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct MapMarker {
+    id: u32,
+    name: String,
+    position: [f32; 3],
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct MarkerRegistry {
+    markers: Vec<MapMarker>,
+    next_id: u32,
+    pending_mark: Option<String>,
+    pending_teleport: Option<String>,
+}
+
+impl MarkerRegistry {
+    fn from_snapshot(snapshot: Option<&SceneSnapshot>) -> Self {
+        let markers = snapshot
+            .map(|snapshot| snapshot.markers.clone())
+            .unwrap_or_default();
+        let next_id = markers.iter().map(|m| m.id + 1).max().unwrap_or(1);
+        Self {
+            markers,
+            next_id,
+            pending_mark: None,
+            pending_teleport: None,
+        }
+    }
+}
+
+/// Stage-1 input: one ground-space curve control point with its symmetric
+/// tangent handle (position and angle/length are carried by point/handle).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct CurvePointInput {
+    point: [f32; 2],
+    handle: [f32; 2],
+}
+
+/// Stage-3 decoration input placeholder; decorations are not built yet.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct DecorationInput {
+    kind: String,
+    position: [f32; 3],
+    yaw: f32,
+}
+
+/// Persisted user inputs at every build stage (not final node/geometry data).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+struct StagedBuildingInputs {
+    curve: Vec<CurvePointInput>,
+    closed: bool,
+    thickness: f32,
+    height: f32,
+    decorations: Vec<DecorationInput>,
+    fill_progress: f32,
+}
+
 /// A persisted, streamed building. Only placement and dimensions are stored;
 /// walls/roof geometry and collision boxes are generated when its chunk loads.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -163,6 +223,8 @@ struct BuildingPlacement {
     width: f32,
     depth: f32,
     height: f32,
+    #[serde(default)]
+    stages: StagedBuildingInputs,
 }
 
 #[derive(Resource, Default)]
@@ -331,6 +393,8 @@ struct SceneSnapshot {
     anchor: [f32; 3],
     #[serde(default)]
     buildings: Vec<BuildingPlacement>,
+    #[serde(default)]
+    markers: Vec<MapMarker>,
 }
 
 #[derive(Resource, Clone)]
@@ -387,6 +451,7 @@ fn capture_scene_snapshot(
     anchor: Vec3,
     world_seed: u64,
     buildings: &[BuildingPlacement],
+    markers: &[MapMarker],
 ) -> SceneSnapshot {
     SceneSnapshot {
         version: 1,
@@ -398,6 +463,7 @@ fn capture_scene_snapshot(
         player_speed: player.speed,
         anchor: anchor.to_array(),
         buildings: buildings.to_vec(),
+        markers: markers.to_vec(),
     }
 }
 
@@ -412,6 +478,7 @@ fn main() {
         .insert_resource(DevSeed(seed))
         .insert_resource(SceneStorage::from_env())
         .insert_resource(FogState::new())
+        .insert_resource(TeleportState::default())
         .init_resource::<AppliedSeasonGround>()
         .init_resource::<SubspaceState>()
         .init_resource::<WorldStreaming>()
@@ -464,6 +531,7 @@ fn main() {
                 drive_subspace,
                 drive_buildings,
                 drive_fog,
+                drive_teleport,
                 stream_world_content,
                 sync_fog_tiles,
                 autosave_scene,
@@ -538,6 +606,7 @@ fn setup_scene(
             &storage,
         );
         commands.insert_resource(BuildingRegistry::default());
+        commands.insert_resource(MarkerRegistry::default());
         return;
     }
     // Heightfield showcase map is 8x8 chunks; cover the whole map so far
@@ -553,6 +622,8 @@ fn setup_scene(
     let center_z = map.extent() * 0.5;
     let building_registry = BuildingRegistry::from_world_snapshot(saved_snapshot.as_ref(), &map);
     commands.insert_resource(building_registry);
+    let marker_registry = MarkerRegistry::from_snapshot(saved_snapshot.as_ref());
+    commands.insert_resource(marker_registry);
     let clearing_radius = 18.0f32;
     let fence_radius = 10.0f32;
     let mut map = map;
@@ -645,15 +716,16 @@ fn setup_scene(
         let dz = center_z - z;
         (-dx).atan2(-dz)
     };
-    let hero_light_pos = (center_x - 4.5, center_z - 1.5);
     let doe_pos = (center_x - 2.6, center_z + 2.2);
     let buck_pos = (center_x + 2.0, center_z + 3.2);
+    let hero_27k_pos = (center_x - 4.5, center_z - 1.5);
+    let hero_1k_pos = (center_x + 4.5, center_z - 1.5);
     let mut spawn_list = vec![
         CharacterSpawn {
             id: 0,
-            name: "Hero 26.8k".to_string(),
+            name: "Hero 2.7k".to_string(),
             protagonist: true,
-            model: CharacterModel::MannequinGlb,
+            model: CharacterModel::HeroLightMannequin,
             position: [spawn_x, map.height_at(spawn_x, spawn_z), spawn_z],
             yaw: 0.0,
             can_fly: true,
@@ -662,16 +734,32 @@ fn setup_scene(
             asset_path: None,
         },
         CharacterSpawn {
-            id: 7,
-            name: "Hero 2.7k".to_string(),
+            id: 8,
+            name: "Hero 27k (original)".to_string(),
             protagonist: false,
-            model: CharacterModel::HeroLightMannequin,
+            model: CharacterModel::MannequinGlb,
             position: [
-                hero_light_pos.0,
-                map.height_at(hero_light_pos.0, hero_light_pos.1),
-                hero_light_pos.1,
+                hero_27k_pos.0,
+                map.height_at(hero_27k_pos.0, hero_27k_pos.1),
+                hero_27k_pos.1,
             ],
-            yaw: face_center(hero_light_pos.0, hero_light_pos.1),
+            yaw: face_center(hero_27k_pos.0, hero_27k_pos.1),
+            can_fly: false,
+            scale: 1.0,
+            scene: None,
+            asset_path: None,
+        },
+        CharacterSpawn {
+            id: 9,
+            name: "Hero 1k".to_string(),
+            protagonist: false,
+            model: CharacterModel::Hero1kMannequin,
+            position: [
+                hero_1k_pos.0,
+                map.height_at(hero_1k_pos.0, hero_1k_pos.1),
+                hero_1k_pos.1,
+            ],
+            yaw: face_center(hero_1k_pos.0, hero_1k_pos.1),
             can_fly: false,
             scale: 1.0,
             scene: None,
@@ -894,6 +982,8 @@ fn setup_scene(
         .and_then(|value| value.parse::<usize>().ok());
     let hero_light_scene =
         asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::LIGHT_ASSET_PATH));
+    let hero_1k_scene =
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::ONEK_ASSET_PATH));
     let hero_spawn = spawn_list[0].clone();
     let _ = spawn_characters(
         &mut commands,
@@ -901,6 +991,7 @@ fn setup_scene(
         &mut materials,
         &mannequin_assets,
         hero_light_scene.clone(),
+        hero_1k_scene.clone(),
         std::slice::from_ref(&hero_spawn),
         face_budget,
     );
@@ -913,6 +1004,7 @@ fn setup_scene(
         seed: seed.0,
         low_grove_center,
         hero_light_scene,
+        hero_1k_scene,
         face_budget,
         base_cylinders,
         base_canopy_boards,
@@ -1296,6 +1388,7 @@ fn spawn_characters(
     materials: &mut Assets<StandardMaterial>,
     mannequin_assets: &mannequin::MannequinAssets,
     hero_light_scene: Handle<WorldAsset>,
+    hero_1k_scene: Handle<WorldAsset>,
     spawns: &[CharacterSpawn],
     face_budget: Option<usize>,
 ) -> Vec<Entity> {
@@ -1340,6 +1433,7 @@ fn spawn_characters(
                     .collect(),
             ),
             CharacterModel::HeroLightMannequin
+            | CharacterModel::Hero1kMannequin
             | CharacterModel::Stag
             | CharacterModel::StagLight
             | CharacterModel::LowPolyAnimal => Vec::new(),
@@ -1371,6 +1465,9 @@ fn spawn_characters(
             CharacterModel::HeroLightMannequin => {
                 mannequin::spawn_static_scene(parent, hero_light_scene.clone(), 1.0, 0.0);
             }
+            CharacterModel::Hero1kMannequin => {
+                mannequin::spawn_static_scene(parent, hero_1k_scene.clone(), 1.0, 0.0);
+            }
             CharacterModel::Stag | CharacterModel::StagLight | CharacterModel::LowPolyAnimal => {
                 if let Some(scene) = spawn.scene.clone() {
                     mannequin::spawn_static_scene(parent, scene, spawn.scale, 0.0);
@@ -1397,6 +1494,7 @@ struct CharacterRig<'w, 's> {
     console: Res<'w, LudifexConsole>,
     locomotion: Option<Res<'w, PlayerLocomotion>>,
     action: Option<Res<'w, LudifexAction>>,
+    teleport: Option<Res<'w, TeleportState>>,
     world: Res<'w, LudifexWorld>,
     anchor: ResMut<'w, ProtagonistAnchor>,
     players: Query<
@@ -1430,6 +1528,7 @@ fn sync_character_rig(rig: CharacterRig) {
         console,
         locomotion,
         action,
+        teleport,
         world,
         mut anchor,
         players,
@@ -1459,6 +1558,9 @@ fn sync_character_rig(rig: CharacterRig) {
         anchor.0 = Vec3::new(x, feet_y, z);
     }
     let first_person = camera_cfg.view_distance < 0.05;
+    let teleport_hidden = teleport
+        .as_ref()
+        .is_some_and(|state| state.hides_protagonist());
     let body_scale = locomotion
         .as_ref()
         .map(|locomotion| match locomotion.action {
@@ -1474,7 +1576,7 @@ fn sync_character_rig(rig: CharacterRig) {
             transform.translation = anchor.0;
             transform.rotation = Quat::from_rotation_y(player.yaw + action_spin);
             transform.scale = Vec3::new(1.0, body_scale, 1.0);
-            *visibility = if first_person {
+            *visibility = if first_person || teleport_hidden {
                 Visibility::Hidden
             } else {
                 Visibility::Inherited
@@ -1567,15 +1669,17 @@ fn setup_arena_scene(
     commands.insert_resource(mannequin_assets.clone());
     let hero_light_scene =
         asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::LIGHT_ASSET_PATH));
+    let hero_1k_scene =
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::ONEK_ASSET_PATH));
     let face_budget = std::env::var("LUDIFEX_FACE_BUDGET")
         .ok()
         .and_then(|value| value.parse::<usize>().ok());
     let spawn_list = vec![
         CharacterSpawn {
             id: 0,
-            name: "Hero".to_string(),
+            name: "Hero 2.7k".to_string(),
             protagonist: true,
-            model: CharacterModel::MannequinGlb,
+            model: CharacterModel::HeroLightMannequin,
             position: [center.x, center.y, center.z],
             yaw: 0.0,
             can_fly: true,
@@ -1602,6 +1706,7 @@ fn setup_arena_scene(
         materials,
         &mannequin_assets,
         hero_light_scene,
+        hero_1k_scene,
         &spawn_list,
         face_budget,
     );
@@ -1697,6 +1802,384 @@ fn drive_training_target(
             transform.translation = target.home;
             transform.rotation = Quat::from_rotation_y(target.yaw);
             transform.scale = Vec3::ONE;
+        }
+    }
+}
+
+const TELEPORT_EXIT_TIME: f32 = 1.6;
+const TELEPORT_ARRIVE_TIME: f32 = 1.6;
+const TELEPORT_CURTAIN_HEIGHT: f32 = 2.0;
+const TELEPORT_CURTAIN_RADIUS: f32 = 0.78;
+const TELEPORT_RISE_HEIGHT: f32 = 1.85;
+
+#[derive(Resource)]
+struct TeleportAssets {
+    ring_mesh: Handle<BevyMesh>,
+    curtain_mesh: Handle<BevyMesh>,
+    material: Handle<StandardMaterial>,
+}
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum TeleportVfxKind {
+    BaseRing,
+    RiseRing,
+    Curtain,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TeleportPhase {
+    Exit,
+    Loading,
+    Arrive,
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct TeleportState {
+    phase: Option<TeleportPhase>,
+    target: Option<Vec3>,
+    focus_chunks: Vec<StreamChunk>,
+    elapsed: f32,
+}
+
+impl TeleportState {
+    fn hides_protagonist(&self) -> bool {
+        self.phase == Some(TeleportPhase::Loading)
+    }
+}
+
+fn teleport_curtain_mesh() -> BevyMesh {
+    let segments = 32usize;
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity((segments + 1) * 2);
+    let mut normals: Vec<[f32; 3]> = Vec::with_capacity((segments + 1) * 2);
+    let mut indices: Vec<u32> = Vec::with_capacity(segments * 6);
+    for index in 0..=segments {
+        let angle = std::f32::consts::TAU * index as f32 / segments as f32;
+        let (sin, cos) = angle.sin_cos();
+        positions.push([cos, 0.0, sin]);
+        positions.push([cos, 1.0, sin]);
+        normals.push([cos, 0.0, sin]);
+        normals.push([cos, 0.0, sin]);
+    }
+    for index in 0..segments {
+        let base = (index * 2) as u32;
+        indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
+    }
+    let mut mesh = BevyMesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(BevyMesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(BevyMesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+pub(crate) fn handle_marker_command(
+    line: &str,
+    registry: &mut MarkerRegistry,
+    console: &mut LudifexConsole,
+) -> bool {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    let command = parts.first().copied().unwrap_or("");
+    if !matches!(command, "mark" | "marker" | "markers" | "tp" | "teleport") {
+        return false;
+    }
+    let reply = if matches!(command, "tp" | "teleport") {
+        if parts.len() < 2 {
+            "usage: teleport <id|name>".to_string()
+        } else {
+            let query = parts[1..].join(" ");
+            registry.pending_teleport = Some(query.clone());
+            format!("teleport queued: {query}")
+        }
+    } else {
+        match parts.get(1).copied() {
+            Some("list") => {
+                if registry.markers.is_empty() {
+                    "no markers".to_string()
+                } else {
+                    registry
+                        .markers
+                        .iter()
+                        .map(|m| {
+                            format!(
+                                "#{} {} @({:.1},{:.1},{:.1})",
+                                m.id, m.name, m.position[0], m.position[1], m.position[2]
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                }
+            }
+            Some("remove") => {
+                if let Some(id) = parts.get(2).and_then(|v| v.parse::<u32>().ok()) {
+                    let before = registry.markers.len();
+                    registry.markers.retain(|m| m.id != id);
+                    if registry.markers.len() != before {
+                        format!("removed marker #{id}")
+                    } else {
+                        format!("marker #{id} not found")
+                    }
+                } else {
+                    "usage: mark remove <id>".to_string()
+                }
+            }
+            _ => {
+                let name = if parts.len() > 1 {
+                    parts[1..].join(" ")
+                } else {
+                    format!("mark-{}", registry.next_id)
+                };
+                registry.pending_mark = Some(name.clone());
+                format!("mark queued: {name}")
+            }
+        }
+    };
+    push_console_line(console, line, &reply);
+    true
+}
+
+fn set_teleport_vfx(
+    vfx: &mut Query<(&TeleportVfxKind, &mut Transform, &mut Visibility), With<TeleportVfxKind>>,
+    phase: Option<TeleportPhase>,
+    elapsed: f32,
+    source: Vec3,
+    target: Vec3,
+) {
+    let (feet, forward_phase) = match phase {
+        Some(TeleportPhase::Exit) => (source, Some((TeleportPhase::Exit, elapsed))),
+        Some(TeleportPhase::Arrive) => (target, Some((TeleportPhase::Arrive, elapsed))),
+        _ => (source, None),
+    };
+    for (kind, mut transform, mut visibility) in vfx.iter_mut() {
+        let (position, scale, visible) = match (forward_phase, *kind) {
+            (None, _) => (Vec3::ZERO, Vec3::splat(0.01), false),
+            (Some((TeleportPhase::Exit, t)), TeleportVfxKind::BaseRing) => {
+                let visible = t < TELEPORT_EXIT_TIME - 0.05;
+                (feet + Vec3::Y * 0.06, Vec3::new(1.0, 1.0, 1.0), visible)
+            }
+            (Some((TeleportPhase::Exit, t)), TeleportVfxKind::RiseRing) => {
+                let visible = (0.25..=0.78).contains(&t);
+                let u = ((t - 0.25) / 0.53).clamp(0.0, 1.0);
+                (
+                    feet + Vec3::Y * (0.06 + u * TELEPORT_RISE_HEIGHT),
+                    Vec3::new(0.85, 1.0, 0.85),
+                    visible,
+                )
+            }
+            (Some((TeleportPhase::Exit, t)), TeleportVfxKind::Curtain) => {
+                let visible = (0.65..=1.55).contains(&t);
+                let radius = if t <= 1.0 {
+                    TELEPORT_CURTAIN_RADIUS
+                } else {
+                    let u = ((t - 1.0) / 0.55).clamp(0.0, 1.0);
+                    TELEPORT_CURTAIN_RADIUS + (0.02 - TELEPORT_CURTAIN_RADIUS) * u
+                };
+                (
+                    feet,
+                    Vec3::new(radius, TELEPORT_CURTAIN_HEIGHT, radius),
+                    visible,
+                )
+            }
+            (Some((TeleportPhase::Arrive, t)), TeleportVfxKind::Curtain) => {
+                let visible = t <= 1.15;
+                let radius = if t < 0.15 {
+                    0.02
+                } else {
+                    let u = ((t - 0.15) / 0.4).clamp(0.0, 1.0);
+                    0.02 + (TELEPORT_CURTAIN_RADIUS - 0.02) * u
+                };
+                (
+                    feet,
+                    Vec3::new(radius, TELEPORT_CURTAIN_HEIGHT, radius),
+                    visible,
+                )
+            }
+            (Some((TeleportPhase::Arrive, t)), TeleportVfxKind::RiseRing) => {
+                let visible = (0.55..=1.3).contains(&t);
+                let u = ((t - 0.55) / 0.75).clamp(0.0, 1.0);
+                (
+                    feet + Vec3::Y * (0.06 + (1.0 - u) * TELEPORT_RISE_HEIGHT),
+                    Vec3::new(0.85, 1.0, 0.85),
+                    visible,
+                )
+            }
+            (Some((TeleportPhase::Arrive, t)), TeleportVfxKind::BaseRing) => {
+                let visible = (1.1..TELEPORT_ARRIVE_TIME - 0.05).contains(&t);
+                (feet + Vec3::Y * 0.06, Vec3::new(1.0, 1.0, 1.0), visible)
+            }
+            _ => (Vec3::ZERO, Vec3::splat(0.01), false),
+        };
+        transform.translation = position;
+        transform.scale = scale;
+        *visibility = if visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive_teleport(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut markers: ResMut<MarkerRegistry>,
+    mut state: ResMut<TeleportState>,
+    mut focus: ResMut<StreamingFocus>,
+    mut anchor: ResMut<ProtagonistAnchor>,
+    mut locomotion: ResMut<PlayerLocomotion>,
+    mut console: ResMut<LudifexConsole>,
+    world: Res<LudifexWorld>,
+    subspace: Res<SubspaceState>,
+    assets: Option<Res<TeleportAssets>>,
+    mut players: Query<(&mut Transform, &LudifexPlayer), Without<TeleportVfxKind>>,
+    terrain: Query<&StreamedTerrainChunk>,
+    mut vfx: Query<(&TeleportVfxKind, &mut Transform, &mut Visibility), With<TeleportVfxKind>>,
+    vfx_entities: Query<(Entity, &TeleportVfxKind)>,
+) {
+    if subspace.inside || subspace.loading.is_some() {
+        return;
+    }
+    if let Some(name) = markers.pending_mark.take()
+        && let Some((transform, _)) = players.iter().next()
+    {
+        let x = transform.translation.x;
+        let z = transform.translation.z;
+        if let Some(map) = world.0.heightmap() {
+            let y = map.height_at(x, z);
+            let id = markers.next_id;
+            markers.next_id += 1;
+            markers.markers.push(MapMarker {
+                id,
+                name: name.clone(),
+                position: [x, y, z],
+            });
+            push_console_line(
+                &mut console,
+                "mark",
+                &format!("marker #{id} {name} at ({x:.1}, {y:.1}, {z:.1})"),
+            );
+        }
+    }
+    if state.phase.is_none()
+        && let Some(query) = markers.pending_teleport.take()
+    {
+        let found = markers
+            .markers
+            .iter()
+            .find(|m| m.id.to_string() == query || m.name.eq_ignore_ascii_case(&query))
+            .cloned();
+        if let Some(marker) = found {
+            let target = Vec3::from_array(marker.position);
+            state.target = Some(target);
+            state.elapsed = 0.0;
+            state.phase = Some(TeleportPhase::Exit);
+            let chunk = chunk_key(target.x, target.z, FOG_CELL);
+            state.focus_chunks.clear();
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let key = (chunk.0 + dx, chunk.1 + dz);
+                    if let Some(map) = world.0.heightmap()
+                        && map.contains_chunk(chunk_from_coords(key.0, key.1))
+                    {
+                        state.focus_chunks.push(key);
+                    }
+                }
+            }
+            if let Some(assets) = assets.as_deref() {
+                for kind in [
+                    TeleportVfxKind::BaseRing,
+                    TeleportVfxKind::RiseRing,
+                    TeleportVfxKind::Curtain,
+                ] {
+                    let mesh = if kind == TeleportVfxKind::Curtain {
+                        assets.curtain_mesh.clone()
+                    } else {
+                        assets.ring_mesh.clone()
+                    };
+                    commands.spawn((
+                        kind,
+                        Mesh3d(mesh),
+                        MeshMaterial3d(assets.material.clone()),
+                        Transform::default(),
+                        Visibility::Hidden,
+                        NotShadowCaster,
+                    ));
+                }
+            }
+            push_console_line(
+                &mut console,
+                "teleport",
+                &format!("teleporting to marker #{} {}", marker.id, marker.name),
+            );
+        } else {
+            push_console_line(
+                &mut console,
+                "teleport",
+                &format!("marker not found: {query}"),
+            );
+        }
+    }
+    let Some(phase) = state.phase else {
+        return;
+    };
+    let Some((transform, _player)) = players.iter().next() else {
+        return;
+    };
+    let source = Vec3::new(
+        transform.translation.x,
+        transform.translation.y - 1.7,
+        transform.translation.z,
+    );
+    let target = state.target.unwrap_or(source);
+    let dt = time.delta_secs();
+    match phase {
+        TeleportPhase::Exit => {
+            state.elapsed += dt;
+            set_teleport_vfx(&mut vfx, state.phase, state.elapsed, source, target);
+            if state.elapsed >= TELEPORT_EXIT_TIME {
+                state.phase = Some(TeleportPhase::Loading);
+                state.elapsed = 0.0;
+            }
+        }
+        TeleportPhase::Loading => {
+            set_teleport_vfx(&mut vfx, None, 0.0, source, target);
+            for key in &state.focus_chunks {
+                focus.chunks.insert(chunk_from_coords(key.0, key.1));
+            }
+            let target_chunk = chunk_key(target.x, target.z, FOG_CELL);
+            let loaded = terrain
+                .iter()
+                .any(|streamed| chunk_coords(streamed.chunk) == target_chunk);
+            if loaded {
+                if let Some((mut transform, _)) = players.iter_mut().next() {
+                    let eye_height = locomotion.eye_height.max(1.7);
+                    transform.translation = Vec3::new(target.x, target.y + eye_height, target.z);
+                }
+                anchor.0 = target;
+                locomotion.feet_y = target.y;
+                locomotion.vertical_velocity = 0.0;
+                locomotion.horizontal_velocity = Vec2::ZERO;
+                locomotion.grounded = true;
+                locomotion.action = MoveAction::Walk;
+                locomotion.jumps_used = 0;
+                state.elapsed = 0.0;
+                state.phase = Some(TeleportPhase::Arrive);
+            }
+        }
+        TeleportPhase::Arrive => {
+            state.elapsed += dt;
+            set_teleport_vfx(&mut vfx, state.phase, state.elapsed, source, target);
+            if state.elapsed >= TELEPORT_ARRIVE_TIME {
+                state.phase = None;
+                state.target = None;
+                state.elapsed = 0.0;
+                state.focus_chunks.clear();
+                for (entity, _) in &vfx_entities {
+                    commands.entity(entity).despawn();
+                }
+            }
         }
     }
 }
@@ -1845,6 +2328,33 @@ fn drive_buildings(
     let id = registry.next_id;
     registry.next_id += 1;
     let y = map.height_at(x, z);
+    let half_w = width * 0.5;
+    let half_d = depth * 0.5;
+    let stages = StagedBuildingInputs {
+        curve: vec![
+            CurvePointInput {
+                point: [-half_w, -half_d],
+                handle: [0.0, 0.0],
+            },
+            CurvePointInput {
+                point: [half_w, -half_d],
+                handle: [0.0, 0.0],
+            },
+            CurvePointInput {
+                point: [half_w, half_d],
+                handle: [0.0, 0.0],
+            },
+            CurvePointInput {
+                point: [-half_w, half_d],
+                handle: [0.0, 0.0],
+            },
+        ],
+        closed: true,
+        thickness: 0.35,
+        height,
+        decorations: Vec::new(),
+        fill_progress: 1.0,
+    };
     registry.buildings.push(BuildingPlacement {
         id,
         position: [x, y, z],
@@ -1852,6 +2362,7 @@ fn drive_buildings(
         width,
         depth,
         height,
+        stages,
     });
     registry.revision = registry.revision.wrapping_add(1);
     push_console_line(
@@ -2208,6 +2719,21 @@ fn setup_shared_shell(
         roof,
         foundation,
     });
+    let ring_mesh = meshes.add(Torus::new(0.42, 0.52));
+    let curtain_mesh = meshes.add(teleport_curtain_mesh());
+    let teleport_material = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.45, 0.85, 1.0, 0.55),
+        emissive: LinearRgba::rgb(0.35, 0.8, 1.0),
+        alpha_mode: bevy::material::AlphaMode::Blend,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    commands.insert_resource(TeleportAssets {
+        ring_mesh,
+        curtain_mesh,
+        material: teleport_material,
+    });
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2379,6 +2905,7 @@ fn spawn_arena_target(
         materials,
         mannequin_assets,
         Handle::default(),
+        Handle::default(),
         std::slice::from_ref(&spawn),
         face_budget_from_env(),
     );
@@ -2425,6 +2952,7 @@ struct SubspaceResources<'w, 's> {
     storage: Res<'w, SceneStorage>,
     dev_seed: Res<'w, DevSeed>,
     buildings: Res<'w, BuildingRegistry>,
+    markers: Res<'w, MarkerRegistry>,
     _marker: std::marker::PhantomData<&'s ()>,
 }
 
@@ -2453,6 +2981,7 @@ fn drive_subspace(
         storage,
         dev_seed,
         buildings,
+        markers,
         _marker: _,
     } = ctx;
     if let Some(enter) = state.request.take() {
@@ -2479,6 +3008,7 @@ fn drive_subspace(
                 anchor.0,
                 dev_seed.0,
                 &buildings.buildings,
+                &markers.markers,
             );
             if let Err(error) = storage.save(SceneId::World, &snapshot) {
                 eprintln!("scene save failed: {error}");
@@ -2495,6 +3025,7 @@ fn drive_subspace(
                     player,
                     anchor.0,
                     dev_seed.0,
+                    &[],
                     &[],
                 );
                 if let Err(error) = storage.save(SceneId::Arena, &snapshot) {
@@ -2673,6 +3204,7 @@ fn save_active_scene(
     player_transform: Transform,
     player: &LudifexPlayer,
     buildings: &BuildingRegistry,
+    markers: &MarkerRegistry,
 ) -> Result<(), String> {
     let scene = if state.inside || state.loading.as_ref().is_some_and(|load| load.entering) {
         SceneId::Arena
@@ -2684,6 +3216,11 @@ fn save_active_scene(
     } else {
         &[]
     };
+    let marker_list: &[MapMarker] = if scene == SceneId::World {
+        &markers.markers
+    } else {
+        &[]
+    };
     let snapshot = capture_scene_snapshot(
         &world.0,
         player_transform,
@@ -2691,6 +3228,7 @@ fn save_active_scene(
         anchor,
         seed.0,
         building_list,
+        marker_list,
     );
     storage.save(scene, &snapshot).map(|_| ())
 }
@@ -2706,6 +3244,7 @@ fn save_scene_on_exit(
     seed: Res<DevSeed>,
     anchor: Res<ProtagonistAnchor>,
     buildings: Res<BuildingRegistry>,
+    markers: Res<MarkerRegistry>,
     players: Query<(&Transform, &LudifexPlayer)>,
 ) {
     if exits.read().next().is_none() {
@@ -2723,6 +3262,7 @@ fn save_scene_on_exit(
         *player_transform,
         player,
         &buildings,
+        &markers,
     ) {
         eprintln!("scene save failed: {error}");
     }
@@ -2740,6 +3280,7 @@ fn autosave_scene(
     seed: Res<DevSeed>,
     anchor: Res<ProtagonistAnchor>,
     buildings: Res<BuildingRegistry>,
+    markers: Res<MarkerRegistry>,
     players: Query<(&Transform, &LudifexPlayer)>,
 ) {
     if time.elapsed_secs() - *last_save < 2.0 {
@@ -2758,6 +3299,7 @@ fn autosave_scene(
         *player_transform,
         player,
         &buildings,
+        &markers,
     ) {
         eprintln!("scene save failed: {error}");
     }
@@ -2816,6 +3358,7 @@ struct WorldStreamSpec {
     seed: u64,
     low_grove_center: [f32; 2],
     hero_light_scene: Handle<WorldAsset>,
+    hero_1k_scene: Handle<WorldAsset>,
     face_budget: Option<usize>,
     base_cylinders: Vec<CollisionCylinder>,
     base_canopy_boards: Vec<ludifex_bevy::CanopyBoard>,
@@ -3501,6 +4044,7 @@ fn stream_world_content(
                         &mut ctx.materials,
                         &ctx.mannequin_assets,
                         spec.hero_light_scene.clone(),
+                        spec.hero_1k_scene.clone(),
                         &chunk_spawns,
                         spec.face_budget,
                     );
@@ -3575,6 +4119,7 @@ mod tests {
             width: 8.0,
             depth: 6.0,
             height: 4.2,
+            stages: StagedBuildingInputs::default(),
         };
         let world_snapshot = SceneSnapshot {
             version: 1,
@@ -3586,6 +4131,11 @@ mod tests {
             player_speed: 4.0,
             anchor: [12.0, 7.0, 34.0],
             buildings: vec![building.clone()],
+            markers: vec![MapMarker {
+                id: 2,
+                name: "camp".to_string(),
+                position: [3.0, 4.0, 5.0],
+            }],
         };
         storage.save(SceneId::World, &world_snapshot).unwrap();
         assert!(storage.load(SceneId::Arena).unwrap().is_none());
@@ -3594,10 +4144,13 @@ mod tests {
         assert_eq!(loaded.player_position, [12.0, 8.0, 34.0]);
         assert_eq!(loaded.heightmap.unwrap().heights, map.heights);
         assert_eq!(loaded.buildings, vec![building]);
+        assert_eq!(loaded.markers.len(), 1);
+        assert_eq!(loaded.markers[0].name, "camp");
         let arena_snapshot = SceneSnapshot {
             heightmap: None,
             player_position: [32.0, 1.7, 32.0],
             buildings: Vec::new(),
+            markers: Vec::new(),
             ..world_snapshot
         };
         storage.save(SceneId::Arena, &arena_snapshot).unwrap();
@@ -3621,6 +4174,46 @@ mod tests {
     }
 
     #[test]
+    fn marker_command_queues_mark_and_teleport() {
+        let mut registry = MarkerRegistry::default();
+        let mut console = LudifexConsole::default();
+        assert!(handle_marker_command(
+            "mark camp",
+            &mut registry,
+            &mut console
+        ));
+        assert_eq!(registry.pending_mark.as_deref(), Some("camp"));
+        registry.pending_mark = None;
+        registry.markers.push(MapMarker {
+            id: 1,
+            name: "camp".to_string(),
+            position: [1.0, 2.0, 3.0],
+        });
+        assert!(handle_marker_command(
+            "tp camp",
+            &mut registry,
+            &mut console
+        ));
+        assert_eq!(registry.pending_teleport.as_deref(), Some("camp"));
+        assert!(handle_marker_command(
+            "mark list",
+            &mut registry,
+            &mut console
+        ));
+        assert!(handle_marker_command(
+            "mark remove 1",
+            &mut registry,
+            &mut console
+        ));
+        assert!(registry.markers.is_empty());
+        assert!(!handle_marker_command(
+            "building add",
+            &mut registry,
+            &mut console
+        ));
+    }
+
+    #[test]
     fn building_command_and_wall_boxes_work() {
         let map = HeightMap::new_flat(32, 1.0, 0.0);
         let mut registry = BuildingRegistry::from_world_snapshot(None, &map);
@@ -3639,7 +4232,20 @@ mod tests {
             width: 9.0,
             depth: 7.0,
             height: 4.0,
+            stages: StagedBuildingInputs::default(),
         };
+        let stages = StagedBuildingInputs {
+            curve: vec![CurvePointInput {
+                point: [0.0, 0.0],
+                handle: [1.0, 0.5],
+            }],
+            closed: true,
+            thickness: 0.35,
+            height: 4.0,
+            decorations: Vec::new(),
+            fill_progress: 0.5,
+        };
+        assert_eq!(stages.fill_progress, 0.5);
         let parts = building_parts(&building);
         assert!(!parts.is_empty());
         assert!(matches!(parts[0].kind, BuildingPartKind::Foundation));
