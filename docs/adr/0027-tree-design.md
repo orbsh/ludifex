@@ -96,13 +96,13 @@ and large random holes can drop a walker to a lower tier.
    darker than the lit palette (about 86–88%) instead of going black. Spring is
    lighter green, summer green, autumn yellow. In winter non-conifer plants are
    leafless: they render normally (normal inverted-hull silhouette outline) but
-   the green leaf faces are replaced with a near-fully-transparent white
-   material (alpha 0.01). That material writes depth in the opaque phase with
-   alpha blending enabled, so the normal outline hull draws only the silhouette
-   stroke against the background instead of dark back faces filling the whole
-   tree. Horizontal floor boards keep a near-opaque white surface (alpha 0.90)
-   in default snow weather, while clear/rain winter turns horizontal floor
-   boards into hollow contour shells; pines stay evergreen green all year. The same winter rule applies to all understory plants because every
+   the green leaf faces are replaced with a white semi-transparent
+   material (alpha 0.10). An invisible opaque depth material supplies depth, so
+   the normal outline hull draws only the silhouette stroke against the
+   background instead of dark back faces filling the whole tree. Horizontal
+   floor boards keep a near-opaque white surface (alpha 0.90) in default snow
+   weather and keep their silhouette outline; clear/rain winter turns horizontal
+   floor boards into hollow contour shells; pines stay evergreen green all year. The same winter rule applies to all understory plants because every
    map plant now uses the block layout and the same material system. Ground
    receives the same seasonal tint. Console `set season 1|2|3|4` switches it.
 6. **Overlap is not resolved.** Canopies are drawn as generated and may
@@ -141,14 +141,17 @@ and large random holes can drop a walker to a lower tier.
     clear or rain renders horizontal boards with the near-transparent white
     haze and normal outline silhouette; vertical
     leaves of non-conifers render normally (outline hull) with near-transparent
-    white faces (alpha 0.01) in winter regardless of weather. Season and weather are
+    white faces (alpha 0.10) in winter regardless of weather; horizontal floor
+    boards keep an outline in snow too. Season and weather are
     closed enums, not extension traits: external extension is not needed, only
     the combination rules change often, so visibility lives in one pure policy
     `canopy_look(season, weather, kind) -> CanopyLook` shared by `spawn_canopy`
-    and `apply_canopy_season`. Winter leaf faces use the custom `WinterLeafMaterial` (WGSL shader; opaque
-    phase depth write + alpha blending) and a transparent-phase alpha=1 outline
-    material; snow floors use `floor_snow` (alpha 0.90); clear/rain floors use the `winter_floor`
-    haze mesh and `outline_winter`.
+    and `apply_canopy_season`. Winter leaf faces use a plain white semi-transparent StandardMaterial (alpha
+    0.10, Blend, no depth write) plus an invisible opaque `WinterDepthMaterial`
+    (`winter_depth.wgsl`, color write mask empty, opaque-phase depth write) and a
+    transparent-phase alpha=1 `outline_winter`; snow floors use `floor_snow`
+    (alpha 0.90) with the normal outline; clear/rain floors use the
+    `winter_floor` haze mesh and `outline_winter`.
 
 ## Why not
 

@@ -23,4 +23,4 @@
 
 - `VegetationInstance` 增加 `TreeDefense { Omni（默认）, Directional }`。全向树复用各树种布局，删除所有垂直面；细节 LOD 下 28% 的水平块向下随机加厚 0.15–0.75 m（松树上限 0.30 m），顶面高度保持不变；加厚块成为全向实心碰撞掩体（存入 `TreeCollisionEntry.boxes`，并入 `LudifexObstacles.static_boxes`，砍伐时一并移除），不再是纯单向薄板。
 - 散点使用 `DEFAULT_DIRECTIONAL_TREE_SHARE = 0.2`（全向:单向 8:2），应用可用 `LUDIFEX_DIRECTIONAL_TREE_RATIO=0..1` 覆盖。开发场景空地旁并排摆一棵全向树与一棵单向树方便对比。
-- 单向树保持 ADR-0027 的分层生成不变，默认不用；现有砍伐/冲击波对两种树都生效。单向树的特殊建造界面与城墙围树防御交互仍待做。
+- 单向树保持 ADR-0027 的分层生成不变，默认不用；细节 LOD 的单向树树干按每 1 尺深浅相间（每隔 1 尺用浅色树皮）便于和全向树区分。现有砍伐/冲击波对两种树都生效。单向树的特殊建造界面与城墙围树防御交互仍待做。

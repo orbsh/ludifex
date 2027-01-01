@@ -695,6 +695,17 @@ fn setup_scene(
         reflectance: 0.0,
         ..default()
     });
+    // Directional (occluding) defensive trees use alternating dark/light
+    // 1-foot trunk bands so they read apart from default omni trees.
+    let bark_light_mat = mat(&mut materials, 0.52, 0.38, 0.24);
+    let faded_bark_light = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.52, 0.38, 0.24, 0.28),
+        alpha_mode: bevy::material::AlphaMode::Blend,
+        metallic: 0.0,
+        perceptual_roughness: 1.0,
+        reflectance: 0.0,
+        ..default()
+    });
     let canopy_materials = canopy::make_canopy_materials(&mut materials, &mut depth_materials);
     commands.insert_resource(canopy_materials.clone());
 
@@ -724,40 +735,96 @@ fn setup_scene(
                 * instance.scale;
             let trunk_width = trunk_width.max(0.16);
             let trunk_top = layout.trunk_top;
-            let trunk_entity = commands
-                .spawn((
-                    Mesh3d(unit_trunk_mesh.clone()),
-                    MeshMaterial3d(bark_mat.clone()),
-                    Transform::from_xyz(origin.x, origin.y, origin.z).with_scale(Vec3::new(
-                        trunk_width,
-                        trunk_top,
-                        trunk_width,
-                    )),
-                    occlusion::TrunkOccluder {
-                        center: Vec3::new(0.0, 0.5, 0.0),
-                        half: Vec3::splat(0.5),
-                        normal: bark_mat.clone(),
-                        faded: faded_bark.clone(),
-                    },
-                    tree_lifecycle::TreeTrunkRoot { index: tree_index },
-                ))
-                .id();
-            // Stylised inverted-hull outline around the octagonal trunk.
+            let trunk_dx = origin.x - center_x;
+            let trunk_dz = origin.z - center_z;
+            let stripe_detailed = instance.defense == TreeDefense::Directional
+                && trunk_dx * trunk_dx + trunk_dz * trunk_dz
+                    <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS;
+            let trunk_transform = Transform::from_xyz(origin.x, origin.y, origin.z)
+                .with_scale(Vec3::new(trunk_width, trunk_top, trunk_width));
             let outline_x = (trunk_width + 2.0 * canopy::OUTLINE_MARGIN) / trunk_width;
             let outline_y = (trunk_top + canopy::OUTLINE_MARGIN) / trunk_top;
-            commands.entity(trunk_entity).with_children(|parent| {
-                parent.spawn((
-                    Mesh3d(unit_trunk_mesh.clone()),
-                    MeshMaterial3d(canopy_materials.outline.clone()),
-                    Transform::from_scale(Vec3::new(outline_x, outline_y, outline_x)),
-                    occlusion::TrunkOccluder {
-                        center: Vec3::new(0.0, 0.5, 0.0),
-                        half: Vec3::splat(0.5),
-                        normal: canopy_materials.outline.clone(),
-                        faded: canopy_materials.faded_outline.clone(),
-                    },
-                ));
-            });
+            if stripe_detailed {
+                // Root keeps the full trunk transform for felling; the visible
+                // trunk is built from 1-foot alternating dark/light bands.
+                let root = commands
+                    .spawn((
+                        trunk_transform,
+                        tree_lifecycle::TreeTrunkRoot { index: tree_index },
+                    ))
+                    .id();
+                commands.entity(root).with_children(|parent| {
+                    parent.spawn((
+                        Mesh3d(unit_trunk_mesh.clone()),
+                        MeshMaterial3d(canopy_materials.outline.clone()),
+                        Transform::from_scale(Vec3::new(outline_x, outline_y, outline_x)),
+                        occlusion::TrunkOccluder {
+                            center: Vec3::new(0.0, 0.5, 0.0),
+                            half: Vec3::splat(0.5),
+                            normal: canopy_materials.outline.clone(),
+                            faded: canopy_materials.faded_outline.clone(),
+                        },
+                    ));
+                    let band_height = 0.30f32; // 1 foot
+                    let band_count = (trunk_top / band_height).ceil().max(1.0) as usize;
+                    for band in 0..band_count {
+                        let y0 = band as f32 * band_height;
+                        let height = (trunk_top - y0).min(band_height);
+                        if height <= 0.0 {
+                            continue;
+                        }
+                        let (normal, faded) = if band % 2 == 0 {
+                            (bark_mat.clone(), faded_bark.clone())
+                        } else {
+                            (bark_light_mat.clone(), faded_bark_light.clone())
+                        };
+                        parent.spawn((
+                            Mesh3d(unit_trunk_mesh.clone()),
+                            MeshMaterial3d(normal.clone()),
+                            Transform::from_xyz(0.0, y0 / trunk_top, 0.0).with_scale(Vec3::new(
+                                1.0,
+                                height / trunk_top,
+                                1.0,
+                            )),
+                            occlusion::TrunkOccluder {
+                                center: Vec3::new(0.0, 0.5, 0.0),
+                                half: Vec3::splat(0.5),
+                                normal,
+                                faded,
+                            },
+                        ));
+                    }
+                });
+            } else {
+                let root = commands
+                    .spawn((
+                        Mesh3d(unit_trunk_mesh.clone()),
+                        MeshMaterial3d(bark_mat.clone()),
+                        trunk_transform,
+                        occlusion::TrunkOccluder {
+                            center: Vec3::new(0.0, 0.5, 0.0),
+                            half: Vec3::splat(0.5),
+                            normal: bark_mat.clone(),
+                            faded: faded_bark.clone(),
+                        },
+                        tree_lifecycle::TreeTrunkRoot { index: tree_index },
+                    ))
+                    .id();
+                // Stylised inverted-hull outline around the octagonal trunk.
+                commands.entity(root).with_children(|parent| {
+                    parent.spawn((
+                        Mesh3d(unit_trunk_mesh.clone()),
+                        MeshMaterial3d(canopy_materials.outline.clone()),
+                        Transform::from_scale(Vec3::new(outline_x, outline_y, outline_x)),
+                        occlusion::TrunkOccluder {
+                            center: Vec3::new(0.0, 0.5, 0.0),
+                            half: Vec3::splat(0.5),
+                            normal: canopy_materials.outline.clone(),
+                            faded: canopy_materials.faded_outline.clone(),
+                        },
+                    ));
+                });
+            }
         }
         let canopy_root = canopy::spawn_canopy(
             &mut commands,

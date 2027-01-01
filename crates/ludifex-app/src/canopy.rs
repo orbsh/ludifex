@@ -195,9 +195,10 @@ pub(crate) fn canopy_look(
         // floor boards into hollow contour shells. Non-winter always renders
         // opaque boards with normal outline.
         floor_faces: !winter || snow,
-        // Clear/rain winter boards render as normal outline silhouettes with
+        // Snow keeps near-opaque white boards, but their silhouette outline
+        // stays on; clear/rain winter boards render as outline silhouettes with
         // the same near-transparent white haze as winter leaves.
-        floor_outline: !winter || (winter && !snow),
+        floor_outline: true,
         floor_haze: winter && !snow,
         floor_contour: false,
         snow_floor: snow,
@@ -441,7 +442,7 @@ pub(crate) fn make_canopy_materials(
     });
     // Nearly transparent white haze: normal alpha blending, no depth write.
     let winter_leaf = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.98, 0.99, 1.0, 0.01),
+        base_color: Color::srgba(0.98, 0.99, 1.0, 0.10),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
         cull_mode: None,
@@ -3033,9 +3034,10 @@ mod tests {
             .get(&canopy.winter_leaf)
             .expect("winter leaf material");
         assert_eq!(winter_leaf.alpha_mode, AlphaMode::Blend);
+        let alpha = winter_leaf.base_color.to_srgba().alpha;
         assert!(
-            winter_leaf.base_color.to_srgba().alpha <= 0.02,
-            "winter leaf is close to fully transparent"
+            (0.09..=0.11).contains(&alpha),
+            "winter leaf is white semi-transparent (alpha 0.10), got {alpha}"
         );
     }
 
@@ -3251,7 +3253,7 @@ mod tests {
         );
         assert!(!snow.leaf_faces && snow.leaf_outline && snow.leaf_haze && !snow.leaf_contour);
         assert!(!snow.edges && snow.snow_floor);
-        assert!(snow.floor_faces && !snow.floor_outline && !snow.floor_contour);
+        assert!(snow.floor_faces && snow.floor_outline && !snow.floor_contour);
 
         let clear = canopy_look(
             CanopySeason::Winter,
@@ -3273,7 +3275,7 @@ mod tests {
 
         let conifer = canopy_look(CanopySeason::Winter, Weather::Snow, VegetationKind::Conifer);
         assert!(conifer.leaf_faces && conifer.leaf_outline);
-        assert!(conifer.floor_faces && !conifer.floor_outline);
+        assert!(conifer.floor_faces && conifer.floor_outline);
 
         let summer = canopy_look(
             CanopySeason::Summer,
