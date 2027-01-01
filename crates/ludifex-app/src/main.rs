@@ -1116,9 +1116,9 @@ fn sync_character_rings(
 }
 
 /// Teleport VFX drawn with the same 1-screen-pixel line mesh as the
-/// character's own ring: the ring is 1 px thick, and the curtain is pulled up
-/// as thin vertical lines of that same thickness around the ring — no thick
-/// wall or extra outer layer.
+/// character's own ring: the base/rising rings are 1 px thick, and the curtain
+/// side is a translucent surface at the same radius — no thick wall, vertical
+/// ribs or extra outer layer.
 #[allow(clippy::too_many_arguments)]
 fn sync_teleport_lines(
     teleport: Res<TeleportState>,
