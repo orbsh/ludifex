@@ -17,6 +17,7 @@
 | [0032](0032-action-system.zh-CN.md) | 动作系统：状态派生的飞踢、滚轮转向与腿部碰撞 | Accepted 2027-01-01（第一切片已落地） |
 | [0033](0033-arena-scene-and-streaming.zh-CN.md) | 调试擂台、异步分层流式、用户建筑、2km 六边形地图、LOD 切换、迷雾/狙击与场景存储 | Accepted 2027-01-01（流式/地图/建筑落地；无限地图与日志/体素持久化待做） |
 | [0034](0034-teleport-markers-and-staged-data.zh-CN.md) | 传送标记、人物模型档位与分阶段建筑用户数据 | Accepted 2027-01-01（人物档位、标记/传送阵传送、分阶段方案、上帝空投已落地） |
+| [0035](0035-combat-teleport-momentum-and-beacon.zh-CN.md) | 战斗传送：动量继承的信标传送与表现 | Accepted 2027-01-01（设计裁决，尚未实现） |
 | [0017](0017-terrain-visibility.zh-CN.md) | 地形可见性与三角形铺满：全地图可见、同对角线三角、雾距 | Accepted 2026-12-29 |
 | [0018](0018-wooden-mannequin-glb.zh-CN.md) | 采用 CC0 绑定 glTF 木质人偶作为角色模型 | Accepted 2026-12-29 |
 | [0019](0019-procedural-humanoid.zh-CN.md) | 算法生成的对称低多边体普通人物 | Accepted 2026-12-29 |
