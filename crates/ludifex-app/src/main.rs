@@ -174,11 +174,12 @@ pub(crate) struct BuildingRegistry {
 }
 
 impl BuildingRegistry {
-    fn from_world_snapshot(snapshot: Option<&SceneSnapshot>, map: &HeightMap) -> Self {
+    fn from_world_snapshot(snapshot: Option<&SceneSnapshot>, _map: &HeightMap) -> Self {
+        // Buildings are user data: only records saved by user actions are
+        // restored; the world never seeds procedural buildings.
         let buildings = snapshot
             .map(|snapshot| snapshot.buildings.clone())
-            .filter(|buildings| !buildings.is_empty())
-            .unwrap_or_else(|| default_world_buildings(map));
+            .unwrap_or_default();
         let next_id = buildings.iter().map(|b| b.id + 1).max().unwrap_or(1);
         Self {
             buildings,
@@ -197,32 +198,81 @@ struct BuildingAssets {
     foundation: Handle<StandardMaterial>,
 }
 
-fn default_world_buildings(map: &HeightMap) -> Vec<BuildingPlacement> {
-    let c = map.extent() * 0.5;
-    let specs: [(f32, f32, f32, f32, f32, f32); 6] = [
-        (24.0, -18.0, 0.25, 8.0, 6.0, 4.2),
-        (-42.0, 30.0, -0.8, 10.0, 7.0, 4.8),
-        (0.0, 46.0, 1.35, 7.0, 6.0, 3.8),
-        (-68.0, -52.0, 2.1, 9.0, 6.0, 4.5),
-        (86.0, 72.0, 0.0, 12.0, 8.0, 5.2),
-        (-120.0, 96.0, 1.0, 10.0, 7.0, 4.6),
-    ];
-    specs
-        .iter()
-        .enumerate()
-        .map(|(index, (dx, dz, yaw, width, depth, height))| {
-            let x = c + dx;
-            let z = c + dz;
-            BuildingPlacement {
-                id: index as u32 + 1,
-                position: [x, map.height_at(x, z), z],
-                yaw: *yaw,
-                width: *width,
-                depth: *depth,
-                height: *height,
-            }
-        })
-        .collect()
+#[derive(Clone, Copy)]
+enum BuildingPartKind {
+    Foundation,
+    Wall,
+    Roof,
+}
+
+#[derive(Clone, Copy)]
+struct BuildingPartSpec {
+    offset: [f32; 3],
+    size: [f32; 3],
+    kind: BuildingPartKind,
+}
+
+/// Rebuilds the part list from saved user input parameters; parts are sorted
+/// bottom-up (foundation → walls → roof) for progressive rendering.
+fn building_parts(building: &BuildingPlacement) -> Vec<BuildingPartSpec> {
+    let thickness = 0.35;
+    let door = 1.6f32.min(building.width * 0.45);
+    let wall_height = building.height;
+    let wall_y = 0.25 + wall_height * 0.5;
+    let half_w = building.width * 0.5;
+    let half_d = building.depth * 0.5;
+    let mut parts = vec![BuildingPartSpec {
+        offset: [0.0, 0.125, 0.0],
+        size: [building.width + 0.4, 0.25, building.depth + 0.4],
+        kind: BuildingPartKind::Foundation,
+    }];
+    parts.push(BuildingPartSpec {
+        offset: [-half_w + thickness * 0.5, wall_y, 0.0],
+        size: [thickness, wall_height, building.depth],
+        kind: BuildingPartKind::Wall,
+    });
+    parts.push(BuildingPartSpec {
+        offset: [half_w - thickness * 0.5, wall_y, 0.0],
+        size: [thickness, wall_height, building.depth],
+        kind: BuildingPartKind::Wall,
+    });
+    parts.push(BuildingPartSpec {
+        offset: [0.0, wall_y, -half_d + thickness * 0.5],
+        size: [building.width, wall_height, thickness],
+        kind: BuildingPartKind::Wall,
+    });
+    let segment_width = (building.width - door).max(0.0) * 0.5;
+    if segment_width > 0.1 {
+        let offset = door * 0.5 + segment_width * 0.5;
+        parts.push(BuildingPartSpec {
+            offset: [-offset, wall_y, half_d - thickness * 0.5],
+            size: [segment_width, wall_height, thickness],
+            kind: BuildingPartKind::Wall,
+        });
+        parts.push(BuildingPartSpec {
+            offset: [offset, wall_y, half_d - thickness * 0.5],
+            size: [segment_width, wall_height, thickness],
+            kind: BuildingPartKind::Wall,
+        });
+    }
+    parts.push(BuildingPartSpec {
+        offset: [0.0, 0.25 + wall_height + 0.15, 0.0],
+        size: [building.width + 0.6, 0.3, building.depth + 0.6],
+        kind: BuildingPartKind::Roof,
+    });
+    parts.sort_by(|a, b| {
+        let bottom_a = a.offset[1] - a.size[1] * 0.5;
+        let bottom_b = b.offset[1] - b.size[1] * 0.5;
+        bottom_a.total_cmp(&bottom_b)
+    });
+    parts
+}
+
+#[derive(Clone)]
+struct PendingBuildingPart {
+    chunk: StreamChunk,
+    building: BuildingPlacement,
+    part: BuildingPartSpec,
 }
 
 fn building_wall_boxes(building: &BuildingPlacement) -> Vec<CollisionBox> {
@@ -341,7 +391,7 @@ fn capture_scene_snapshot(
     SceneSnapshot {
         version: 1,
         world_seed,
-        heightmap: world.heightmap().cloned(),
+        heightmap: world.heightmap().filter(|map| map.sculpted).cloned(),
         player_position: player_transform.translation.to_array(),
         player_yaw: player.yaw,
         player_pitch: player.pitch,
@@ -493,7 +543,7 @@ fn setup_scene(
     // Heightfield showcase map is 8x8 chunks; cover the whole map so far
     // mountains are never distance-culled into transparent sky.
     visibility.radius_chunks = 16;
-    visibility.max_distance = 1024.0;
+    visibility.max_distance = 2048.0;
     let saved_snapshot = storage.load(SceneId::World).ok().flatten();
     let map = saved_snapshot
         .as_ref()
@@ -1147,6 +1197,54 @@ fn build_fence_ring(map: &HeightMap, center: [f32; 2], radius: f32, posts: usize
 
 const DETAILED_CANOPY_RADIUS: f32 = 48.0;
 const DISTANT_CANOPY_RADIUS: f32 = 90.0;
+
+/// Canopy LOD tier with hysteresis: 0 detailed, 1 simple, 2 distant. Passing
+/// the current tier widens the switch thresholds so a tree does not thrash
+/// when the player stands on a boundary.
+fn canopy_lod_tier(distance_sq: f32, current: Option<u8>) -> u8 {
+    let detailed = DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS;
+    let distant = DISTANT_CANOPY_RADIUS * DISTANT_CANOPY_RADIUS;
+    match current {
+        Some(0) => {
+            if distance_sq > detailed * 1.15_f32.powi(2) {
+                if distance_sq > distant * 1.15_f32.powi(2) {
+                    2
+                } else {
+                    1
+                }
+            } else {
+                0
+            }
+        }
+        Some(1) => {
+            if distance_sq < detailed * 0.85_f32.powi(2) {
+                0
+            } else if distance_sq > distant * 1.15_f32.powi(2) {
+                2
+            } else {
+                1
+            }
+        }
+        Some(2) => {
+            if distance_sq < detailed * 0.85_f32.powi(2) {
+                0
+            } else if distance_sq < distant * 0.85_f32.powi(2) {
+                1
+            } else {
+                2
+            }
+        }
+        _ => {
+            if distance_sq <= detailed {
+                0
+            } else if distance_sq <= distant {
+                1
+            } else {
+                2
+            }
+        }
+    }
+}
 /// Camp gate on the north side (negative Z); the low-canopy grove sits just
 /// outside this gate, adjacent to the clearing.
 const GATE_ANGLE: f32 = -std::f32::consts::FRAC_PI_2;
@@ -2701,7 +2799,9 @@ type StreamChunk = (i32, i32);
 struct WorldStreamState {
     building_chunks: std::collections::BTreeMap<StreamChunk, Vec<CollisionBox>>,
     building_revision: u64,
+    pending_building_parts: std::collections::VecDeque<PendingBuildingPart>,
     vegetation_chunks: std::collections::BTreeMap<StreamChunk, Vec<usize>>,
+    vegetation_lods: std::collections::BTreeMap<StreamChunk, Vec<(usize, u8)>>,
     character_chunks: std::collections::BTreeMap<StreamChunk, Vec<CollisionCylinder>>,
     canopy_boards: std::collections::BTreeMap<StreamChunk, Vec<ludifex_bevy::CanopyBoard>>,
     cut_trees: std::collections::HashSet<usize>,
@@ -2909,107 +3009,36 @@ fn spawn_streamed_vegetation(
     }
 }
 
-fn spawn_building_part(
+fn spawn_building_part_entity(
     commands: &mut Commands,
     assets: &BuildingAssets,
-    translation: Vec3,
-    scale: Vec3,
-    material: Handle<StandardMaterial>,
-) -> Entity {
-    commands
-        .spawn((
-            Mesh3d(assets.cube.clone()),
-            MeshMaterial3d(material),
-            Transform::from_translation(translation).with_scale(scale),
-        ))
-        .id()
-}
-
-fn spawn_streamed_building(
-    commands: &mut Commands,
-    assets: &BuildingAssets,
-    building: &BuildingPlacement,
+    placement: &BuildingPlacement,
+    part: &BuildingPartSpec,
     layer: SceneLayer,
     chunk: StreamChunk,
 ) -> Entity {
-    let thickness = 0.35;
-    let door = 1.6f32.min(building.width * 0.45);
-    let wall_height = building.height;
-    let wall_y = 0.25 + wall_height * 0.5;
-    let parent = commands
+    let local = Vec3::from_array(part.offset);
+    let (sin, cos) = placement.yaw.sin_cos();
+    let world_x = placement.position[0] + local.x * cos - local.z * sin;
+    let world_z = placement.position[2] + local.x * sin + local.z * cos;
+    let world_y = placement.position[1] + local.y;
+    let material = match part.kind {
+        BuildingPartKind::Foundation => assets.foundation.clone(),
+        BuildingPartKind::Wall => assets.wall.clone(),
+        BuildingPartKind::Roof => assets.roof.clone(),
+    };
+    commands
         .spawn((
-            Transform::from_xyz(
-                building.position[0],
-                building.position[1],
-                building.position[2],
-            )
-            .with_rotation(Quat::from_rotation_y(building.yaw)),
+            Transform::from_xyz(world_x, world_y, world_z)
+                .with_rotation(Quat::from_rotation_y(placement.yaw))
+                .with_scale(Vec3::from_array(part.size)),
             Visibility::Inherited,
+            Mesh3d(assets.cube.clone()),
+            MeshMaterial3d(material),
             WorldSceneObject { layer },
             StreamedEntity { layer, chunk },
         ))
-        .id();
-    let foundation = spawn_building_part(
-        commands,
-        assets,
-        Vec3::new(0.0, 0.125, 0.0),
-        Vec3::new(building.width + 0.4, 0.25, building.depth + 0.4),
-        assets.foundation.clone(),
-    );
-    let half_w = building.width * 0.5;
-    let half_d = building.depth * 0.5;
-    let left = spawn_building_part(
-        commands,
-        assets,
-        Vec3::new(-half_w + thickness * 0.5, wall_y, 0.0),
-        Vec3::new(thickness, wall_height, building.depth),
-        assets.wall.clone(),
-    );
-    let right = spawn_building_part(
-        commands,
-        assets,
-        Vec3::new(half_w - thickness * 0.5, wall_y, 0.0),
-        Vec3::new(thickness, wall_height, building.depth),
-        assets.wall.clone(),
-    );
-    let back = spawn_building_part(
-        commands,
-        assets,
-        Vec3::new(0.0, wall_y, -half_d + thickness * 0.5),
-        Vec3::new(building.width, wall_height, thickness),
-        assets.wall.clone(),
-    );
-    let segment_width = (building.width - door).max(0.0) * 0.5;
-    let mut children = vec![foundation, left, right, back];
-    if segment_width > 0.1 {
-        let offset = door * 0.5 + segment_width * 0.5;
-        let front_left = spawn_building_part(
-            commands,
-            assets,
-            Vec3::new(-offset, wall_y, half_d - thickness * 0.5),
-            Vec3::new(segment_width, wall_height, thickness),
-            assets.wall.clone(),
-        );
-        let front_right = spawn_building_part(
-            commands,
-            assets,
-            Vec3::new(offset, wall_y, half_d - thickness * 0.5),
-            Vec3::new(segment_width, wall_height, thickness),
-            assets.wall.clone(),
-        );
-        children.push(front_left);
-        children.push(front_right);
-    }
-    let roof = spawn_building_part(
-        commands,
-        assets,
-        Vec3::new(0.0, 0.25 + wall_height + 0.15, 0.0),
-        Vec3::new(building.width + 0.6, 0.3, building.depth + 0.6),
-        assets.roof.clone(),
-    );
-    children.push(roof);
-    commands.entity(parent).add_children(&children);
-    parent
+        .id()
 }
 
 #[derive(SystemParam)]
@@ -3021,8 +3050,6 @@ struct WorldStreamResources<'w, 's> {
     fog: Res<'w, FogState>,
     buildings: Res<'w, BuildingRegistry>,
     building_assets: Res<'w, BuildingAssets>,
-    world: Res<'w, LudifexWorld>,
-    terrain_streaming: Res<'w, TerrainStreaming>,
     tree_collisions: ResMut<'w, tree_lifecycle::TreeCollisions>,
     obstacles: ResMut<'w, LudifexObstacles>,
     canopy_materials: Res<'w, canopy::CanopyMaterials>,
@@ -3042,6 +3069,7 @@ struct WorldStreamResources<'w, 's> {
 fn stream_world_content(
     mut commands: Commands,
     mut ctx: WorldStreamResources,
+    time: Res<Time>,
     players: Query<&Transform, With<LudifexPlayer>>,
     entities: Query<(Entity, &StreamedEntity)>,
     terrain: Query<&StreamedTerrainChunk>,
@@ -3056,6 +3084,9 @@ fn stream_world_content(
         return;
     };
     let pos = Vec2::new(player.translation.x, player.translation.z);
+    let frame_budget_ms = (time.delta_secs() * 1000.0 * 0.2).clamp(0.5, 4.0);
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs_f32(frame_budget_ms / 1000.0);
     let mut tree_changed = false;
     let mut cylinders_changed = false;
     let mut boards_changed = false;
@@ -3069,6 +3100,7 @@ fn stream_world_content(
             }
         }
         ctx.state.building_chunks.clear();
+        ctx.state.pending_building_parts.clear();
         ctx.state.building_revision = ctx.buildings.revision;
         building_changed = true;
     }
@@ -3086,6 +3118,9 @@ fn stream_world_content(
                 commands.entity(entity).despawn();
             }
         }
+        ctx.state
+            .pending_building_parts
+            .retain(|part| part.chunk != key);
         if ctx.state.building_chunks.remove(&key).is_some() {
             building_changed = true;
         }
@@ -3123,6 +3158,54 @@ fn stream_world_content(
             boards_changed = true;
         }
     }
+    // Refresh canopy LOD when the player moves closer/farther: rebuild the
+    // vegetation chunk whose stored trees need a different LOD tier.
+    let lod_keys: Vec<StreamChunk> = ctx.state.vegetation_lods.keys().copied().collect();
+    for key in lod_keys {
+        let Some(lods) = ctx.state.vegetation_lods.get(&key).cloned() else {
+            continue;
+        };
+        let mut rebuild = false;
+        for (index, current) in &lods {
+            let Some(instance) = spec.vegetation.get(*index) else {
+                rebuild = true;
+                break;
+            };
+            let dx = instance.position[0] - pos.x;
+            let dz = instance.position[2] - pos.y;
+            if canopy_lod_tier(dx * dx + dz * dz, Some(*current)) != *current {
+                rebuild = true;
+                break;
+            }
+        }
+        if !rebuild {
+            continue;
+        }
+        for (entity, streamed) in &entities {
+            if streamed.layer == SceneLayer::Vegetation && streamed.chunk == key {
+                commands.entity(entity).despawn();
+            }
+        }
+        if let Some(tree_indices) = ctx.state.vegetation_chunks.remove(&key) {
+            for tree_index in tree_indices {
+                if let Some(entry) = ctx.tree_collisions.entries.get_mut(tree_index) {
+                    if entry.alive {
+                        entry.alive = false;
+                    } else {
+                        ctx.state.cut_trees.insert(tree_index);
+                    }
+                    entry.boxes.clear();
+                    entry.platforms.clear();
+                }
+            }
+            tree_changed = true;
+        }
+        if ctx.state.canopy_boards.remove(&key).is_some() {
+            boards_changed = true;
+        }
+        ctx.state.vegetation_lods.remove(&key);
+    }
+
     // 2. Unload character chunks outside the keep radius.
     let character_keys: Vec<StreamChunk> = ctx.state.character_chunks.keys().copied().collect();
     let char_keep_sq = ctx.streaming.characters.keep * ctx.streaming.characters.keep;
@@ -3141,85 +3224,81 @@ fn stream_world_content(
         cylinders_changed = true;
     }
 
-    // Loading is strictly layered: terrain settles first, then buildings,
-    // then vegetation, and characters last. Each layer has a per-frame chunk
-    // budget, so content appears in order instead of all at once.
-    let map = ctx.world.0.heightmap();
-    let terrain_settled = if let Some(map) = map {
-        let cell = FOG_CELL;
-        let radius = ctx.terrain_streaming.load_radius;
-        let reach = (radius / cell).ceil() as i32;
-        let pc = ((pos.x / cell).floor() as i32, (pos.y / cell).floor() as i32);
-        let mut needed = std::collections::BTreeSet::new();
-        for dz in -reach..=reach {
-            for dx in -reach..=reach {
-                let key = (pc.0 + dx, pc.1 + dz);
-                if chunk_distance_sq(key, cell, pos) <= radius * radius
-                    && map.contains_chunk(chunk_from_coords(key.0, key.1))
-                {
-                    needed.insert(key);
-                }
-            }
-        }
-        for key in ctx.fog.revealed.keys() {
-            needed.insert(*key);
-        }
-        let loaded: std::collections::BTreeSet<StreamChunk> = terrain
-            .iter()
-            .map(|streamed| chunk_coords(streamed.chunk))
-            .collect();
-        needed.iter().all(|key| loaded.contains(key))
-    } else {
-        true
-    };
+    // Loading is layered per chunk: terrain must exist for a chunk before its
+    // buildings, vegetation and characters load; buildings finish bottom-up
+    // before vegetation starts; characters load only after the chunk's
+    // vegetation pass. Chunks advance asynchronously as terrain arrives, so
+    // walking never stalls the content layers behind a global terrain gate.
+    let terrain_loaded: std::collections::BTreeSet<StreamChunk> = terrain
+        .iter()
+        .map(|streamed| chunk_coords(streamed.chunk))
+        .collect();
 
-    let mut buildings_settled = false;
-    if terrain_settled {
-        let b = ctx.streaming.buildings;
-        let load_sq = b.load * b.load;
-        let candidate_buildings: Vec<BuildingPlacement> = ctx
-            .buildings
-            .buildings
-            .iter()
-            .filter(|building| {
-                let key = chunk_key(building.position[0], building.position[2], b.cell);
-                chunk_distance_sq(key, b.cell, pos) <= load_sq
-                    || ctx.fog.revealed.contains_key(&key)
-            })
-            .cloned()
-            .collect();
-        let mut candidate_keys = std::collections::BTreeSet::new();
-        let mut budget = 2usize;
-        for building in &candidate_buildings {
+    let b = ctx.streaming.buildings;
+    let load_sq = b.load * b.load;
+    let candidate_buildings: Vec<BuildingPlacement> = ctx
+        .buildings
+        .buildings
+        .iter()
+        .filter(|building| {
             let key = chunk_key(building.position[0], building.position[2], b.cell);
-            candidate_keys.insert(key);
-            if ctx.state.building_chunks.contains_key(&key) || budget == 0 {
-                continue;
-            }
-            let mut boxes = Vec::new();
-            for placed in candidate_buildings
-                .iter()
-                .filter(|placed| chunk_key(placed.position[0], placed.position[2], b.cell) == key)
-            {
-                spawn_streamed_building(
-                    &mut commands,
-                    &ctx.building_assets,
-                    placed,
-                    SceneLayer::Buildings,
-                    key,
-                );
-                boxes.extend(building_wall_boxes(placed));
-            }
-            ctx.state.building_chunks.insert(key, boxes);
-            building_changed = true;
-            budget -= 1;
+            chunk_distance_sq(key, b.cell, pos) <= load_sq || ctx.fog.revealed.contains_key(&key)
+        })
+        .cloned()
+        .collect();
+    for building in &candidate_buildings {
+        let key = chunk_key(building.position[0], building.position[2], b.cell);
+        if !terrain_loaded.contains(&key) || ctx.state.building_chunks.contains_key(&key) {
+            continue;
         }
-        buildings_settled = candidate_keys
+        let mut boxes = Vec::new();
+        for placed in candidate_buildings
             .iter()
-            .all(|key| ctx.state.building_chunks.contains_key(key));
+            .filter(|placed| chunk_key(placed.position[0], placed.position[2], b.cell) == key)
+        {
+            boxes.extend(building_wall_boxes(placed));
+            for part in building_parts(placed) {
+                ctx.state
+                    .pending_building_parts
+                    .push_back(PendingBuildingPart {
+                        chunk: key,
+                        building: placed.clone(),
+                        part,
+                    });
+            }
+        }
+        ctx.state.building_chunks.insert(key, boxes);
+        building_changed = true;
     }
+    // Rebuild bottom-up progressively: at most one part per building per
+    // frame and only while the adaptive frame budget allows.
+    let mut spawned_buildings = std::collections::HashSet::new();
+    let mut deferred = std::collections::VecDeque::new();
+    while let Some(pending) = ctx.state.pending_building_parts.pop_front() {
+        if std::time::Instant::now() >= deadline {
+            deferred.push_back(pending);
+            while let Some(rest) = ctx.state.pending_building_parts.pop_front() {
+                deferred.push_back(rest);
+            }
+            break;
+        }
+        if spawned_buildings.contains(&pending.building.id) {
+            deferred.push_back(pending);
+            continue;
+        }
+        spawn_building_part_entity(
+            &mut commands,
+            &ctx.building_assets,
+            &pending.building,
+            &pending.part,
+            SceneLayer::Buildings,
+            pending.chunk,
+        );
+        spawned_buildings.insert(pending.building.id);
+    }
+    ctx.state.pending_building_parts.extend(deferred);
+    let buildings_settled = ctx.state.pending_building_parts.is_empty();
 
-    let mut vegetation_settled = false;
     if buildings_settled {
         // 3. Load vegetation chunks inside the load radius.
         let veg = ctx.streaming.vegetation;
@@ -3240,18 +3319,17 @@ fn stream_world_content(
         for key in ctx.fog.revealed.keys() {
             vegetation_candidates.insert(*key);
         }
-        let mut veg_budget = 2usize;
         for &key in &vegetation_candidates {
-            if ctx.state.vegetation_chunks.contains_key(&key) {
+            if !terrain_loaded.contains(&key) || ctx.state.vegetation_chunks.contains_key(&key) {
                 continue;
             }
-            if veg_budget == 0 {
+            if std::time::Instant::now() >= deadline {
                 break;
             }
-            veg_budget -= 1;
             {
                 let mut tree_indices = Vec::new();
                 let mut boards = Vec::new();
+                let mut chunk_lods: Vec<(usize, u8)> = Vec::new();
                 for (index, instance) in spec.vegetation.iter().enumerate() {
                     if chunk_key(instance.position[0], instance.position[2], veg.cell) != key {
                         continue;
@@ -3263,12 +3341,11 @@ fn stream_world_content(
                     let dx = instance.position[0] - pos.x;
                     let dz = instance.position[2] - pos.y;
                     let distance_sq = dx * dx + dz * dz;
-                    let lod = if distance_sq <= DETAILED_CANOPY_RADIUS * DETAILED_CANOPY_RADIUS {
-                        canopy::CanopyLod::Detailed
-                    } else if distance_sq <= DISTANT_CANOPY_RADIUS * DISTANT_CANOPY_RADIUS {
-                        canopy::CanopyLod::Simple
-                    } else {
-                        canopy::CanopyLod::Distant
+                    let lod_tier = canopy_lod_tier(distance_sq, None);
+                    let lod = match lod_tier {
+                        0 => canopy::CanopyLod::Detailed,
+                        1 => canopy::CanopyLod::Simple,
+                        _ => canopy::CanopyLod::Distant,
                     };
                     let tree_seed = canopy::seed_for(instance.position, spec.seed);
                     let gx = instance.position[0] - spec.low_grove_center[0];
@@ -3341,6 +3418,7 @@ fn stream_world_content(
                                 alive: true,
                             };
                         }
+                        chunk_lods.push((tree_index, lod_tier));
                         tree_indices.push(tree_index);
                         tree_changed = true;
                     }
@@ -3358,20 +3436,17 @@ fn stream_world_content(
                     );
                 }
                 ctx.state.vegetation_chunks.insert(key, tree_indices);
+                ctx.state.vegetation_lods.insert(key, chunk_lods);
                 if !boards.is_empty() {
                     ctx.state.canopy_boards.insert(key, boards);
                     boards_changed = true;
                 }
             }
         }
-
-        vegetation_settled = vegetation_candidates
-            .iter()
-            .all(|key| ctx.state.vegetation_chunks.contains_key(key));
     }
 
-    // 4. Load character chunks last, after vegetation chunks in this pass.
-    if vegetation_settled {
+    // 4. Load character chunks last, per chunk after terrain and vegetation.
+    {
         let chars = ctx.streaming.characters;
         let char_load_sq = chars.load * chars.load;
         let c_min_x = ((pos.x - chars.load) / chars.cell).floor() as i32;
@@ -3390,15 +3465,16 @@ fn stream_world_content(
         for key in ctx.fog.revealed.keys() {
             character_candidates.insert(*key);
         }
-        let mut char_budget = 2usize;
         for &key in &character_candidates {
-            if ctx.state.character_chunks.contains_key(&key) {
+            if !terrain_loaded.contains(&key)
+                || !ctx.state.vegetation_chunks.contains_key(&key)
+                || ctx.state.character_chunks.contains_key(&key)
+            {
                 continue;
             }
-            if char_budget == 0 {
+            if std::time::Instant::now() >= deadline {
                 break;
             }
-            char_budget -= 1;
             {
                 let mut chunk_spawns: Vec<CharacterSpawn> = spec
                     .characters
@@ -3490,7 +3566,8 @@ mod tests {
             std::env::temp_dir().join(format!("ludifex-scene-store-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let storage = SceneStorage { root: dir.clone() };
-        let map = HeightMap::hex(7);
+        let mut map = HeightMap::hex(7);
+        map.sculpted = true;
         let building = BuildingPlacement {
             id: 4,
             position: [14.0, 6.0, 30.0],
@@ -3547,21 +3624,30 @@ mod tests {
     fn building_command_and_wall_boxes_work() {
         let map = HeightMap::new_flat(32, 1.0, 0.0);
         let mut registry = BuildingRegistry::from_world_snapshot(None, &map);
-        assert!(!registry.buildings.is_empty());
-        assert!(!building_wall_boxes(&registry.buildings[0]).is_empty());
+        assert!(registry.buildings.is_empty());
         let mut console = LudifexConsole::default();
-        assert!(handle_building_command(
-            "building remove 1",
-            &mut registry,
-            &mut console
-        ));
-        assert!(!registry.buildings.iter().any(|b| b.id == 1));
         assert!(handle_building_command(
             "building add 9 7 4",
             &mut registry,
             &mut console
         ));
         assert_eq!(registry.pending_add, Some([9.0, 7.0, 4.0]));
+        let building = BuildingPlacement {
+            id: 1,
+            position: [10.0, 5.0, 10.0],
+            yaw: 0.3,
+            width: 9.0,
+            depth: 7.0,
+            height: 4.0,
+        };
+        let parts = building_parts(&building);
+        assert!(!parts.is_empty());
+        assert!(matches!(parts[0].kind, BuildingPartKind::Foundation));
+        assert!(matches!(
+            parts[parts.len() - 1].kind,
+            BuildingPartKind::Roof
+        ));
+        assert!(!building_wall_boxes(&building).is_empty());
         assert!(handle_building_command(
             "building list",
             &mut registry,

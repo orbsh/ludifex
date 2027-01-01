@@ -1325,10 +1325,19 @@ fn heightmap_terrain_streams_as_grid_meshes_with_colliders() {
         .resource_mut::<LudifexWorld>()
         .0
         .set_heightmap(HeightMap::dev(3));
-    // Terrain streaming spends a small per-frame chunk budget so the map loads
-    // progressively; run enough frames for all 64 chunks.
-    for _ in 0..40 {
+    // Terrain meshes are generated asynchronously on the compute task pool;
+    // poll frames until all 64 chunks have arrived.
+    for _ in 0..2000 {
         app.update();
+        let count = app
+            .world_mut()
+            .query::<&StreamedTerrainChunk>()
+            .iter(app.world())
+            .count();
+        if count == 64 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
     let mut query = app.world_mut().query::<(&StreamedTerrainChunk, &Mesh3d)>();
     let entries: Vec<_> = query
@@ -1446,6 +1455,18 @@ fn a_sculpt_tool_raises_terrain_and_refreshes_chunk_meshes() {
         assert!(map.height_at(64.0, 64.0) > before + 0.4);
         assert_ne!(map.version, version);
         assert_eq!(world.journal().len(), 1);
+    }
+    for _ in 0..2000 {
+        app.update();
+        let mut query = app.world_mut().query::<&StreamedTerrainChunk>();
+        let all_new = query
+            .iter(app.world())
+            .all(|streamed| streamed.version != version)
+            && query.iter(app.world()).count() > 0;
+        if all_new {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
     let mut query = app.world_mut().query::<&StreamedTerrainChunk>();
     assert!(

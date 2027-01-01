@@ -48,10 +48,10 @@ use ludifex_kernel::{GeometryBackend, Mesh as KernelMesh};
 use ludifex_logic::{LogicHost, ProcessLogicHost};
 use ludifex_op::{NodeId, Op, SubtreeHash};
 use ludifex_world::{
-    CHUNK_SIZE, ChunkId, ColliderSink, Command, CommandOutcome, Envelope, ReferenceStrength,
-    Region, SculptMode, TargetId, TerrainGenerator, TerrainMesh, Transform as LudifexTransform,
-    TreeId, VoxelChunk, World, apply, apply_from, chunk_of_point, chunk_origin, hlod_proxy_mesh,
-    visible_chunks,
+    CHUNK_SIZE, ChunkId, ColliderSink, Command, CommandOutcome, Envelope, HeightMap,
+    ReferenceStrength, Region, SculptMode, TargetId, TerrainGenerator, TerrainMesh,
+    Transform as LudifexTransform, TreeId, VoxelChunk, World, apply, apply_from, chunk_of_point,
+    chunk_origin, hlod_proxy_mesh, visible_chunks,
 };
 
 /// A tree of the ludifex world attached to this entity.
@@ -2588,7 +2588,19 @@ fn sync_chunk_colliders(
     }
 }
 
+/// A heightmap chunk mesh generated asynchronously on the compute task pool.
+struct PendingHeightmapTask {
+    task: Task<(ChunkId, u64, Option<TerrainMesh>, Option<Collider>)>,
+}
+
 /// Streams heightfield terrain chunks as grid meshes with vertex colours.
+///
+/// Chunk mesh generation runs on the async compute task pool and no fixed
+/// number of chunks is loaded per frame: tasks are scheduled as workers allow
+/// and finished meshes are uploaded under a small frame time budget. The
+/// player-centred radius controls which chunks are requested; pending tasks
+/// are dropped when the player moves away or the heightmap version changes.
+#[allow(clippy::too_many_arguments)]
 fn sync_heightmap_streaming(
     mut commands: Commands,
     world: Res<LudifexWorld>,
@@ -2597,14 +2609,22 @@ fn sync_heightmap_streaming(
     streaming_focus: Res<StreamingFocus>,
     mut assets: TerrainAssets,
     existing: Query<(Entity, &StreamedTerrainChunk)>,
+    mut pending: Local<HashMap<ChunkId, PendingHeightmapTask>>,
+    mut map_cache: Local<Option<(u64, Arc<HeightMap>)>>,
 ) {
     let Some(map) = world.0.heightmap() else {
         for (entity, _) in &existing {
             commands.entity(entity).despawn();
         }
+        pending.clear();
         return;
     };
     let version = map.version;
+    if map_cache.as_ref().map(|(cached, _)| *cached) != Some(version) {
+        pending.clear();
+        *map_cache = Some((version, Arc::new(map.clone())));
+    }
+    let map_arc = Arc::clone(&map_cache.as_ref().expect("heightmap cache initialized").1);
     let focus = visibility
         .culling_enabled()
         .then(|| visibility.origin)
@@ -2618,12 +2638,18 @@ fn sync_heightmap_streaming(
         (Vec2::new(x as f32 + 8.0, z as f32 + 8.0) - focus).length()
     };
     for (entity, streamed) in &existing {
-        if !map.contains_chunk(streamed.chunk)
-            || chunk_distance(streamed.chunk) > streaming.keep_radius
-        {
+        let keep = streaming_focus.chunks.contains(&streamed.chunk)
+            || chunk_distance(streamed.chunk) <= streaming.keep_radius;
+        if !map.contains_chunk(streamed.chunk) || !keep {
             commands.entity(entity).despawn();
         }
     }
+    // Drop queued work that is no longer wanted.
+    pending.retain(|chunk, _| {
+        map.contains_chunk(*chunk)
+            && (streaming_focus.chunks.contains(chunk)
+                || chunk_distance(*chunk) <= streaming.keep_radius)
+    });
     let material = match &assets.heightmap_assets.material {
         Some(material) => material.clone(),
         None => {
@@ -2642,32 +2668,32 @@ fn sync_heightmap_streaming(
             material
         }
     };
-    let mut new_chunk_budget = 2usize;
-    for chunk in map.chunk_ids() {
-        let current = existing
-            .iter()
-            .find(|(_, streamed)| streamed.chunk == chunk);
-        if current.is_none()
-            && !streaming_focus.chunks.contains(&chunk)
-            && chunk_distance(chunk) > streaming.load_radius
-        {
-            continue;
+    let mut current_version: BTreeSet<ChunkId> = existing
+        .iter()
+        .filter(|(_, streamed)| streamed.version == version)
+        .map(|(_, streamed)| streamed.chunk)
+        .collect();
+    let upload_deadline = std::time::Instant::now() + std::time::Duration::from_millis(4);
+    let finished: Vec<ChunkId> = pending
+        .iter()
+        .filter(|(_, task)| task.task.is_finished())
+        .map(|(chunk, _)| *chunk)
+        .collect();
+    for chunk in finished {
+        if std::time::Instant::now() >= upload_deadline {
+            break;
         }
-        if let Some((_, streamed)) = current
-            && streamed.version == version
-        {
-            continue;
-        }
-        if current.is_none() {
-            if new_chunk_budget == 0 {
-                continue;
-            }
-            new_chunk_budget -= 1;
-        }
-        let Some(mesh) = map.chunk_mesh(chunk) else {
+        let Some(task) = pending.remove(&chunk) else {
             continue;
         };
-        let key = (chunk, version);
+        let (finished_chunk, task_version, mesh, collider) = block_on(task.task);
+        if task_version != version || !map.contains_chunk(finished_chunk) {
+            continue;
+        }
+        let Some(mesh) = mesh else {
+            continue;
+        };
+        let key = (finished_chunk, version);
         let handle = if let Some(handle) = assets.heightmap_assets.handles.get(&key) {
             handle.clone()
         } else {
@@ -2675,26 +2701,72 @@ fn sync_heightmap_streaming(
             assets.heightmap_assets.handles.insert(key, handle.clone());
             handle
         };
-        let origin = chunk_origin(chunk);
+        let origin = chunk_origin(finished_chunk);
         let transform = Transform::from_xyz(origin[0] as f32, 0.0, origin[2] as f32);
-        let marker = StreamedTerrainChunk { chunk, version };
-        if let Some((entity, _)) = current {
-            commands.entity(entity).insert((
+        let marker = StreamedTerrainChunk {
+            chunk: finished_chunk,
+            version,
+        };
+        if let Some((entity, _)) = existing
+            .iter()
+            .find(|(_, streamed)| streamed.chunk == finished_chunk)
+        {
+            let mut entity_commands = commands.entity(entity);
+            entity_commands.insert((
                 marker,
                 Mesh3d(handle),
                 MeshMaterial3d(material.clone()),
                 transform,
             ));
+            if let Some(collider) = collider {
+                entity_commands.insert(collider);
+            }
         } else {
-            commands.spawn((
-                LudifexChunk { chunk },
+            let mut entity_commands = commands.spawn((
+                LudifexChunk {
+                    chunk: finished_chunk,
+                },
                 marker,
                 Mesh3d(handle),
                 MeshMaterial3d(material.clone()),
                 transform,
                 Visibility::Inherited,
             ));
+            if let Some(collider) = collider {
+                entity_commands.insert(collider);
+            }
         }
+        current_version.insert(finished_chunk);
+    }
+    let mut wanted: Vec<(f32, ChunkId)> = map
+        .chunk_ids()
+        .into_iter()
+        .filter(|chunk| !current_version.contains(chunk) && !pending.contains_key(chunk))
+        .filter(|chunk| {
+            streaming_focus.chunks.contains(chunk)
+                || chunk_distance(*chunk) <= streaming.load_radius
+        })
+        .map(|chunk| (chunk_distance(chunk), chunk))
+        .collect();
+    wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let max_pending = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .saturating_mul(4)
+        .max(8);
+    for (_, chunk) in wanted {
+        if pending.len() >= max_pending {
+            break;
+        }
+        let map_for_task = Arc::clone(&map_arc);
+        let task = AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(async move {
+            let mesh = map_for_task.chunk_mesh(chunk);
+            let collider = mesh
+                .as_ref()
+                .and_then(|terrain| to_collider(&terrain.to_kernel_mesh()));
+            (chunk, version, mesh, collider)
+        });
+        pending.insert(chunk, PendingHeightmapTask { task });
     }
 }
 

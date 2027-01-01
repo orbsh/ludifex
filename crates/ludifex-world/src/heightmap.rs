@@ -109,6 +109,10 @@ pub struct HeightMap {
     pub version: u64,
     #[serde(default)]
     pub shape: MapShape,
+    /// True once a player sculpt edit changed the heights; deterministic
+    /// generation artifacts (like the spawn clearing) do not set it.
+    #[serde(default)]
+    pub sculpted: bool,
 }
 
 impl HeightMap {
@@ -128,6 +132,7 @@ impl HeightMap {
             sunlight: vec![1.0; cells * cells],
             version: 0,
             shape: MapShape::Rect,
+            sculpted: false,
         }
     }
 
@@ -171,6 +176,7 @@ impl HeightMap {
             sunlight: vec![1.0; cells * cells],
             version: 1,
             shape: MapShape::Rect,
+            sculpted: false,
         };
         map.carve_rivers();
         map.compute_moisture();
@@ -221,6 +227,7 @@ impl HeightMap {
             sunlight: vec![1.0; cells * cells],
             version: 1,
             shape: MapShape::Hex { radius },
+            sculpted: false,
         };
         map.carve_rivers();
         map.compute_moisture();
@@ -232,16 +239,16 @@ impl HeightMap {
     /// 16 m) with the same centred flat-top hex footprint scaled to radius
     /// 256 m. Only chunks near the player or revealed by a skill are loaded.
     pub fn large(seed: u64) -> Self {
-        let cells = 512usize;
-        let cell_size = 1.0f32;
+        let cells = 1024usize;
+        let cell_size = 2.0f32;
         let n = cells + 1;
         let center = cells as f32 * cell_size * 0.5;
-        let radius = 256.0f32;
+        let radius = 1024.0f32;
         let mut heights = vec![0.0f32; n * n];
         let peaks = [
-            (center + 110.0, center - 120.0, 52.0f32, 150.0f32),
-            (center - 130.0, center + 110.0, 34.0, 120.0),
-            (center - 60.0, center - 140.0, 20.0, 100.0),
+            (center + 440.0, center - 480.0, 52.0f32, 600.0f32),
+            (center - 520.0, center + 440.0, 34.0, 480.0),
+            (center - 240.0, center - 560.0, 20.0, 400.0),
         ];
         for j in 0..n {
             for i in 0..n {
@@ -270,6 +277,7 @@ impl HeightMap {
             sunlight: vec![1.0; cells * cells],
             version: 1,
             shape: MapShape::Hex { radius },
+            sculpted: false,
         };
         map.carve_rivers();
         map.compute_moisture();
@@ -583,20 +591,29 @@ impl HeightMap {
         }
         match self.shape {
             MapShape::Rect => true,
-            MapShape::Hex { .. } => {
-                let cells_per_chunk = (CHUNK_SIZE as f32 / self.cell_size) as usize;
-                let base_i = (cx as usize) * cells_per_chunk;
-                let base_j = (cz as usize) * cells_per_chunk;
-                for j in 0..cells_per_chunk {
-                    for i in 0..cells_per_chunk {
-                        let x = (base_i + i) as f32 * self.cell_size + self.cell_size * 0.5;
-                        let z = (base_j + j) as f32 * self.cell_size + self.cell_size * 0.5;
-                        if self.contains_point(x, z) {
-                            return true;
-                        }
-                    }
+            MapShape::Hex { radius } => {
+                let center = self.extent() * 0.5;
+                let half_h = radius * 0.866_025_4;
+                let x0 = cx as f32 * CHUNK_SIZE as f32 - center;
+                let x1 = x0 + CHUNK_SIZE as f32;
+                let z0 = cz as f32 * CHUNK_SIZE as f32 - center;
+                let z1 = z0 + CHUNK_SIZE as f32;
+                // Separating-axis test between the chunk square and the
+                // flat-top hexagon (axes x, z and the slanted edge normal).
+                if x1 < -radius || x0 > radius || z1 < -half_h || z0 > half_h {
+                    return false;
                 }
-                false
+                let nx = 0.866_025_4f32;
+                let nz = 0.5f32;
+                let corners = [(x0, z0), (x1, z0), (x0, z1), (x1, z1)];
+                let mut min_proj = f32::INFINITY;
+                let mut max_proj = f32::NEG_INFINITY;
+                for (x, z) in corners {
+                    let projection = x * nx + z * nz;
+                    min_proj = min_proj.min(projection);
+                    max_proj = max_proj.max(projection);
+                }
+                !(max_proj < -half_h || min_proj > half_h)
             }
         }
     }
@@ -909,6 +926,7 @@ impl HeightMap {
         }
         if !touched.is_empty() {
             self.version += 1;
+            self.sculpted = true;
         }
         touched.into_iter().collect()
     }
