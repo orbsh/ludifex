@@ -22,6 +22,7 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0027](0027-tree-design.md) | Tree design: canopy layers, leaf layers and tier floors | Accepted 2026-12-31 |
 | [0028](0028-dynamic-build-kinds.md) | Dynamic build kinds: trait + registry with stage-typed plans | Accepted 2026-12-31 |
 | [0029](0029-tall-grass-and-tree-felling.md) | Tall hiding grass and tree felling destruction | Accepted 2026-12-31 |
+| [0030](0030-melee-lock.md) | Melee lock and qi track duel | Accepted 2026-12-31 (design ruling) |
 | [0017](0017-terrain-visibility.md) | Terrain visibility and triangle tiling: full-map visibility, paired diagonals, fog range | Accepted 2026-12-29 |
 | [0016](0016-terrain-normals-and-lowpoly-models.md) | Terrain winding fix and procedural low-poly models | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.md) | Movable, scalable, rotatable render-to-texture viewport frame | Accepted 2026-12-29 |

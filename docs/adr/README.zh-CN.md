@@ -12,6 +12,7 @@
 | [0004](0004-evaluation-cache-retention.zh-CN.md) | 求值、缓存、失效与保留 | Accepted 2026-12-16 |
 | [0005](0005-kernel-op-set-and-backend-seam.zh-CN.md) | 内核 op 集合与几何后端缝 | Accepted 2026-12-16（2026-12-28 修订） |
 | [0006](0006-module-extension-architecture-on-bevy.zh-CN.md) | 基于 Bevy 的模块扩展架构 | Accepted 2026-12-19（2026-12-21 修订） |
+| [0030](0030-melee-lock.zh-CN.md) | 近战锁定与斗气轨道决斗 | Accepted 2026-12-31（设计裁决） |
 | [0017](0017-terrain-visibility.zh-CN.md) | 地形可见性与三角形铺满：全地图可见、同对角线三角、雾距 | Accepted 2026-12-29 |
 | [0018](0018-wooden-mannequin-glb.zh-CN.md) | 采用 CC0 绑定 glTF 木质人偶作为角色模型 | Accepted 2026-12-29 |
 | [0019](0019-procedural-humanoid.zh-CN.md) | 算法生成的对称低多边体普通人物 | Accepted 2026-12-29 |
