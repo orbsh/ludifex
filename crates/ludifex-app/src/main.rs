@@ -1524,7 +1524,10 @@ fn teleport_curtain_surface_mesh(
 }
 
 /// Flattens a clearing around `center`: fully level inside `radius - 3`, then
-/// smoothly blends back into the surrounding hills up to `radius`.
+/// smoothly blends back into the surrounding hills up to `radius`. River
+/// water that fell inside the clearing is moved out onto a ring just past the
+/// clearing edge, so the water runs around the camp instead of being cut off
+/// at the boundary or floating over the levelled ground.
 fn flatten_clearing(map: &mut HeightMap, center: [f32; 2], radius: f32) {
     let nodes = map.cells + 1;
     let flat = map.height_at(center[0], center[1]);
@@ -1551,20 +1554,99 @@ fn flatten_clearing(map: &mut HeightMap, center: [f32; 2], radius: f32) {
     }
     // The chunk mesh emits a flat water quad per river cell at the carved
     // surface level; levelling the ground leaves those levels detached from
-    // the terrain (floating blue sheets above the levelled camp), so drop the
-    // river surface on every cell the flatten touches.
-    for j in 0..map.cells {
-        for i in 0..map.cells {
-            let x = (i as f32 + 0.5) * map.cell_size;
-            let z = (j as f32 + 0.5) * map.cell_size;
-            let dx = x - center[0];
-            let dz = z - center[1];
-            if (dx * dx + dz * dz).sqrt() <= radius + map.cell_size {
-                map.river[j * map.cells + i] = f32::NAN;
+    // the terrain, and the river would simply stop at the clearing edge.
+    // Clear the water inside the clearing and reroute its angular span onto a
+    // ring just outside the clearing boundary.
+    let cells = map.cells;
+    let cell_size = map.cell_size;
+    let mut river_angles = Vec::new();
+    for j in 0..cells {
+        for i in 0..cells {
+            let dx = (i as f32 + 0.5) * cell_size - center[0];
+            let dz = (j as f32 + 0.5) * cell_size - center[1];
+            let dist = (dx * dx + dz * dz).sqrt();
+            if dist > radius + cell_size {
+                continue;
+            }
+            let index = j * cells + i;
+            if map.river[index].is_finite() && dist <= radius {
+                river_angles.push(dz.atan2(dx).rem_euclid(std::f32::consts::TAU));
+            }
+            map.river[index] = f32::NAN;
+        }
+    }
+    if !river_angles.is_empty() {
+        reroute_river_ring(map, center, radius + cell_size, river_angles);
+    }
+    map.version += 1;
+}
+
+/// Carves a one-cell-wide channel on a ring around `center` over the angular
+/// span covered by the removed river and sets a water surface following the
+/// carved bed, the same way river carving does.
+fn reroute_river_ring(
+    map: &mut HeightMap,
+    center: [f32; 2],
+    ring_radius: f32,
+    mut angles: Vec<f32>,
+) {
+    use std::f32::consts::TAU;
+    angles.sort_by(|a, b| a.total_cmp(b));
+    let last = angles[angles.len() - 1];
+    // Cut the circle at the widest gap; the remaining span is the arc the
+    // river covered, so the ring stays a contiguous stretch of water.
+    let mut start_index = 0usize;
+    let mut widest_gap = angles[0] + TAU - last;
+    for k in 1..angles.len() {
+        let gap = angles[k] - angles[k - 1];
+        if gap > widest_gap {
+            widest_gap = gap;
+            start_index = k;
+        }
+    }
+    let start = angles[start_index];
+    let mut end = if start_index == 0 {
+        last
+    } else {
+        angles[start_index - 1] + TAU
+    };
+    if end < start {
+        end += TAU;
+    }
+    let cells = map.cells;
+    let cell_size = map.cell_size;
+    let nodes = cells + 1;
+    let mut ring_cells = Vec::new();
+    for j in 0..cells {
+        for i in 0..cells {
+            let dx = (i as f32 + 0.5) * cell_size - center[0];
+            let dz = (j as f32 + 0.5) * cell_size - center[1];
+            let dist = (dx * dx + dz * dz).sqrt();
+            if (dist - ring_radius).abs() > cell_size * 0.5 {
+                continue;
+            }
+            let angle = dz.atan2(dx).rem_euclid(TAU);
+            let angle = if angle < start { angle + TAU } else { angle };
+            if (start..=end).contains(&angle) {
+                ring_cells.push((i, j));
             }
         }
     }
-    map.version += 1;
+    const DEPTH: f32 = 1.2;
+    for &(i, j) in &ring_cells {
+        for (di, dj) in [(0usize, 0usize), (1, 0), (0, 1), (1, 1)] {
+            let h = &mut map.heights[(j + dj) * nodes + (i + di)];
+            *h = (*h - DEPTH * 0.55).max(0.5);
+        }
+    }
+    for &(i, j) in &ring_cells {
+        let bed = (map.heights[j * nodes + i]
+            + map.heights[j * nodes + i + 1]
+            + map.heights[(j + 1) * nodes + i]
+            + map.heights[(j + 1) * nodes + i + 1])
+            * 0.25;
+        map.river[j * cells + i] = bed + 0.35;
+    }
 }
 
 fn push_box(mesh: &mut lowpoly::FlatMesh, center: Vec3, half: Vec3, yaw: f32) {
@@ -5013,7 +5095,7 @@ mod tests {
     }
 
     #[test]
-    fn flatten_clearing_drops_river_water_inside_the_clearing() {
+    fn flatten_clearing_moves_river_water_out_around_the_clearing() {
         let mut map = HeightMap::dev(7);
         let center = [map.extent() * 0.5, map.extent() * 0.5];
         let radius = 18.0f32;
@@ -5034,14 +5116,21 @@ mod tests {
             .count();
         assert!(before > 0, "fixture must have river cells in the clearing");
         flatten_clearing(&mut map, center, radius);
+        let mut ring = 0usize;
         for (index, level) in map.river.iter().enumerate() {
-            if distance(index) <= radius {
-                assert!(
-                    level.is_nan(),
-                    "river cell {index} survived the clearing and would float a water quad"
-                );
+            let dist = distance(index);
+            assert!(
+                !level.is_finite() || dist > radius,
+                "river cell {index} inside the clearing would float a water quad"
+            );
+            if level.is_finite() && (dist - (radius + cell_size)).abs() <= cell_size * 0.5 {
+                ring += 1;
             }
         }
+        assert!(
+            ring >= 8,
+            "river water should be rerouted around the clearing; ring cells: {ring}"
+        );
         assert!(
             map.river.iter().any(|level| level.is_finite()),
             "water outside the clearing must stay"
