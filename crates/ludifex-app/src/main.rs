@@ -43,10 +43,10 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::Msaa;
 use bevy::window::WindowPlugin;
 use ludifex_bevy::{
-    CanopyPlatform, CharacterInfo, ChunkVisibility, CollisionBox, CollisionCylinder, CollisionRing,
-    LudifexAction, LudifexCharacters, LudifexConsole, LudifexModes, LudifexObstacles,
-    LudifexPlayer, LudifexPlugin, LudifexWorld, MainMode, MoveAction, PlayerLocomotion,
-    StreamedTerrainChunk,
+    ActionState, CanopyPlatform, CharacterInfo, ChunkVisibility, CollisionBox, CollisionCylinder,
+    CollisionRing, LudifexAction, LudifexCharacters, LudifexConsole, LudifexModes,
+    LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld, MainMode, MoveAction,
+    PlayerLocomotion, StreamedTerrainChunk,
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
@@ -189,6 +189,7 @@ fn main() {
             PostUpdate,
             (
                 sync_character_rig,
+                drive_training_target,
                 sync_character_rings,
                 mannequin::start_mannequin_animations,
                 mannequin::drive_mannequin_animations,
@@ -237,6 +238,22 @@ fn setup_scene(
             let _ = modes.set_main(MainMode::God);
         }
         let _ = modes.set_main(mode);
+    }
+    if std::env::var("LUDIFEX_SCENE").ok().as_deref() == Some("arena") {
+        setup_arena_scene(
+            &mut commands,
+            &mut world,
+            &mut characters_resource,
+            &mut console,
+            &mut meshes,
+            &mut materials,
+            &mut depth_materials,
+            &mut images,
+            &asset_server,
+            &mut animation_graphs,
+            &mut visibility,
+        );
+        return;
     }
     // Heightfield showcase map is 8x8 chunks; cover the whole map so far
     // mountains are never distance-culled into transparent sky.
@@ -850,7 +867,7 @@ fn setup_scene(
         .and_then(|value| value.parse::<usize>().ok());
     let hero_light_scene =
         asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::LIGHT_ASSET_PATH));
-    spawn_characters(
+    let _ = spawn_characters(
         &mut commands,
         &mut meshes,
         &mut materials,
@@ -1203,7 +1220,8 @@ fn spawn_characters(
     hero_light_scene: Handle<WorldAsset>,
     spawns: &[CharacterSpawn],
     face_budget: Option<usize>,
-) {
+) -> Vec<Entity> {
+    let mut spawned_entities = Vec::with_capacity(spawns.len());
     for spawn in spawns {
         let generated_parts = match spawn.model {
             CharacterModel::MannequinGlb => Vec::new(),
@@ -1287,7 +1305,9 @@ fn spawn_characters(
             }
         });
         nameplate::spawn_nameplate(commands, actor_entity, &spawn.name);
+        spawned_entities.push(actor_entity);
     }
+    spawned_entities
 }
 
 /// Drives the follow camera from the logical player focus, anchors the
@@ -1390,6 +1410,261 @@ fn sync_character_rig(rig: CharacterRig) {
         } else {
             Visibility::Hidden
         };
+    }
+}
+
+/// Marker for the wooden mannequin used as a hit-response target in the arena.
+#[derive(Component)]
+pub(crate) struct TrainingTarget {
+    pub home: Vec3,
+    pub yaw: f32,
+    pub hitstun: f32,
+    pub hit_dir: Vec3,
+    pub hit_this_action: bool,
+}
+
+const TRAINING_TARGET_HIT_RANGE: f32 = 2.6;
+const TRAINING_TARGET_HITSTUN: f32 = 0.45;
+
+/// Builds the minimal sparring arena: flat wooden floor, one protagonist and
+/// one wooden-mannequin target. Skips the whole dev camp/world generation so
+/// action debugging starts fast.
+#[allow(clippy::too_many_arguments)]
+fn setup_arena_scene(
+    commands: &mut Commands,
+    world: &mut LudifexWorld,
+    characters_resource: &mut LudifexCharacters,
+    console: &mut LudifexConsole,
+    meshes: &mut Assets<BevyMesh>,
+    materials: &mut Assets<StandardMaterial>,
+    depth_materials: &mut Assets<canopy::WinterDepthMaterial>,
+    images: &mut Assets<Image>,
+    asset_server: &AssetServer,
+    animation_graphs: &mut Assets<AnimationGraph>,
+    visibility: &mut ChunkVisibility,
+) {
+    visibility.radius_chunks = 16;
+    visibility.max_distance = 1024.0;
+    let center = Vec3::new(32.0, 0.0, 32.0);
+    // Flat map is tiny (64 m) and cheap; the wooden floor sits just above it.
+    let map = HeightMap::new_flat(64, 1.0, 0.0);
+    world.0.set_heightmap(map);
+    let mut floor = lowpoly::FlatMesh::default();
+    for plank in 0..14 {
+        let x = center.x - 6.5 + plank as f32;
+        push_box(
+            &mut floor,
+            Vec3::new(x, center.y - 0.04, center.z),
+            Vec3::new(0.48, 0.06, 7.0),
+            0.0,
+        );
+    }
+    let floor_handle = meshes.add(floor.into_bevy());
+    let wood = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.46, 0.31, 0.18),
+        metallic: 0.0,
+        perceptual_roughness: 0.9,
+        reflectance: 0.02,
+        ..default()
+    });
+    commands.spawn((Mesh3d(floor_handle), MeshMaterial3d(wood)));
+
+    let target_pos = Vec3::new(center.x, 0.0, center.z - 3.2);
+    let mut obstacles = LudifexObstacles::default();
+    obstacles.cylinders.push(CollisionCylinder {
+        center: [target_pos.x, target_pos.z],
+        radius: 0.34,
+        bottom: target_pos.y,
+        top: target_pos.y + 1.75,
+    });
+    commands.insert_resource(obstacles);
+
+    let canopy_materials = canopy::make_canopy_materials(materials, depth_materials);
+    commands.insert_resource(canopy_materials);
+    let mannequin_assets = mannequin::MannequinAssets::load(asset_server, animation_graphs);
+    commands.insert_resource(mannequin_assets.clone());
+    let hero_light_scene =
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset(mannequin::LIGHT_ASSET_PATH));
+    let face_budget = std::env::var("LUDIFEX_FACE_BUDGET")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok());
+    let spawn_list = vec![
+        CharacterSpawn {
+            id: 0,
+            name: "Hero".to_string(),
+            protagonist: true,
+            model: CharacterModel::MannequinGlb,
+            position: [center.x, center.y, center.z],
+            yaw: 0.0,
+            can_fly: true,
+            scale: 1.0,
+            scene: None,
+        },
+        CharacterSpawn {
+            id: 1,
+            name: "Target".to_string(),
+            protagonist: false,
+            model: CharacterModel::WoodenMannequin,
+            position: [target_pos.x, target_pos.y, target_pos.z],
+            yaw: std::f32::consts::PI,
+            can_fly: false,
+            scale: 1.0,
+            scene: None,
+        },
+    ];
+    let spawned = spawn_characters(
+        commands,
+        meshes,
+        materials,
+        &mannequin_assets,
+        hero_light_scene,
+        &spawn_list,
+        face_budget,
+    );
+    if let Some(&target_entity) = spawned.get(1) {
+        commands.entity(target_entity).insert(TrainingTarget {
+            home: target_pos,
+            yaw: std::f32::consts::PI,
+            hitstun: 0.0,
+            hit_dir: Vec3::NEG_Z,
+            hit_this_action: false,
+        });
+    }
+    characters_resource.characters = spawn_list
+        .iter()
+        .map(|spawn| CharacterInfo {
+            id: spawn.id,
+            name: spawn.name.to_string(),
+            protagonist: spawn.protagonist,
+            can_fly: spawn.can_fly,
+        })
+        .collect();
+    console.selected_characters = vec![0];
+    commands.insert_resource(ProtagonistAnchor(center));
+    let spawn_y = center.y + 1.7;
+    commands.spawn((
+        Transform::from_xyz(center.x, spawn_y, center.z),
+        LudifexPlayer {
+            yaw: 0.0,
+            pitch: -0.12,
+            speed: 3.2,
+        },
+    ));
+    let viewport_image = images.add(Image::new_target_texture(
+        1280,
+        720,
+        TextureFormat::Bgra8UnormSrgb,
+        None,
+    ));
+    let scene_camera = commands
+        .spawn((
+            Camera3d::default(),
+            Camera {
+                order: -1,
+                ..default()
+            },
+            RenderTarget::Image(viewport_image.into()),
+            Msaa::Sample4,
+            FollowCamera,
+            Transform::from_xyz(center.x, spawn_y, center.z),
+            Tonemapping::KhronosPbrNeutral,
+            DistanceFog {
+                color: Color::srgb(0.62, 0.78, 0.92),
+                falloff: FogFalloff::Linear {
+                    start: 20.0,
+                    end: 80.0,
+                },
+                ..default()
+            },
+        ))
+        .id();
+    commands.spawn((
+        Camera2d,
+        IsDefaultUiCamera,
+        Camera {
+            order: 1,
+            clear_color: Color::srgb(0.04, 0.055, 0.08).into(),
+            ..default()
+        },
+    ));
+    viewport_frame::spawn_viewport_frame(commands, scene_camera);
+    commands.spawn((
+        DirectionalLight {
+            color: Color::srgb(1.0, 0.95, 0.84),
+            illuminance: 2_600.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_rotation(canopy::default_sun_rotation()),
+    ));
+    commands.insert_resource(GlobalAmbientLight {
+        color: Color::srgb(0.72, 0.82, 1.0),
+        brightness: 2_200.0,
+        ..default()
+    });
+    commands.insert_resource(ClearColor(Color::srgb(0.50, 0.74, 0.94)));
+
+    let ring_material = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        unlit: true,
+        cull_mode: None,
+        metallic: 0.0,
+        perceptual_roughness: 0.8,
+        reflectance: 0.0,
+        ..default()
+    });
+    let ring_entity = commands
+        .spawn((
+            MeshMaterial3d(ring_material),
+            NotShadowCaster,
+            Visibility::Hidden,
+        ))
+        .id();
+    commands.insert_resource(CharacterRingVisual {
+        entity: ring_entity,
+        handle: None,
+    });
+}
+
+/// Drives the arena target: kicking close to it starts a short hitstun
+/// feedback (knockback, backward lean, shake) and restores the rest pose.
+fn drive_training_target(
+    time: Res<Time>,
+    action: Res<LudifexAction>,
+    players: Query<&Transform, (With<LudifexPlayer>, Without<TrainingTarget>)>,
+    mut targets: Query<(&mut TrainingTarget, &mut Transform), Without<LudifexPlayer>>,
+) {
+    let dt = time.delta_secs();
+    let player_pos = players.iter().next().map(|t| t.translation);
+    for (mut target, mut transform) in &mut targets {
+        if action.state == ActionState::Idle {
+            target.hit_this_action = false;
+        } else if !target.hit_this_action
+            && let Some(player_pos) = player_pos
+        {
+            let away = target.home - player_pos;
+            let flat = Vec3::new(away.x, 0.0, away.z);
+            if flat.length() <= TRAINING_TARGET_HIT_RANGE {
+                target.hitstun = TRAINING_TARGET_HITSTUN;
+                target.hit_dir = flat.normalize_or_zero();
+                target.hit_this_action = true;
+            }
+        }
+        if target.hitstun > 0.0 {
+            target.hitstun = (target.hitstun - dt).max(0.0);
+            let t = (target.hitstun / TRAINING_TARGET_HITSTUN).clamp(0.0, 1.0);
+            let impulse = t * t;
+            let shake = (t * 60.0).sin() * 0.025 * impulse;
+            let right = Vec3::new(-target.hit_dir.z, 0.0, target.hit_dir.x);
+            transform.translation = target.home + target.hit_dir * (0.32 * impulse) + right * shake;
+            transform.rotation =
+                Quat::from_rotation_y(target.yaw) * Quat::from_rotation_x(-0.42 * impulse);
+            transform.scale = Vec3::new(1.0, 1.0 - 0.08 * impulse, 1.0);
+        } else {
+            transform.translation = target.home;
+            transform.rotation = Quat::from_rotation_y(target.yaw);
+            transform.scale = Vec3::ONE;
+        }
     }
 }
 

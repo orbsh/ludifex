@@ -15,6 +15,7 @@
 | [0030](0030-melee-lock.zh-CN.md) | 近战锁定与斗气轨道决斗 | Accepted 2026-12-31（2027-01-01 落地） |
 | [0031](0031-tree-defense-modes.zh-CN.md) | 树的防御形态：默认全向树与单向防御树 | Accepted 2026-12-31（2027-01-01 落地） |
 | [0032](0032-action-system.zh-CN.md) | 动作系统：状态派生的飞踢、滚轮转向与腿部碰撞 | Accepted 2027-01-01（第一切片已落地） |
+| [0033](0033-arena-scene-and-streaming.zh-CN.md) | 调试擂台场景、场景选择与场景本地世界存储 | Accepted 2027-01-01（擂台已落地；亚空间/流式待做） |
 | [0017](0017-terrain-visibility.zh-CN.md) | 地形可见性与三角形铺满：全地图可见、同对角线三角、雾距 | Accepted 2026-12-29 |
 | [0018](0018-wooden-mannequin-glb.zh-CN.md) | 采用 CC0 绑定 glTF 木质人偶作为角色模型 | Accepted 2026-12-29 |
 | [0019](0019-procedural-humanoid.zh-CN.md) | 算法生成的对称低多边体普通人物 | Accepted 2026-12-29 |
