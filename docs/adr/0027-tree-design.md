@@ -72,9 +72,7 @@ and large random holes can drop a walker to a lower tier.
      jump on uneven boards, detour around or risk falling through big holes to
      a lower tier or the ground. They are an intended gameplay constraint, not
      a defect to smooth away.
-4. **Passability and collision.** Tier floor boards are one-way platforms:
-   solid from above, passable upward from below. Vertical panels and conifer
-   sticks are passable in all directions and only occlude sight. Trunks are octagonal prisms by default, thinned to realistic proportions
+4. **Passability and collision.** Canopy surfaces are solid bounce faces, not one-way platforms: tier floor boards, vertical panels and conifer sticks all cushion and rebound the character and cannot be penetrated (ADR-0037). Trunks are octagonal prisms by default, thinned to realistic proportions
    (~0.20–0.34 m diameter at scale 1; the old 0.52–0.72 m square columns were
    too thick), reaching from the ground into the canopy interior and are fully
    collidable; trunks also get an inverted-hull outline. Grass, ferns, flowers,
@@ -197,15 +195,13 @@ and large random holes can drop a walker to a lower tier.
   `generate_palm` implement the three leaf idioms; `leaf_gap()` and
   `tier_clearance()` read `LUDIFEX_CANOPY_LEAF_GAP` and
   `LUDIFEX_CANOPY_TIER_CLEARANCE`; supports are derived from horizontal floor
-  boards so each board is its own one-way platform and holes are real gaps.
+  boards so each board is its own bounce surface and holes are real gaps.
 - Regression tests cover layer connectivity, species leaf styles, mandatory
   horizontal floors on both detailed and far layouts, clustered big holes that
   always leave part of the layer solid, BSP size/aspect bounds, one-foot
   vertical edge clearance, doubled default gap and opaque floor materials
   (app 52 tests, bevy plugin 35).
-- ADR-0026 remains the platform-mechanics ruling (one-way support,
-  non-colliding vertical boards); this ADR is the consolidated tree-design
-  ruling and takes precedence where they overlap.
+- ADR-0026 remains the platform-mechanics ruling; canopy collision is a solid bounce surface in all directions (ADR-0037), and this ADR is the consolidated tree-design ruling, taking precedence where they overlap.
 - Known limits: no ground-reachability guarantee for every board, no
   line-of-sight AI; building fade currently treats all built structures as one
   mesh group.

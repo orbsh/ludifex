@@ -29,6 +29,7 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0034](0034-teleport-markers-and-staged-data.md) | Teleport markers, character model tiers and staged building user data | Accepted 2027-01-01 (character tiers, marker/array teleport, staged plans, god airdrop landed) |
 | [0035](0035-combat-teleport-momentum-and-beacon.md) | Combat teleport: momentum-preserving beacon teleport and presentation | Accepted 2027-01-01 (design ruling; implementation pending) |
 | [0036](0036-combat-attributes-qi-and-element-magic.md) | Combat attributes, qi and element magic | Accepted 2027-01-02 (design ruling; implementation pending) |
+| [0037](0037-canopy-cushion-and-rebound.md) | Canopy cushion and rebound | Accepted 2027-01-02 (design ruling; implementation pending) |
 | [0017](0017-terrain-visibility.md) | Terrain visibility and triangle tiling: full-map visibility, paired diagonals, fog range | Accepted 2026-12-29 |
 | [0016](0016-terrain-normals-and-lowpoly-models.md) | Terrain winding fix and procedural low-poly models | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.md) | Movable, scalable, rotatable render-to-texture viewport frame | Accepted 2026-12-29 |
