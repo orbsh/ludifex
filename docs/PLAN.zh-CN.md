@@ -52,6 +52,7 @@
 - [x] 动作系统第一切片：状态派生飞踢、滚轮转向/旋踢与腿部碰撞，`PlayerInput.wheel_steps` 为一等输入（ADR-0032）。
 - [x] 1v1 锁战与气对决（ADR-0030）。
 - [x] 移动：走/跑/跳/冲刺/侧步/滑铲/爬行/攀爬，带双击与缓冲计时；代入中滚轮是腿部动作输入，不再变焦（ADR-0032、ADR-0038）。 攀爬只适用于树干与树冠；建造的墙、围墙、屋顶与流式建筑只阻挡不可攀爬。
+- [ ] 攻击命中判定切分（ADR-0042）：固定 tick 的 ECS 传感器把几何观测（`LegContactObserved`/`RayHit`/`ProjectileContact`）推进流 inbox；keyed 流算子判定格斗 `Cancel/Bounce/Hit`（调用纯函数 `resolve_leg_clash`）、射击即时光束/投射物生命周期、无敌帧/冷却/消耗与伤害；ECS/app 不做命中判定也不写血量；传送光幕阻挡移入流规则。
 - [ ] 战斗传送实现：空间势能结算、定点模式不受视野限制与历史单字母命名、动作未结束切旁观施放无前摇、到达切代入取消后摇；流形态 = 一条带 `windup_ticks`/`recovery_ticks` 的 `Command::TeleportCast`、keyed `TeleportOperator` 内部相位、`TeleportArrived` 源观测、`TeleportMirror` + 相位消息、传送不再重置动作状态；信标模式停用（ADR-0041、ADR-0035 已被取代）。
 - [ ] 树冠缓冲与反弹：四面实体反弹面、连弹逐次更高、侧向反弹；反弹计算按手感设计，不要求严格物理（ADR-0037，未实现）。
 - [ ] 动作系统第一切片之后的剩余切片（ADR-0032）。

@@ -26,4 +26,4 @@ Locomotion (`MoveAction`) covers walking, running, jumping, sliding and climbing
 
 - `ludifex-bevy` owns `action.rs`, `LudifexAction`, `LegContact`, `ClashOutcome`, `resolve_leg_clash`, and `PlayerInput::{attack_pressed, wheel_steps}`; `LudifexInputMap.attack` defaults to `F`.
 - Wheel handling is shared: active actions consume it; idle keeps camera zoom; build thickness remains unchanged.
-- Future work: real hit detection against actor effective-part volumes, attack animation clips or procedural limb poses, enemy actions/reactions and health.
+- Future work: real hit detection against actor effective-part volumes, attack animation clips or procedural limb poses, enemy actions/reactions and health. Hit detection follows ADR-0042: ECS sensors emit contact/ray observations, keyed stream operators judge outcomes and call the pure `resolve_leg_clash`.

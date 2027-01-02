@@ -26,4 +26,4 @@
 
 - `ludifex-bevy` 拥有 `action.rs`、`LudifexAction`、`LegContact`、`ClashOutcome`、`resolve_leg_clash` 与 `PlayerInput::{attack_pressed, wheel_steps}`；`LudifexInputMap.attack` 默认为 `F`。
 - 滚轮处理共享：动作占用时给动作，空闲时保持镜头缩放；建造厚度调节不变。
-- 后续工作：对角色有效部位做真实命中检测、踢击动画片段或程序化肢体姿态、敌方动作/反应与生命值。
+- 后续工作：对角色有效部位做真实命中检测、踢击动画片段或程序化肢体姿态、敌方动作/反应与生命值。命中判定按 ADR-0042：ECS 传感器发出接触/射线观测，keyed 流算子做判定并调用纯函数 `resolve_leg_clash`。

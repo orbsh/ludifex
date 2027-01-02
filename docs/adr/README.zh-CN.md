@@ -24,6 +24,7 @@
 | [0039](0039-gameplay-stream-processing.zh-CN.md) | 玩法流处理：keyed 事件、算子与 tick 窗口 | Accepted 2027-01-02（设计裁决；已落地：运行时核心、输入/指针归一化、滚轮、格斗动作试点、词汇表 + StreamBridge、移动算子） |
 | [0040](0040-mode-state-machine-and-input-classification.zh-CN.md) | 统一模式状态机与模式作为输入分类（双重奏） | Accepted 2027-01-03（已落地） |
 | [0041](0041-teleport-modes-spatial-potential-and-combat-tempo.zh-CN.md) | 传送瞄准模式、空间势能与战斗节奏（信标模式停用） | Accepted 2027-01-03（设计裁决，尚未实现） |
+| [0042](0042-combat-hit-detection-source-observations-and-stream-judgement.zh-CN.md) | 攻击命中判定：ECS 传感器观测接触，流算子做判定 | Accepted 2027-01-03（设计裁决，尚未实现） |
 | [0017](0017-terrain-visibility.zh-CN.md) | 地形可见性与三角形铺满：全地图可见、同对角线三角、雾距 | Accepted 2026-12-29 |
 | [0018](0018-wooden-mannequin-glb.zh-CN.md) | 采用 CC0 绑定 glTF 木质人偶作为角色模型 | Accepted 2026-12-29 |
 | [0019](0019-procedural-humanoid.zh-CN.md) | 算法生成的对称低多边体普通人物 | Accepted 2026-12-29 |
