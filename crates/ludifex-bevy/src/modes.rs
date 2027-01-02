@@ -11,8 +11,7 @@
 use bevy::prelude::*;
 
 use crate::{
-    CameraMode, CameraRig, ClickMoveTarget, ControlMode, LudifexCamera, LudifexCharacters,
-    LudifexConsole,
+    CameraMode, CameraRig, ControlMode, LudifexCamera, LudifexCharacters, LudifexConsole,
 };
 
 /// A primary operation mode. Each main mode owns the camera rig, control
@@ -363,7 +362,6 @@ pub fn apply_mode_preset(
     mut camera: ResMut<LudifexCamera>,
     characters: Res<LudifexCharacters>,
     mut console: ResMut<LudifexConsole>,
-    click_move: Option<ResMut<ClickMoveTarget>>,
 ) {
     if !modes.is_changed() {
         return;
@@ -380,11 +378,6 @@ pub fn apply_mode_preset(
     if camera.selection_locked {
         let protagonist = characters.protagonist().unwrap_or(0);
         console.selected_characters = vec![protagonist];
-    }
-    if camera.control != ControlMode::Rts
-        && let Some(mut click_move) = click_move
-    {
-        click_move.0 = None;
     }
 }
 

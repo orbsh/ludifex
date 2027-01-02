@@ -1574,14 +1574,51 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
     assert!(position.x > 66.0, "{position:?}");
     assert!((position.z - 64.0).abs() < 0.05, "{position:?}");
     assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_some());
+    // Switching back to ARPG keeps the order and the character keeps walking.
+    app.world_mut()
+        .resource_mut::<ludifex_bevy::ClickMoveTarget>()
+        .0 = Some([74.0, 64.0]);
+    app.world_mut()
+        .resource_mut::<ludifex_bevy::LudifexModes>()
+        .set_main(ludifex_bevy::MainMode::Arpg)
+        .unwrap();
     {
         let mut input = app.world_mut().resource_mut::<PlayerInput>();
         input.move_axis = [0.0; 3];
-        input.delta_seconds = 4.0;
+        input.look_delta = [0.0; 2];
+        input.delta_seconds = 1.0;
+    }
+    let before = player_pos(&app, player);
+    app.update();
+    let after = player_pos(&app, player);
+    assert_eq!(
+        app.world().resource::<LudifexCamera>().control,
+        ControlMode::Rpg
+    );
+    assert!(after.x > before.x + 0.5, "{before:?} -> {after:?}");
+    assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_some());
+    // Manual input in ARPG cancels the order.
+    {
+        let mut input = app.world_mut().resource_mut::<PlayerInput>();
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.delta_seconds = 0.1;
     }
     app.update();
+    assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_none());
+    // Re-issue the order and let it finish.
+    app.world_mut()
+        .resource_mut::<ludifex_bevy::ClickMoveTarget>()
+        .0 = Some([74.0, 64.0]);
+    {
+        let mut input = app.world_mut().resource_mut::<PlayerInput>();
+        input.move_axis = [0.0; 3];
+        input.delta_seconds = 0.1;
+    }
+    for _ in 0..20 {
+        app.update();
+    }
     let position = player_pos(&app, player);
-    assert!((position.x - 67.0).abs() < 0.3, "{position:?}");
+    assert!((position.x - 74.0).abs() < 0.3, "{position:?}");
     assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_none());
 }
 

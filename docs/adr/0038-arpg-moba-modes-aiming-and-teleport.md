@@ -11,8 +11,10 @@ The mode system grew to six main modes (FPS, RPG, RTS, MOBA, God, Assets) with F
 1. **Two play modes: ARPG and MOBA** (God and Assets remain editor modes).
    - **ARPG** merges the old FPS and RPG modes: one mode, camera behind and above the head, single protagonist.
    - The camera's forward offset depends on the weapon type, not on a mode: a ranged/shooting weapon pulls the camera forward to a first-person-like framing; other weapons keep the third-person ARPG framing.
+   - ARPG third-person camera numbers: 4.5 m behind the head, 0.55 m above it at level view (head = eye height 1.7 m above the feet). Looking up swings the camera down; its height is clamped to terrain + 0.35 m so a steep upward pitch never puts the camera underground.
    - The mouse wheel is NOT a camera distance control (it is the leg action input, ADR-0032). Wheel stays the top-down camera height control in MOBA; ARPG does not zoom with it.
    - **MOBA** is the top-down mode. Its viewport lock is a manual toggle (`mode lock on|off`, hotkey `V`): locked follows the protagonist and locks selection (click-to-move); unlocked pans freely with WASD and selects any character (the former RTS behaviour).
+   - A click-to-move order survives the MOBA -> ARPG mode switch: the character keeps walking to the ordered point until arrival; only direct input (WASD, mouse look, jump, attack) or a new order cancels it.
    - `mode rts` is a console alias for MOBA with the viewport unlocked.
    - **Tab** quickly switches between the two play modes (ARPG <-> MOBA); this is the fast-switch loop that lets a spell of one aiming type be cast by switching, casting and switching back. `Esc` returns to the configurable default mode.
    - Build stays the MOBA auxiliary mode (only MOBA accepts `AuxMode::Build`).
@@ -40,5 +42,6 @@ The mode system grew to six main modes (FPS, RPG, RTS, MOBA, God, Assets) with F
 
 - `MainMode` = `Arpg | Moba | God | Assets`; `LudifexModes.moba_lock` (default true) toggles the MOBA viewport/selection lock; `camera_rig()` yields `FirstPerson` for ARPG + ranged auxiliary style, `ThirdPerson` otherwise, `TopDown` in MOBA.
 - Click-to-move (MOBA locked) and select/box-select/click-ground-to-walk (MOBA unlocked) share the same ray/ground/character picking code.
+- Click-move currently walks in a straight line with local obstacle sliding; there is no A*/navmesh pathfinding yet, so obstacles can block the walk (open task).
 - 27k original mannequin removed (ADR-0034 amended): only the 2.7k playable tier and 1k comparison tier remain.
 - Spell aiming kinds and the teleport skill rules are content data; implementation of the per-mode aiming grammar, the MOBA teleport skill distance/time limits, view-set teleport in unlocked MOBA and constructed teleport arrays is pending on the spell/skill system.

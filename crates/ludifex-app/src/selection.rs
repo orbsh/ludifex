@@ -347,18 +347,11 @@ fn mouse_character_selection(
 /// `drive_player` through `ClickMoveTarget`.
 fn drive_character_move_orders(
     time: Option<Res<Time>>,
-    camera: Res<LudifexCamera>,
     world: Res<LudifexWorld>,
     obstacles: Res<LudifexObstacles>,
     mut orders: ResMut<CharacterMoveOrders>,
     mut actors: Query<(&CharacterActor, &mut Transform)>,
 ) {
-    if camera.control != ControlMode::Rts {
-        if !orders.orders.is_empty() {
-            orders.orders.clear();
-        }
-        return;
-    }
     if orders.orders.is_empty() {
         return;
     }

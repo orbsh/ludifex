@@ -2017,6 +2017,7 @@ fn seed_topdown_focus(
 
 fn sync_character_rig(rig: CharacterRig) {
     const RPG_CAMERA_RISE: f32 = 0.55;
+    const CAMERA_GROUND_CLEARANCE: f32 = 0.35;
     let CharacterRig {
         camera_cfg,
         console,
@@ -2054,8 +2055,13 @@ fn sync_character_rig(rig: CharacterRig) {
             }
             CameraRig::ThirdPerson => {
                 // Behind and above the head, following the protagonist's view.
-                camera_transform.translation =
+                // Looking up swings the camera down; keep it above the terrain
+                // so a steep upward pitch never puts the camera underground.
+                let mut position =
                     head - forward * camera_cfg.view_distance + Vec3::Y * RPG_CAMERA_RISE;
+                let ground = map.height_at(position.x, position.z);
+                position.y = position.y.max(ground + CAMERA_GROUND_CLEARANCE);
+                camera_transform.translation = position;
                 camera_transform.rotation = player_transform.rotation;
             }
             CameraRig::TopDown => {
@@ -5504,5 +5510,25 @@ mod tests {
         );
         let actor_transform = *app.world().get::<Transform>(actor).unwrap();
         assert!((actor_transform.translation - Vec3::new(50.0, 10.0, 70.0)).length() < 1e-3);
+
+        // Third person looking up: the camera swings down behind the head but
+        // is clamped above the terrain instead of going underground.
+        {
+            let mut camera_cfg = app.world_mut().resource_mut::<LudifexCamera>();
+            camera_cfg.rig = CameraRig::ThirdPerson;
+            camera_cfg.view_distance = 4.5;
+        }
+        app.world_mut()
+            .get_mut::<Transform>(player)
+            .unwrap()
+            .rotation = Quat::from_rotation_x(1.2);
+        app.update();
+        let camera_transform = *app.world().get::<Transform>(camera).unwrap();
+        assert!(
+            (camera_transform.translation.y - (10.0 + 0.35)).abs() < 1e-3,
+            "{:?}",
+            camera_transform.translation
+        );
+        assert!(camera_transform.translation.y > 10.0 + 0.34);
     }
 }

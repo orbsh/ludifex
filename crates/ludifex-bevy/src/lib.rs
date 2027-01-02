@@ -2131,34 +2131,39 @@ fn drive_player(
             } else {
                 raw
             };
-            // RTS/MOBA click-to-move: walk toward the ordered point, facing it.
-            let click_dir = if camera.control == ControlMode::Rts {
-                match click_move.as_deref().and_then(|order| order.0) {
-                    Some(target) => {
-                        let dx = target[0] - transform.translation.x;
-                        let dz = target[1] - transform.translation.z;
-                        let dist = (dx * dx + dz * dz).sqrt();
-                        if dist < 0.25 {
-                            if let Some(order) = click_move.as_deref_mut() {
-                                order.0 = None;
-                            }
-                            None
-                        } else {
-                            let dir = Vec2::new(dx / dist, dz / dist);
-                            player.yaw = (-dir.x).atan2(-dir.y);
-                            transform.rotation = Quat::from_euler(
-                                EulerRot::YXZ,
-                                player.yaw,
-                                player.pitch,
-                                0.0,
-                            );
-                            Some(dir)
+            // Click-to-move: walk toward the ordered point, facing it. The
+            // order survives a MOBA -> ARPG mode switch so the character keeps
+            // walking; in ARPG any direct input (WASD, mouse look, jump,
+            // attack) cancels it, and a new order replaces it anywhere.
+            if camera.control != ControlMode::Rts
+                && click_move.as_deref().is_some_and(|order| order.0.is_some())
+                && (input.move_axis.iter().any(|axis| axis.abs() > 1e-3)
+                    || input.look_delta.iter().any(|delta| delta.abs() > 1e-6)
+                    || input.jump_pressed
+                    || input.attack_pressed)
+                && let Some(order) = click_move.as_deref_mut()
+            {
+                order.0 = None;
+            }
+            let click_dir = match click_move.as_deref().and_then(|order| order.0) {
+                Some(target) => {
+                    let dx = target[0] - transform.translation.x;
+                    let dz = target[1] - transform.translation.z;
+                    let dist = (dx * dx + dz * dz).sqrt();
+                    if dist < 0.25 {
+                        if let Some(order) = click_move.as_deref_mut() {
+                            order.0 = None;
                         }
+                        None
+                    } else {
+                        let dir = Vec2::new(dx / dist, dz / dist);
+                        player.yaw = (-dir.x).atan2(-dir.y);
+                        transform.rotation =
+                            Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0);
+                        Some(dir)
                     }
-                    None => None,
                 }
-            } else {
-                None
+                None => None,
             };
             let body_height = PlayerLocomotion::body_height_for(locomotion.action);
             let mut horizontal_velocity = if let Some(dir) = click_dir {
