@@ -48,6 +48,11 @@ fn platform_thickness(kind: VegetationKind) -> f32 {
 /// 6 feet (1 尺 = 0.30 m): coarse silhouette cube edge.
 const CUBE: f32 = 1.80;
 const HALF_CUBE: f32 = CUBE * 0.5;
+/// Broadleaf canopy layer height: twice the 6-foot cube (12 feet per layer).
+/// Horizontal footprint stays on the 6-foot cell grid; only the vertical
+/// layer pitch and vertical board span double.
+const LAYER_HEIGHT: f32 = CUBE * 2.0;
+const HALF_LAYER_HEIGHT: f32 = LAYER_HEIGHT * 0.5;
 /// Half-foot square cross-section for detailed canopy bars.
 const BAR_SIZE: f32 = 0.15;
 /// Conifer tiers: 21 short-stick tiers = 7 six-foot layers, each holding
@@ -955,7 +960,9 @@ const DEFAULT_TIER_CLEARANCE: f32 = 0.30;
 /// Non-uniform BSP split ratios (asymmetric Mondrian-like rectangles).
 const BSP_RATIOS: [f32; 4] = [0.33, 0.40, 0.60, 0.67];
 /// Upper bound on sub-panels produced from one face / merged floor region.
-const BSP_MAX_PIECES: usize = 12;
+/// Tall vertical faces (doubled layer height) need about twice the cuts of
+/// the old 6-foot faces to stay under the panel size and aspect bounds.
+const BSP_MAX_PIECES: usize = 24;
 /// Smallest visible board side after gap inset; BSP never creates a region
 /// whose remaining board would be narrower than this.
 const MIN_VISIBLE_DIM: f32 = 0.22;
@@ -1000,7 +1007,7 @@ pub(crate) fn tier_clearance() -> f32 {
 fn vertical_leaf_span() -> f32 {
     let clearance = tier_clearance();
     let gap_half = leaf_gap_half();
-    (CUBE - 2.0 * (clearance - gap_half).max(0.0)).clamp(CUBE * 0.35, CUBE)
+    (LAYER_HEIGHT - 2.0 * (clearance - gap_half).max(0.0)).clamp(LAYER_HEIGHT * 0.35, LAYER_HEIGHT)
 }
 /// Chance that two adjacent cells on the same plane merge into one wider
 /// region before BSP cutting.
@@ -1383,8 +1390,8 @@ fn generate_broadleaf(
     ];
     let mut pieces: Vec<CanopyPiece> = Vec::new();
     for (layer_index, cells) in layers.iter().enumerate().take(layer_count) {
-        let center_y = base_y + layer_index as f32 * CUBE;
-        let layer_top = center_y + CUBE * 0.5;
+        let center_y = base_y + layer_index as f32 * LAYER_HEIGHT;
+        let layer_top = center_y + HALF_LAYER_HEIGHT;
         let hole = make_big_hole(seed, layer_index, cells);
         let vertical_span = vertical_leaf_span();
 
@@ -1568,7 +1575,7 @@ fn generate_broadleaf(
             top: piece.center[1] + piece.half[1],
         })
         .collect();
-    let trunk_top = base_y + (layers.len() as f32 - 0.75) * CUBE;
+    let trunk_top = base_y + (layers.len() as f32 - 0.75) * LAYER_HEIGHT;
     simplify_layout(
         CanopyLayout {
             kind,
@@ -2990,16 +2997,16 @@ mod tests {
             );
             if piece.kind == PieceKind::Vertical {
                 vertical_count += 1;
-                let layer = ((piece.center[1] - base_y) / CUBE).round();
-                let center_y = base_y + layer * CUBE;
+                let layer = ((piece.center[1] - base_y) / LAYER_HEIGHT).round();
+                let center_y = base_y + layer * LAYER_HEIGHT;
                 let top = piece.center[1] + piece.half[1];
                 let bottom = piece.center[1] - piece.half[1];
                 assert!(
-                    top <= center_y + HALF_CUBE - tier_clearance() + 1e-3,
+                    top <= center_y + HALF_LAYER_HEIGHT - tier_clearance() + 1e-3,
                     "vertical board leaves at least one foot below the upper floor: top {top}, layer {center_y}"
                 );
                 assert!(
-                    bottom >= center_y - HALF_CUBE + tier_clearance() - 1e-3,
+                    bottom >= center_y - HALF_LAYER_HEIGHT + tier_clearance() - 1e-3,
                     "vertical board leaves at least one foot above the lower floor: bottom {bottom}, layer {center_y}"
                 );
             }
@@ -3365,7 +3372,7 @@ mod tests {
                 .map(|piece| piece.center[1] + piece.half[1])
                 .fold(f32::MIN, f32::max)
         };
-        assert!(max_y(&distant) < max_y(&simple) - CUBE);
+        assert!(max_y(&distant) < max_y(&simple) - LAYER_HEIGHT);
         for kind in [
             VegetationKind::Reed,
             VegetationKind::Willow,
