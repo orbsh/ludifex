@@ -32,8 +32,10 @@ pub struct LudifexViewportFramePlugin;
 
 impl Plugin for LudifexViewportFramePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ViewportFrame>()
-            .add_systems(Update, (prepare_viewport_frame, sync_viewport_frame_ui).chain());
+        app.init_resource::<ViewportFrame>().add_systems(
+            Update,
+            (prepare_viewport_frame, sync_viewport_frame_ui).chain(),
+        );
     }
 }
 

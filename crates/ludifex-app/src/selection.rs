@@ -1,10 +1,10 @@
-//! Click-to-move, mouse character picking and box selection for the RTS/MOBA
+//! Click-to-move, mouse character picking and box selection for the Command/Observer
 //! control mode.
 //!
 //! Both top-down modes use the left mouse button for orders:
-//! - MOBA locks selection and focus to the protagonist: clicking the ground
+//! - Observer locks selection and focus to the protagonist: clicking the ground
 //!   or a character issues a walk order for the protagonist.
-//! - RTS frees selection: clicking a character selects it (Shift toggles),
+//! - Command frees selection: clicking a character selects it (Shift toggles),
 //!   dragging draws a selection box, and clicking empty ground sends every
 //!   selected character walking to that point (the protagonist through
 //!   `ClickMoveTarget`, other actors through `CharacterMoveOrders`).
@@ -20,7 +20,9 @@ use ludifex_bevy::{
     LudifexInputCapture, LudifexObstacles, LudifexWorld,
 };
 
-use crate::viewport_frame::{ViewportFrame, ray_from_screen, screen_to_viewport_uv, world_to_frame_screen};
+use crate::viewport_frame::{
+    ViewportFrame, ray_from_screen, screen_to_viewport_uv, world_to_frame_screen,
+};
 use crate::{CharacterActor, FollowCamera};
 
 const DRAG_THRESHOLD: f32 = 6.0;
@@ -37,7 +39,7 @@ pub(crate) struct SelectionDrag {
     pub additive: bool,
 }
 
-/// Pending click-to-move orders for non-protagonist characters (RTS multi
+/// Pending click-to-move orders for non-protagonist characters (Command multi
 /// selection). The protagonist walks through `ClickMoveTarget` instead.
 #[derive(Resource, Default, Debug, Clone)]
 pub(crate) struct CharacterMoveOrders {
@@ -212,15 +214,12 @@ fn toggle_choice(console: &mut LudifexConsole, id: Option<u32>, additive: bool) 
 }
 
 /// Ground point under the cursor via the heightmap raycast.
-fn ground_hit(
-    world: &LudifexWorld,
-    origin: Vec3,
-    direction: Vec3,
-) -> Option<[f32; 2]> {
-    let hit = world
-        .0
-        .heightmap()?
-        .raycast(origin.to_array(), direction.to_array(), GROUND_RAY_DISTANCE)?;
+fn ground_hit(world: &LudifexWorld, origin: Vec3, direction: Vec3) -> Option<[f32; 2]> {
+    let hit = world.0.heightmap()?.raycast(
+        origin.to_array(),
+        direction.to_array(),
+        GROUND_RAY_DISTANCE,
+    )?;
     Some([hit[0], hit[2]])
 }
 
@@ -241,7 +240,7 @@ fn mouse_character_selection(
     mut move_target: ResMut<ClickMoveTarget>,
     mut orders: ResMut<CharacterMoveOrders>,
 ) {
-    let active = camera_cfg.control == ControlMode::Rts && !capture.0;
+    let active = camera_cfg.control == ControlMode::Command && !capture.0;
     if !active {
         drag.start = None;
         drag.dragging = false;
@@ -258,7 +257,7 @@ fn mouse_character_selection(
         .map(|(actor, transform)| (actor.id, transform.translation))
         .collect();
     if camera_cfg.selection_locked {
-        // MOBA: selection is locked to the protagonist; every left click is a
+        // Observer: selection is locked to the protagonist; every left click is a
         // walk order (character target or ground point).
         drag.start = None;
         drag.dragging = false;
@@ -320,7 +319,8 @@ fn mouse_character_selection(
         apply_choice(&mut console, ids, drag_additive);
         return;
     }
-    let Some((origin, direction)) = ray_from_screen(&frame, camera, camera_transform, cursor) else {
+    let Some((origin, direction)) = ray_from_screen(&frame, camera, camera_transform, cursor)
+    else {
         return;
     };
     let picked = pick_character(origin, direction, &actor_list);
@@ -430,10 +430,13 @@ mod tests {
             .0
             .set_heightmap(ludifex_world::HeightMap::new_flat(64, 1.0, 0.0));
         let mut camera = app.world_mut().resource_mut::<LudifexCamera>();
-        camera.control = ControlMode::Rts;
+        camera.control = ControlMode::Command;
         let actor = app
             .world_mut()
-            .spawn((CharacterActor { id: 2 }, Transform::from_xyz(10.0, 0.0, 10.0)))
+            .spawn((
+                CharacterActor { id: 2 },
+                Transform::from_xyz(10.0, 0.0, 10.0),
+            ))
             .id();
         app.world_mut()
             .resource_mut::<CharacterMoveOrders>()
@@ -446,7 +449,11 @@ mod tests {
             app.update();
         }
         let transform = app.world().get::<Transform>(actor).unwrap();
-        assert!(transform.translation.x > 10.5, "{:?}", transform.translation);
+        assert!(
+            transform.translation.x > 10.5,
+            "{:?}",
+            transform.translation
+        );
         assert!((transform.translation.z - 10.0).abs() < 1e-3);
         for _ in 0..12 {
             app.world_mut()
@@ -455,7 +462,11 @@ mod tests {
             app.update();
         }
         let transform = app.world().get::<Transform>(actor).unwrap();
-        assert!((transform.translation.x - 12.0).abs() <= 0.26, "{:?}", transform.translation);
+        assert!(
+            (transform.translation.x - 12.0).abs() <= 0.26,
+            "{:?}",
+            transform.translation
+        );
         assert!(
             app.world()
                 .resource::<CharacterMoveOrders>()

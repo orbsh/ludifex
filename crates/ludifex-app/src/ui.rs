@@ -239,18 +239,18 @@ fn handle_ui_keys(
                 console.revision = console.revision.wrapping_add(1);
             }
         } else if event.key_code == KeyCode::Tab {
-            // Fast switch between the two play modes (ARPG <-> MOBA).
-            let target = if modes.main == MainMode::Arpg {
-                MainMode::Moba
+            // Fast switch between the two play modes (Embodied <-> Observer).
+            let target = if modes.main == MainMode::Embodied {
+                MainMode::Observer
             } else {
-                MainMode::Arpg
+                MainMode::Embodied
             };
             if modes.is_enabled(target) && modes.set_main(target).is_ok() {
                 console.log(format!("mode = {}", target.id()));
                 console.revision = console.revision.wrapping_add(1);
             }
-        } else if event.key_code == KeyCode::KeyV && modes.main == MainMode::Moba {
-            let locked = modes.toggle_moba_lock();
+        } else if event.key_code == KeyCode::KeyV && modes.main == MainMode::Observer {
+            let locked = modes.toggle_observer_lock();
             console.log(format!(
                 "moba viewport lock = {}",
                 if locked { "on" } else { "off" }
@@ -861,7 +861,7 @@ fn spawn_keys_tab(parent: &mut ChildSpawnerCommands) {
                 });
             }
             body.spawn((
-                Text::new("Two play modes: ARPG (camera behind-above the head; a ranged weapon pulls it forward to first person) and MOBA (45° top-down; V toggles the viewport lock: locked follows the hero, unlocked pans freely and selects any unit). Tab switches ARPG <-> MOBA\nWheel is the leg action (NOT camera zoom); MOBA: wheel = camera height, right-drag = pitch\nWASD walk (double-tap W dash, hold = run; double-tap A/D side-step) · Space jump (running jump = long jump, one air jump) · Shift crouch (double-tap = crawl; crouch while running = slide) · hold W into a wall to climb · 1-4 sculpt\nMOBA locked: LMB click target / ground to walk there · MOBA unlocked: click character / drag box (Shift adds), click ground to walk there · B (MOBA): build sub-mode · ? help · : command · Esc default mode"),
+                Text::new("Two play modes: Embodied (代入; camera behind-above the head; a ranged weapon enters the Aim (瞄准) state and pulls it forward to first person) and Observer (旁观; 45° top-down; V toggles the viewport lock: locked follows the hero, unlocked is the Command (指挥) state with free pan and multi-select). Tab switches Embodied <-> Observer\nWheel is the leg action (NOT camera zoom); Observer: wheel = camera height, right-drag = pitch\nWASD walk (double-tap W dash, hold = run; double-tap A/D side-step) · Space jump (running jump = long jump, one air jump) · Shift crouch (double-tap = crawl; crouch while running = slide) · hold W into a wall to climb · 1-4 sculpt\nObserver locked: LMB click target / ground to walk there · Observer unlocked (Command): click character / drag box (Shift adds), click ground to walk there · B (Observer): Build (建造) sub-mode · ? help · : command · Esc default mode"),
                 TextFont {
                     font_size: FontSize::Px(11.5),
                     ..default()
@@ -972,7 +972,7 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
     spawn_tab_heading(
         parent,
         "Camera",
-        "Cameras are per mode: ARPG behind-above head (ranged weapon pulls forward), MOBA top-down with adjustable height and pitch; V toggles the MOBA viewport lock.",
+        "Cameras are per mode: Embodied behind-above head (ranged weapon Aim pulls forward), Observer top-down with adjustable height and pitch; V toggles the Observer viewport lock (unlocked = Command).",
     );
     parent
         .spawn(Node {
@@ -987,9 +987,9 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
                 "control scheme",
                 format!("{:?} / {:?}", camera.control, camera.rig),
                 &[
-                    ("ARPG", "mode arpg"),
-                    ("MOBA lock", "mode moba"),
-                    ("MOBA free", "mode rts"),
+                    ("Embodied", "mode embodied"),
+                    ("Observer lock", "mode observer"),
+                    ("Command", "mode command"),
                 ],
             );
             spawn_config_row(
@@ -1000,7 +1000,7 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
             );
             spawn_config_row(
                 body,
-                "view distance (ARPG)",
+                "view distance (Embodied)",
                 format!("{:.1}", camera.view_distance),
                 &[
                     ("Near", "camera distance 3"),

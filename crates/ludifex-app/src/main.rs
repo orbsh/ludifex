@@ -1996,7 +1996,7 @@ struct CharacterRig<'w, 's> {
     >,
 }
 
-/// When a mode switch enters the free top-down camera (RTS), start the pan
+/// When a mode switch enters the free top-down camera (Command), start the pan
 /// focus at the protagonist's current position.
 fn seed_topdown_focus(
     modes: Res<LudifexModes>,
@@ -2059,8 +2059,7 @@ fn sync_character_rig(rig: CharacterRig) {
                 // person camera, when the desired position would sink into the
                 // terrain the camera is pulled in along the ray from the head
                 // until it clears the ground, never underground.
-                let desired =
-                    head - forward * camera_cfg.view_distance + Vec3::Y * RPG_CAMERA_RISE;
+                let desired = head - forward * camera_cfg.view_distance + Vec3::Y * RPG_CAMERA_RISE;
                 let clear = |point: Vec3| {
                     point.y >= map.height_at(point.x, point.z) + CAMERA_GROUND_CLEARANCE
                 };
@@ -2100,8 +2099,7 @@ fn sync_character_rig(rig: CharacterRig) {
                 camera_transform.rotation = Quat::from_euler(EulerRot::YXZ, 0.0, -pitch, 0.0);
             }
             CameraRig::Free => {
-                camera_transform.translation =
-                    head - forward * camera_cfg.view_distance;
+                camera_transform.translation = head - forward * camera_cfg.view_distance;
                 camera_transform.rotation = player_transform.rotation;
             }
         }
@@ -5454,16 +5452,13 @@ mod tests {
         let player_transform = *app.world().get::<Transform>(player).unwrap();
         let forward = player_transform.rotation * Vec3::NEG_Z;
         let camera_transform = *app.world().get::<Transform>(camera).unwrap();
-        let expected_third =
-            player_transform.translation - forward * 4.5 + Vec3::Y * 0.55;
+        let expected_third = player_transform.translation - forward * 4.5 + Vec3::Y * 0.55;
         assert!(
             (camera_transform.translation - expected_third).length() < 1e-3,
             "{:?}",
             camera_transform.translation
         );
-        assert!(
-            (camera_transform.rotation * Vec3::NEG_Z - forward).length() < 1e-4
-        );
+        assert!((camera_transform.rotation * Vec3::NEG_Z - forward).length() < 1e-4);
         let actor_transform = *app.world().get::<Transform>(actor).unwrap();
         assert!((actor_transform.translation - Vec3::new(20.0, 10.0, 30.0)).length() < 1e-3);
         assert_eq!(
@@ -5471,13 +5466,11 @@ mod tests {
             &Visibility::Inherited
         );
 
-        // First person (FPS): camera fixed at the protagonist's head; hero hidden.
+        // First person (Embodied): camera fixed at the protagonist's head; hero hidden.
         app.world_mut().resource_mut::<LudifexCamera>().rig = CameraRig::FirstPerson;
         app.update();
         let camera_transform = *app.world().get::<Transform>(camera).unwrap();
-        assert!(
-            (camera_transform.translation - player_transform.translation).length() < 1e-3
-        );
+        assert!((camera_transform.translation - player_transform.translation).length() < 1e-3);
         assert_eq!(
             app.world().get::<Visibility>(actor).unwrap(),
             &Visibility::Hidden
@@ -5487,7 +5480,7 @@ mod tests {
             &Visibility::Hidden
         );
 
-        // Top-down locked (MOBA): 45° pitch, height 24, focus on the hero.
+        // Top-down locked (Observer): 45° pitch, height 24, focus on the hero.
         {
             let mut camera_cfg = app.world_mut().resource_mut::<LudifexCamera>();
             camera_cfg.rig = CameraRig::TopDown;
@@ -5503,13 +5496,16 @@ mod tests {
             camera_transform.translation
         );
         let look = camera_transform.rotation * Vec3::NEG_Z;
-        assert!((look.y + std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4, "{look:?}");
+        assert!(
+            (look.y + std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4,
+            "{look:?}"
+        );
         assert_eq!(
             app.world().get::<Visibility>(actor).unwrap(),
             &Visibility::Inherited
         );
 
-        // Top-down free focus (RTS): player moves, focus stays on the panned point.
+        // Top-down free focus (Command): player moves, focus stays on the panned point.
         {
             let mut camera_cfg = app.world_mut().resource_mut::<LudifexCamera>();
             camera_cfg.topdown_follow = false;

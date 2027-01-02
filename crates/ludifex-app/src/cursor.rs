@@ -2,7 +2,7 @@
 //!
 //! The system cursor is hidden in gameplay/build modes; this layer draws a
 //! context-specific pointer at the cursor position with a moving diagonal
-//! highlight: a StarCraft-style geometric arrow for selection/RTS, a shoot
+//! highlight: a StarCraft-style geometric arrow for selection/Command, a shoot
 //! crosshair, a segmented telekinesis ring, and build tools draw a ground cross
 //! in the 3D line layer instead (no screen pointer).
 
@@ -82,7 +82,7 @@ fn choose_shape(
         // UI text entry and help keep the system cursor.
         return PointerShape::None;
     }
-    // Build is the MOBA auxiliary mode: terrain tools and ground tools draw
+    // Build is the Observer auxiliary mode: terrain tools and ground tools draw
     // their own ground-projected cross in the 3D line layer; other build
     // stages use the arrow pointer.
     match build.mode {
@@ -96,8 +96,8 @@ fn choose_shape(
         PointerMode::Shoot => PointerShape::Crosshair,
         PointerMode::Grab => PointerShape::GrabRing,
         PointerMode::Auto => match modes.main {
-            MainMode::Arpg => {
-                if modes.has_aux(AuxMode::Fps) {
+            MainMode::Embodied => {
+                if modes.has_aux(AuxMode::Aim) {
                     // Ranged weapon style: crosshair aiming.
                     PointerShape::Crosshair
                 } else {
@@ -105,7 +105,7 @@ fn choose_shape(
                     PointerShape::None
                 }
             }
-            MainMode::Moba | MainMode::God | MainMode::Assets => PointerShape::Arrow,
+            MainMode::Observer | MainMode::God | MainMode::Assets => PointerShape::Arrow,
         },
     }
 }

@@ -177,21 +177,21 @@ fn hint_model(
     } else {
         None
     };
-    let tab = ("Tab", "Switch ARPG / MOBA".to_string());
+    let tab = ("Tab", "Switch Embodied / Observer".to_string());
     match modes.main {
-        MainMode::Arpg => {
+        MainMode::Embodied => {
             hints.push(("WASD", "Move".to_string()));
             hints.push(("Mouse", "Look".to_string()));
             hints.push(("Space", "Jump".to_string()));
             hints.push(("Shift", "Crouch".to_string()));
-            if modes.has_aux(ludifex_bevy::AuxMode::Fps) {
+            if modes.has_aux(ludifex_bevy::AuxMode::Aim) {
                 hints.push(("LMB", "Aim".to_string()));
             }
             hints.push(("?", "Help".to_string()));
             hints.push((":", "Console".to_string()));
             hints.push(tab);
         }
-        MainMode::Moba => {
+        MainMode::Observer => {
             if modes.has_aux(ludifex_bevy::AuxMode::Build) {
                 const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
                 match build.mode {
@@ -216,7 +216,7 @@ fn hint_model(
                 }
                 hints.push(("B", "Exit build".to_string()));
                 hints.push(tab);
-            } else if modes.moba_lock {
+            } else if modes.observer_lock {
                 hints.push(("LMB", "Walk to target".to_string()));
                 hints.push(("Wheel", "Height".to_string()));
                 hints.push(("Right-drag", "Pitch".to_string()));
@@ -269,10 +269,8 @@ mod tests {
     #[test]
     fn build_radial_lists_only_category_keys() {
         let mut modes = LudifexModes::default();
-        modes.set_main(MainMode::Moba).unwrap();
-        modes
-            .set_aux(ludifex_bevy::AuxMode::Build, true)
-            .unwrap();
+        modes.set_main(MainMode::Observer).unwrap();
+        modes.set_aux(ludifex_bevy::AuxMode::Build, true).unwrap();
         let build = BuildState {
             mode: BuildMode::Radial,
             ..Default::default()
@@ -287,11 +285,11 @@ mod tests {
     #[test]
     fn rpg_header_names_aux_modes() {
         let mut modes = LudifexModes::default();
-        modes.set_aux(AuxMode::Fps, true).unwrap();
+        modes.set_aux(AuxMode::Aim, true).unwrap();
         let build = BuildState::default();
         let mut registry = BuildRegistry::default();
         crate::build::register_builtin_kinds(&mut registry);
         let (header, _) = hint_model(&modes, &build, &registry);
-        assert!(header.contains("aux FPS"));
+        assert!(header.contains("aux AIM"));
     }
 }

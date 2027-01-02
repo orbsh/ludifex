@@ -94,7 +94,7 @@ pub struct LudifexConsole {
     pub help_open: bool,
     pub tab: HelpTab,
     pub selected: Option<Selection>,
-    /// Selected character ids: RPG always holds the protagonist, RTS any set.
+    /// Selected character ids: Embodied always holds the protagonist, Command any set.
     pub selected_characters: Vec<u32>,
     pub revision: u64,
 }
@@ -206,7 +206,7 @@ pub struct ConsoleContext<'a> {
     pub modes: &'a mut LudifexModes,
 }
 
-const HELP_TEXT: &str = "commands: help | mark [name] | teleport <id|name> | array add|list|remove|teleport | airdrop <x> <z> | building add|list|remove | sniper reveal [deg] | mode [arpg|moba|rts|god|assets|build|lock on|off|default <m>|disable <m>|enable <m>|aux <melee|fps|build>|aux clear] | cursor auto|arrow|shoot|grab | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select character <id>... | select all | select clear | inspect | camera mode roam|fly | camera eye <h> | camera distance <d> | camera height <h> | camera pitch <deg> | camera invert_y on|off | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
+const HELP_TEXT: &str = "commands: help | mark [name] | teleport <id|name> | array add|list|remove|teleport | airdrop <x> <z> | building add|list|remove | sniper reveal [deg] | mode [embodied|observer|command|god|assets|build|lock on|off|default <m>|disable <m>|enable <m>|aux <melee|aim|build>|aux clear] | cursor auto|arrow|shoot|grab | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select character <id>... | select all | select clear | inspect | camera mode roam|fly | camera eye <h> | camera distance <d> | camera height <h> | camera pitch <deg> | camera invert_y on|off | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
 
 /// Executes one command line, logs the echo and reply to the console and
 /// returns the reply. Empty lines do nothing.
@@ -342,7 +342,7 @@ fn command_mode(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
         }
         "disable" => {
             let Some(mode) = args.get(1).and_then(|name| MainMode::parse(name)) else {
-                return "usage: mode disable arpg|moba|god|assets".to_string();
+                return "usage: mode disable embodied|observer|god|assets".to_string();
             };
             match ctx.modes.disable(mode) {
                 Ok(()) => {
@@ -354,7 +354,7 @@ fn command_mode(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
         }
         "enable" => {
             let Some(mode) = args.get(1).and_then(|name| MainMode::parse(name)) else {
-                return "usage: mode enable arpg|moba|god|assets".to_string();
+                return "usage: mode enable embodied|observer|god|assets".to_string();
             };
             ctx.modes.enable(mode);
             format!("mode `{}` enabled", mode.id())
@@ -374,7 +374,7 @@ fn command_mode(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
                 return "aux modes cleared".to_string();
             }
             let Some(aux) = AuxMode::parse(name) else {
-                return "usage: mode aux melee|fps|build|clear".to_string();
+                return "usage: mode aux melee|aim|build|clear".to_string();
             };
             match ctx.modes.toggle_aux(aux) {
                 Ok(loaded) => {
@@ -391,8 +391,8 @@ fn command_mode(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
         "lock" => {
             let Some(value) = args.get(1).copied() else {
                 return format!(
-                    "moba viewport lock = {} (usage: mode lock on|off)",
-                    if ctx.modes.moba_lock { "on" } else { "off" }
+                    "observer viewport lock = {} (usage: mode lock on|off)",
+                    if ctx.modes.observer_lock { "on" } else { "off" }
                 );
             };
             let locked = match value {
@@ -400,56 +400,56 @@ fn command_mode(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
                 "off" => false,
                 _ => return "usage: mode lock on|off".to_string(),
             };
-            if ctx.modes.main != MainMode::Moba {
+            if ctx.modes.main != MainMode::Observer {
                 return format!(
-                    "mode lock applies to MOBA (current mode = {})",
+                    "mode lock applies to Observer (current mode = {})",
                     ctx.modes.main.id()
                 );
             }
-            let changed = ctx.modes.set_moba_lock(locked);
+            let changed = ctx.modes.set_observer_lock(locked);
             apply_preset_now(ctx);
             if changed {
                 format!(
-                    "moba viewport lock = {} ({})",
+                    "observer viewport lock = {} ({})",
                     if locked { "on" } else { "off" },
                     if locked {
-                        "camera follows hero, selection locked"
+                        "Embodied-style follower camera, selection locked"
                     } else {
-                        "camera pans freely, selection free (RTS controls)"
+                        "Command: free pan, selection free"
                     }
                 )
             } else {
                 format!(
-                    "moba viewport lock = {} (unchanged)",
+                    "observer viewport lock = {} (unchanged)",
                     if locked { "on" } else { "off" }
                 )
             }
         }
-        "rts" => {
-            if let Err(error) = ctx.modes.set_main(MainMode::Moba) {
+        "command" | "rts" | "指挥" => {
+            if let Err(error) = ctx.modes.set_main(MainMode::Observer) {
                 return error;
             }
-            ctx.modes.set_moba_lock(false);
+            ctx.modes.set_observer_lock(false);
             apply_preset_now(ctx);
-            "mode = moba (viewport unlocked = RTS controls: free pan, multi-select)".to_string()
+            "mode = observer (Command: viewport unlocked, free pan, multi-select)".to_string()
         }
         "build" => {
-            if ctx.modes.main != MainMode::Moba
-                && let Err(error) = ctx.modes.set_main(MainMode::Moba)
+            if ctx.modes.main != MainMode::Observer
+                && let Err(error) = ctx.modes.set_main(MainMode::Observer)
             {
                 return error;
             }
             match ctx.modes.set_aux(AuxMode::Build, true) {
                 Ok(()) => {
                     apply_preset_now(ctx);
-                    "mode = moba + aux build (build is a MOBA auxiliary mode; `mode aux build` unloads it)".to_string()
+                    "mode = observer + aux build (build is Observer auxiliary mode; `mode aux build` unloads it)".to_string()
                 }
                 Err(error) => error,
             }
         }
         name => {
             let Some(mode) = MainMode::parse(name) else {
-                return "usage: mode arpg|moba|rts|god|assets|build | mode lock on|off | mode default <mode> | mode disable|enable <mode> | mode aux <melee|fps|build|clear>".to_string();
+                return "usage: mode embodied|observer|command|god|assets|build | mode lock on|off | mode default <mode> | mode disable|enable <mode> | mode aux <melee|aim|build|clear>".to_string();
             };
             match ctx.modes.set_main(mode) {
                 Ok(()) => {
@@ -474,7 +474,7 @@ fn command_select(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
                 let protagonist = ctx.characters.protagonist().unwrap_or(0);
                 ctx.console.selected_characters = vec![protagonist];
                 return format!(
-                    "mode {} locks selection to protagonist {protagonist} (switch to `mode rts` for multi-select)",
+                    "mode {} locks selection to protagonist {protagonist} (switch to `mode command` for multi-select)",
                     ctx.modes.main.id()
                 );
             }
@@ -486,7 +486,7 @@ fn command_select(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
                 let protagonist = ctx.characters.protagonist().unwrap_or(0);
                 ctx.console.selected_characters = vec![protagonist];
                 return format!(
-                    "mode {} locks selection to protagonist {protagonist} (switch to `mode rts` for multi-select)",
+                    "mode {} locks selection to protagonist {protagonist} (switch to `mode command` for multi-select)",
                     ctx.modes.main.id()
                 );
             }
@@ -500,7 +500,7 @@ fn command_select(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
                 let protagonist = ctx.characters.protagonist().unwrap_or(0);
                 ctx.console.selected_characters = vec![protagonist];
                 return format!(
-                    "mode {} locks selection to protagonist {protagonist}; switch with `mode rts` to multi-select",
+                    "mode {} locks selection to protagonist {protagonist}; switch with `mode command` to multi-select",
                     ctx.modes.main.id()
                 );
             }
@@ -739,7 +739,10 @@ fn command_camera(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
             let radians =
                 (value.to_radians()).clamp(crate::MIN_TOPDOWN_PITCH, crate::MAX_TOPDOWN_PITCH);
             ctx.camera.topdown_pitch = radians;
-            format!("camera topdown pitch = {:.1} deg below horizon", radians.to_degrees())
+            format!(
+                "camera topdown pitch = {:.1} deg below horizon",
+                radians.to_degrees()
+            )
         }
         _ => format!(
             "camera rig {:?} mode {:?} control {:?} eye {:?} distance {} topdown height {} pitch {:.1} deg focus ({:.1}, {:.1}) follow {} selection_locked {}",

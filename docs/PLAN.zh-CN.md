@@ -26,8 +26,8 @@
 
 玩法事件流平台：输入、角色事件与环境事件作为带 tick 的 keyed 事件流过算子、窗口与定时器；世界变更仍走命令总线（ADR-0039）。代码：新的流运行时模块（待定），由 `ludifex-bevy` 固定 tick 链驱动。
 
-- [ ] 核心运行时：类型化事件、每 tick 批处理、keyed state、tick 窗口（滚动/滑动/计数）、定时器、算子管线（map/filter/有状态/窗口/join），确定性 tick 作事件时间（ADR-0039）。
-- [ ] 输入源归一化：原始设备事件 -> 模式/语境感知的语义动作指令事件，替换 `read_keyboard_mouse`、UI、建造、选择与控制台里散落的按键读取（ADR-0039）。
+- [x] 核心运行时（第一切片）：类型化 keyed 事件、每 tick inbox、keyed state、滚动/滑动/计数窗口、定时器、算子管线、同 tick 下游流转与下一 tick 反馈（`ludifex-bevy/src/stream.rs`）（ADR-0039）。
+- [x] 输入源归一化（第一切片）：原始键鼠事件 -> 模式感知的语义动作事件 -> `PlayerInput` 投影，替换 `read_keyboard_mouse`；模式标识符改名（`MainMode::{Embodied, Observer}`、`ControlMode::{Embodied, Command}`、`AuxMode::Aim`）（ADR-0039、ADR-0038）。
 - [ ] 汇与状态归属：sink 通过命令信封改世界；玩法状态归 keyed 流状态，ECS 只镜像做呈现/物理（ADR-0039）。
 - [ ] 试点迁移：格斗/动作系统（ADR-0032）作为算子/窗口的第一个垂直切片，之后是法术与元素（ADR-0036、ADR-0038）（ADR-0039）。
 - [ ] 扩展注册：模块/内容包注册算子与流；跨进程逻辑扩展经命令信封/流帧桥接（ADR-0039）。

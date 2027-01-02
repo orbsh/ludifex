@@ -244,7 +244,7 @@ fn sculpt_command_from_console_edits_heightfield_and_journals() {
 }
 
 #[test]
-fn arpg_locks_selection_and_moba_lock_frees_it() {
+fn embodied_locks_selection_and_observer_lock_frees_it() {
     let characters = rules_characters();
     let mut world = World::new();
     let mut camera = LudifexCamera::default();
@@ -268,17 +268,20 @@ fn arpg_locks_selection_and_moba_lock_frees_it() {
             execute_console_line(&mut ctx, $line)
         }};
     }
-    assert_eq!(camera.control, ControlMode::Rpg);
+    assert_eq!(camera.control, ControlMode::Embodied);
     assert!(camera.selection_locked);
     let reply = run!("select character 1 2");
-    assert!(reply.contains("locks selection to protagonist 0"), "{reply}");
+    assert!(
+        reply.contains("locks selection to protagonist 0"),
+        "{reply}"
+    );
     assert_eq!(console.selected_characters, vec![0]);
     let reply = run!("inspect");
     assert!(reply.contains("protagonist 0 (Hero)"), "{reply}");
 
-    // MOBA defaults to the locked viewport; `mode lock off` frees it (RTS controls).
-    let reply = run!("mode moba");
-    assert!(reply.contains("mode = moba"), "{reply}");
+    // Observer defaults to the locked viewport; `mode lock off` frees it (Command controls).
+    let reply = run!("mode observer");
+    assert!(reply.contains("mode = observer"), "{reply}");
     assert_eq!(camera.rig, CameraRig::TopDown);
     assert!(camera.topdown_follow && camera.selection_locked);
     let reply = run!("mode lock off");
@@ -305,8 +308,8 @@ fn arpg_locks_selection_and_moba_lock_frees_it() {
     assert_eq!(console.selected_characters, vec![0]);
     assert_eq!(camera.rig, CameraRig::TopDown);
 
-    let reply = run!("mode arpg");
-    assert!(reply.contains("mode = arpg"), "{reply}");
+    let reply = run!("mode embodied");
+    assert!(reply.contains("mode = embodied"), "{reply}");
     assert!(camera.selection_locked);
     assert_eq!(camera.rig, CameraRig::ThirdPerson);
     assert_eq!(console.selected_characters, vec![0]);
@@ -383,8 +386,8 @@ fn flight_rules_follow_selection_and_mode() {
     assert_eq!(camera.mode, CameraMode::Fly);
     assert!(set_flight_mode(&mut camera, &characters, &console, CameraMode::Roam).is_ok());
 
-    // RTS with free selection: ground-only Mira cannot fly.
-    camera.control = ControlMode::Rts;
+    // Command with free selection: ground-only Mira cannot fly.
+    camera.control = ControlMode::Command;
     camera.selection_locked = false;
     console.selected_characters = vec![1];
     let refused = set_flight_mode(&mut camera, &characters, &console, CameraMode::Fly)
@@ -428,13 +431,13 @@ fn console_mode_build_aux_and_assets_rules() {
     }
     assert!(run!("select character 2 1").contains("locks selection"));
 
-    // MOBA unlocked via `mode rts` alias: free selection and camera.
-    let reply = run!("mode rts");
-    assert!(reply.contains("mode = moba"), "{reply}");
-    assert_eq!(modes.main, MainMode::Moba);
-    assert!(!modes.moba_lock);
+    // Observer unlocked via `mode command` alias: free selection and camera.
+    let reply = run!("mode command");
+    assert!(reply.contains("mode = observer"), "{reply}");
+    assert_eq!(modes.main, MainMode::Observer);
+    assert!(!modes.observer_lock);
     assert!(!camera.selection_locked && !camera.topdown_follow);
-    assert_eq!(camera.control, ControlMode::Rts);
+    assert_eq!(camera.control, ControlMode::Command);
     assert!(run!("select character 1").contains("selected characters"));
     let reply = run!("camera flight fly");
     assert!(reply.contains("cannot fly"), "{reply}");
@@ -443,23 +446,23 @@ fn console_mode_build_aux_and_assets_rules() {
     assert!(run!("camera flight fly").contains("camera mode = fly"));
     assert_eq!(camera.mode, CameraMode::Fly);
 
-    // ARPG: third-person rig; the ranged auxiliary pulls the camera forward.
-    let reply = run!("mode arpg");
-    assert!(reply.contains("mode = arpg"), "{reply}");
+    // Embodied: third-person rig; the ranged auxiliary pulls the camera forward.
+    let reply = run!("mode embodied");
+    assert!(reply.contains("mode = embodied"), "{reply}");
     assert_eq!(camera.rig, CameraRig::ThirdPerson);
     assert!(camera.selection_locked);
-    let reply = run!("mode aux fps");
+    let reply = run!("mode aux aim");
     assert!(reply.contains("loaded"), "{reply}");
     assert_eq!(camera.rig, CameraRig::FirstPerson);
     assert_eq!(modes.camera_rig(), CameraRig::FirstPerson);
-    let reply = run!("mode aux fps");
+    let reply = run!("mode aux aim");
     assert!(reply.contains("unloaded"), "{reply}");
     assert_eq!(camera.rig, CameraRig::ThirdPerson);
 
-    // Build is the MOBA auxiliary mode; `mode build` is shorthand.
+    // Build is the Observer auxiliary mode; `mode build` is shorthand.
     let reply = run!("mode build");
-    assert!(reply.contains("mode = moba + aux build"), "{reply}");
-    assert_eq!(modes.main, MainMode::Moba);
+    assert!(reply.contains("mode = observer + aux build"), "{reply}");
+    assert_eq!(modes.main, MainMode::Observer);
     assert!(modes.has_aux(ludifex_bevy::AuxMode::Build));
     assert_eq!(camera.rig, CameraRig::TopDown);
     let reply = run!("mode aux build");
@@ -468,21 +471,21 @@ fn console_mode_build_aux_and_assets_rules() {
     assert!(reply.contains("no auxiliary mode"), "{reply}");
 
     run!("mode lock off");
-    assert!(!modes.moba_lock);
+    assert!(!modes.observer_lock);
     run!("mode lock on");
-    assert!(modes.moba_lock);
+    assert!(modes.observer_lock);
 
     run!("mode default arpg");
     let reply = run!("mode disable arpg");
     assert!(reply.contains("default mode"), "{reply}");
-    run!("mode disable moba");
-    let reply = run!("mode moba");
+    run!("mode disable observer");
+    let reply = run!("mode observer");
     assert!(reply.contains("disabled"), "{reply}");
-    run!("mode enable moba");
-    let reply = run!("mode moba");
-    assert!(reply.contains("mode = moba"), "{reply}");
+    run!("mode enable observer");
+    let reply = run!("mode observer");
+    assert!(reply.contains("mode = observer"), "{reply}");
 
-    run!("mode arpg");
+    run!("mode embodied");
     let reply = run!("mode assets");
     assert!(reply.contains("only available in god mode"), "{reply}");
     run!("mode god");
@@ -497,7 +500,7 @@ fn wheel_zoom_only_moves_the_topdown_height() {
     let mut camera = LudifexCamera::default();
     assert_eq!(camera.rig, CameraRig::ThirdPerson);
     let initial = camera.view_distance;
-    // The wheel is the leg action input; ARPG does not zoom with it.
+    // The wheel is the leg action input; Embodied does not zoom with it.
     assert!(!apply_zoom(&mut camera, 1.0));
     assert_eq!(camera.view_distance, initial);
     camera.rig = CameraRig::FirstPerson;

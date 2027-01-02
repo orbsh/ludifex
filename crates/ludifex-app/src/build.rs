@@ -543,7 +543,7 @@ fn spawn_build_visuals(
 }
 
 fn sync_main_mode_with_build(modes: Res<LudifexModes>, mut state: ResMut<BuildState>) {
-    // Build is an auxiliary mode of MOBA; the locked top-down viewport bounds
+    // Build is an auxiliary mode of Observer; the locked top-down viewport bounds
     // the buildable area.
     if modes.build_active() {
         if state.mode == BuildMode::Idle {
@@ -571,7 +571,7 @@ fn build_hotkeys(
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if keys.just_pressed(KeyCode::KeyB) {
-        if modes.main != MainMode::Moba {
+        if modes.main != MainMode::Observer {
             return;
         }
         let build_loaded = modes.has_aux(AuxMode::Build);

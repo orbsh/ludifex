@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 pub mod action;
 pub mod console;
 pub mod modes;
+pub mod stream;
 pub use action::{ActionState, ClashOutcome, LegContact, LudifexAction, resolve_leg_clash};
 pub use console::{
     ConsoleContext, HelpTab, LudifexConsole, LudifexInputCapture, LudifexPointerMode,
@@ -468,12 +469,12 @@ pub enum CameraMode {
 
 /// Configurable camera behaviour; roaming clamps the eye height above the
 /// heightfield surface, flying moves freely in 3D.
-/// Who the player controls/selects: RPG fixes one protagonist, RTS can select
-/// any number of any characters.
+/// Who the player controls/selects: Embodied fixes one protagonist; Command
+/// (指挥, the unlocked Observer state) can select any number of any characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlMode {
-    Rpg,
-    Rts,
+    Embodied,
+    Command,
     /// Editor/observer mode: every lock and flight/ground state is toggleable.
     God,
 }
@@ -481,8 +482,10 @@ pub enum ControlMode {
 impl ControlMode {
     pub fn parse(text: &str) -> Option<Self> {
         match text.to_ascii_lowercase().as_str() {
-            "rpg" | "adventure" | "single" => Some(ControlMode::Rpg),
-            "rts" | "strategy" | "multi" => Some(ControlMode::Rts),
+            "embodied" | "代入" | "rpg" | "arpg" | "adventure" | "single" => {
+                Some(ControlMode::Embodied)
+            }
+            "command" | "指挥" | "rts" | "strategy" | "multi" => Some(ControlMode::Command),
             "god" | "edit" | "free" | "godmode" => Some(ControlMode::God),
             _ => None,
         }
@@ -888,7 +891,7 @@ impl LudifexObstacles {
 ///   protagonist's view direction.
 /// - `TopDown`: isometric-style top-down view pitched 45° by default; camera
 ///   height and pitch angle are adjustable, and the focus is either locked to
-///   the protagonist (MOBA) or freely pannable (RTS).
+///   the protagonist (Observer) or freely pannable (Command).
 /// - `Free`: editor observer camera (God/Assets); follows the logical focus
 ///   with right-drag look and right-drag/left-drag cursor actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -909,17 +912,17 @@ pub struct LudifexCamera {
     pub mode: CameraMode,
     pub control: ControlMode,
     pub eye_height: f32,
-    /// Third-person distance behind the head (RPG) / free follow distance.
+    /// Third-person distance behind the head (Embodied) / free follow distance.
     pub view_distance: f32,
     /// Top-down camera height above the focus point (metres).
     pub topdown_height: f32,
     /// Top-down pitch angle below the horizon in radians (default 45°).
     pub topdown_pitch: f32,
-    /// RTS pan focus (x, z); ignored while `topdown_follow` is on (MOBA).
+    /// Command pan focus (x, z); ignored while `topdown_follow` is on (Observer).
     pub topdown_focus: [f32; 2],
-    /// Top-down focus is locked to the protagonist (MOBA).
+    /// Top-down focus is locked to the protagonist (Observer).
     pub topdown_follow: bool,
-    /// Selection is fixed to the protagonist (all modes except RTS).
+    /// Selection is fixed to the protagonist (all modes except Command).
     pub selection_locked: bool,
     /// Y-axis inversion (flight/cannon style): mouse down looks down.
     /// Off (default) is the natural look: mouse up looks up.
@@ -931,7 +934,7 @@ impl Default for LudifexCamera {
         Self {
             rig: CameraRig::ThirdPerson,
             mode: CameraMode::Roam,
-            control: ControlMode::Rpg,
+            control: ControlMode::Embodied,
             eye_height: 1.7,
             view_distance: 4.5,
             topdown_height: 24.0,
@@ -956,7 +959,7 @@ const TOPDOWN_ZOOM_STEP: f32 = 2.0;
 
 /// Wheel zoom: positive scroll zooms in. Only the top-down rig binds the
 /// wheel to camera height; the wheel is the leg action input (ADR-0032), so
-/// the ARPG/first-person/free rigs do not zoom with it. Returns whether the
+/// the Embodied/first-person/free rigs do not zoom with it. Returns whether the
 /// value changed.
 pub fn apply_zoom(camera: &mut LudifexCamera, scroll: f32) -> bool {
     if !scroll.is_finite() || scroll == 0.0 {
@@ -976,7 +979,7 @@ pub fn apply_zoom(camera: &mut LudifexCamera, scroll: f32) -> bool {
     }
 }
 
-/// Click-to-move order for the protagonist (RTS/MOBA left click on the
+/// Click-to-move order for the protagonist (Command/Observer left click on the
 /// ground or on a target). Consumed and cleared by `drive_player` on arrival.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct ClickMoveTarget(pub Option<[f32; 2]>);
@@ -988,12 +991,12 @@ pub fn set_flight_mode(
     target: CameraMode,
 ) -> Result<(), String> {
     if camera.control != ControlMode::God && target == CameraMode::Fly {
-        let selected: Vec<u32> = if console.selected_characters.is_empty() && camera.selection_locked
-        {
-            characters.protagonist().into_iter().collect()
-        } else {
-            console.selected_characters.clone()
-        };
+        let selected: Vec<u32> =
+            if console.selected_characters.is_empty() && camera.selection_locked {
+                characters.protagonist().into_iter().collect()
+            } else {
+                console.selected_characters.clone()
+            };
         if selected.is_empty() {
             return Err("no character selected; cannot toggle flight".to_string());
         }
@@ -1232,6 +1235,8 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<LudifexInputCapture>()
             .init_resource::<LudifexPointerMode>()
             .init_resource::<LudifexModes>()
+            .init_resource::<stream::RawInputQueue>()
+            .init_resource::<stream::LudifexStream>()
             .init_resource::<HeightMapAssets>()
             .insert_resource(WorldTerrain(self.terrain))
             .init_resource::<ChunkStreamAssets>()
@@ -1243,13 +1248,19 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
                 tolerance: self.tolerance,
             })
             .add_systems(FixedUpdate, tick_logic.in_set(LudifexSet::Emit))
+            .add_systems(
+                FixedUpdate,
+                stream::stream_tick
+                    .after(LudifexSet::Emit)
+                    .before(LudifexSet::Apply),
+            )
             .add_systems(FixedUpdate, apply_commands.in_set(LudifexSet::Apply))
             .add_systems(FixedUpdate, publish_snapshot.in_set(LudifexSet::Publish))
             .add_systems(
                 Update,
                 (
                     apply_mode_preset,
-                    read_keyboard_mouse,
+                    stream::collect_raw_input_events,
                     read_mouse_wheel,
                     drive_topdown_camera,
                     select_sculpt_mode,
@@ -1632,133 +1643,8 @@ fn read_mouse_wheel(
     apply_zoom(&mut camera, scroll);
 }
 
-/// Reads keyboard movement and mouse look into [`PlayerInput`]. In the
-/// unlocked viewport the cursor is visible, so look only accumulates while
-/// the right button is held; the locked viewport uses direct mouse look.
-#[allow(clippy::too_many_arguments)]
-fn read_keyboard_mouse(
-    keys: Option<Res<ButtonInput<KeyCode>>>,
-    mut motion: MessageReader<MouseMotion>,
-    map: Res<LudifexInputMap>,
-    capture: Option<Res<LudifexInputCapture>>,
-    camera: Option<Res<LudifexCamera>>,
-    buttons: Option<Res<ButtonInput<MouseButton>>>,
-    mut input: ResMut<PlayerInput>,
-) {
-    let motions: Vec<MouseMotion> = motion.read().copied().collect();
-    if capture.is_some_and(|capture| capture.0) {
-        input.move_axis = [0.0; 3];
-        input.look_delta = [0.0; 2];
-        input.jump_pressed = false;
-        input.jump_held = false;
-        input.crouch_pressed = false;
-        input.crouch_held = false;
-        input.forward_pressed = false;
-        input.left_pressed = false;
-        input.right_pressed = false;
-        input.attack_pressed = false;
-        return;
-    }
-    if keys.is_none() && motions.is_empty() {
-        // Headless tests and direct callers drive `PlayerInput` themselves.
-        return;
-    }
-    let mut axis = [0.0f32; 3];
-    let mut jump_pressed = false;
-    let mut jump_held = false;
-    let mut crouch_pressed = false;
-    let mut crouch_held = false;
-    let mut forward_pressed = false;
-    let mut left_pressed = false;
-    let mut right_pressed = false;
-    let mut attack_pressed = false;
-    if let Some(keys) = keys {
-        if keys.pressed(map.forward) {
-            axis[2] += 1.0;
-        }
-        if keys.pressed(map.back) {
-            axis[2] -= 1.0;
-        }
-        if keys.pressed(map.right) {
-            axis[0] += 1.0;
-        }
-        if keys.pressed(map.left) {
-            axis[0] -= 1.0;
-        }
-        if keys.pressed(map.up) {
-            axis[1] += 1.0;
-        }
-        if keys.pressed(map.down) {
-            axis[1] -= 1.0;
-        }
-        jump_pressed = keys.just_pressed(map.up);
-        jump_held = keys.pressed(map.up);
-        crouch_pressed =
-            keys.just_pressed(KeyCode::ShiftLeft) || keys.just_pressed(KeyCode::ShiftRight);
-        crouch_held = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-        forward_pressed = keys.just_pressed(map.forward);
-        left_pressed = keys.just_pressed(map.left);
-        right_pressed = keys.just_pressed(map.right);
-        attack_pressed = keys.just_pressed(map.attack);
-    }
-    let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
-    if length > 1.0 {
-        for value in &mut axis {
-            *value /= length;
-        }
-    }
-    let rig = camera.as_ref().map(|camera| camera.rig);
-    let rts_control = camera
-        .as_ref()
-        .is_some_and(|camera| camera.control == ControlMode::Rts);
-    if rts_control {
-        // RTS/MOBA: WASD pans the top-down camera (or is unused), never the
-        // protagonist — the hero walks only on click orders.
-        axis = [0.0; 3];
-        jump_pressed = false;
-        jump_held = false;
-        crouch_pressed = false;
-        crouch_held = false;
-        forward_pressed = false;
-        left_pressed = false;
-        right_pressed = false;
-        attack_pressed = false;
-    }
-    // Camera look: first/third person use direct mouse look; the free editor
-    // camera looks while the right button is held; the top-down rig never
-    // looks (right-drag adjusts its pitch in `drive_topdown_camera`).
-    let rotate = match rig {
-        Some(CameraRig::FirstPerson) | Some(CameraRig::ThirdPerson) | None => true,
-        Some(CameraRig::TopDown) => false,
-        Some(CameraRig::Free) => buttons
-            .as_ref()
-            .is_some_and(|buttons| buttons.pressed(MouseButton::Right)),
-    };
-    let invert_y = camera.as_ref().is_some_and(|camera| camera.invert_y);
-    let mut look = [0.0f32; 2];
-    if rotate {
-        for motion in motions {
-            // Winit mouse deltas are +right / +down. Turning right and looking
-            // up both decrease/increase yaw and pitch with opposite signs.
-            look[0] -= motion.delta.x * map.sensitivity;
-            let pitch = motion.delta.y * map.sensitivity;
-            look[1] += if invert_y { pitch } else { -pitch };
-        }
-    }
-    input.move_axis = axis;
-    input.look_delta = look;
-    input.jump_pressed = jump_pressed;
-    input.jump_held = jump_held;
-    input.crouch_pressed = crouch_pressed;
-    input.crouch_held = crouch_held;
-    input.forward_pressed = forward_pressed;
-    input.left_pressed = left_pressed;
-    input.right_pressed = right_pressed;
-    input.attack_pressed = attack_pressed;
-}
-
-/// Top-down camera controls (RTS/MOBA): wheel height is handled by
-/// `read_mouse_wheel`/`apply_zoom`; WASD pans the RTS focus and right-drag
+/// Top-down camera controls (Command/Observer): wheel height is handled by
+/// `read_mouse_wheel`/`apply_zoom`; WASD pans the Command focus and right-drag
 /// adjusts the pitch angle in both top-down modes.
 fn drive_topdown_camera(
     keys: Option<Res<ButtonInput<KeyCode>>>,
@@ -1808,8 +1694,8 @@ fn drive_topdown_camera(
         for motion in motions {
             delta += motion.delta.y;
         }
-        camera.topdown_pitch =
-            (camera.topdown_pitch + delta * sensitivity).clamp(MIN_TOPDOWN_PITCH, MAX_TOPDOWN_PITCH);
+        camera.topdown_pitch = (camera.topdown_pitch + delta * sensitivity)
+            .clamp(MIN_TOPDOWN_PITCH, MAX_TOPDOWN_PITCH);
     }
 }
 
@@ -1826,9 +1712,9 @@ fn apply_voxel_picking(
     if capture.is_some_and(|capture| capture.0) {
         return;
     }
-    // RTS/MOBA and the editor cursor modes reserve the primary mouse button
+    // Command/Observer and the editor cursor modes reserve the primary mouse button
     // for selection, click-to-move or UI; voxel tools stay off there.
-    if camera.is_some_and(|camera| camera.control != ControlMode::Rpg) {
+    if camera.is_some_and(|camera| camera.control != ControlMode::Embodied) {
         return;
     }
     let Some(buttons) = buttons else {
@@ -1911,7 +1797,7 @@ fn drive_player(
         .map_or(input.delta_seconds, |time| time.delta_secs())
         .max(0.0);
     for (mut transform, mut player) in &mut players {
-        if camera.control != ControlMode::Rts {
+        if camera.control != ControlMode::Command {
             player.yaw += input.look_delta[0];
             player.pitch = (player.pitch + input.look_delta[1]).clamp(-MAX_PITCH, MAX_PITCH);
         }
@@ -2132,12 +2018,12 @@ fn drive_player(
                 raw
             };
             // Click-to-move: walk toward the ordered point, facing it. The
-            // order survives a MOBA -> ARPG mode switch so the character keeps
-            // walking; in ARPG direct movement/combat input (WASD, jump,
+            // order survives a Observer -> Embodied mode switch so the character keeps
+            // walking; in Embodied direct movement/combat input (WASD, jump,
             // attack) cancels it, and a new order replaces it anywhere. Mouse
             // look does NOT cancel (it only pitches the view): switching modes
             // changes the cursor grab, which can emit a synthetic motion delta.
-            if camera.control != ControlMode::Rts
+            if camera.control != ControlMode::Command
                 && click_move.as_deref().is_some_and(|order| order.0.is_some())
                 && (input.move_axis.iter().any(|axis| axis.abs() > 1e-3)
                     || input.jump_pressed
@@ -2171,28 +2057,31 @@ fn drive_player(
                 dir * player.speed
             } else {
                 match locomotion.action {
-                MoveAction::Dash => forward * player.speed * DASH_MULT,
-                MoveAction::SideStep => right * locomotion.side_sign * player.speed * SIDE_MULT,
-                MoveAction::Slide => {
-                    let ratio = (locomotion.slide_timer / SLIDE_TIME).clamp(0.0, 1.0);
-                    locomotion.slide_direction * player.speed * SLIDE_MULT * (0.35 + 0.65 * ratio)
-                }
-                MoveAction::Run => move_dir * player.speed * RUN_MULT,
-                MoveAction::Crouch => move_dir * player.speed * CROUCH_MULT,
-                MoveAction::Crawl => move_dir * player.speed * CRAWL_MULT,
-                MoveAction::Air => {
-                    let mut velocity = locomotion.horizontal_velocity;
-                    if move_dir.length_squared() > 1e-6 {
-                        velocity += move_dir * player.speed * AIR_CONTROL * dt;
-                        let limit = player.speed * RUN_MULT * 1.15;
-                        if velocity.length() > limit {
-                            velocity = velocity.normalize() * limit;
-                        }
+                    MoveAction::Dash => forward * player.speed * DASH_MULT,
+                    MoveAction::SideStep => right * locomotion.side_sign * player.speed * SIDE_MULT,
+                    MoveAction::Slide => {
+                        let ratio = (locomotion.slide_timer / SLIDE_TIME).clamp(0.0, 1.0);
+                        locomotion.slide_direction
+                            * player.speed
+                            * SLIDE_MULT
+                            * (0.35 + 0.65 * ratio)
                     }
-                    velocity
-                }
-                MoveAction::Climb => move_dir * player.speed * 0.15,
-                MoveAction::Walk => move_dir * player.speed,
+                    MoveAction::Run => move_dir * player.speed * RUN_MULT,
+                    MoveAction::Crouch => move_dir * player.speed * CROUCH_MULT,
+                    MoveAction::Crawl => move_dir * player.speed * CRAWL_MULT,
+                    MoveAction::Air => {
+                        let mut velocity = locomotion.horizontal_velocity;
+                        if move_dir.length_squared() > 1e-6 {
+                            velocity += move_dir * player.speed * AIR_CONTROL * dt;
+                            let limit = player.speed * RUN_MULT * 1.15;
+                            if velocity.length() > limit {
+                                velocity = velocity.normalize() * limit;
+                            }
+                        }
+                        velocity
+                    }
+                    MoveAction::Climb => move_dir * player.speed * 0.15,
+                    MoveAction::Walk => move_dir * player.speed,
                 }
             };
             if !horizontal_velocity.is_finite() {
@@ -2379,13 +2268,12 @@ fn apply_sculpt_picking(
     let Some(buttons) = buttons else {
         return;
     };
-    // In RTS/MOBA (and the top-down rig) the mouse drives selection, panning
+    // In Command/Observer (and the top-down rig) the mouse drives selection, panning
     // and click orders; terrain picking brushes stay off (console `sculpt`
     // still edits terrain). Direct-control modes keep LMB/RMB brushes.
-    if camera
-        .as_ref()
-        .is_some_and(|camera| camera.control == ControlMode::Rts || camera.rig == CameraRig::TopDown)
-    {
+    if camera.as_ref().is_some_and(|camera| {
+        camera.control == ControlMode::Command || camera.rig == CameraRig::TopDown
+    }) {
         return;
     }
     let apply_tool = buttons.just_pressed(MouseButton::Left);

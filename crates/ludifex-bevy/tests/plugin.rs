@@ -1174,6 +1174,14 @@ fn keyboard_and_mouse_drive_the_player() {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyW);
+    // Update collects raw input; the fixed-tick stream normalizes it into the
+    // semantic action events and projects them into `PlayerInput`.
+    app.update();
+    app.world_mut().run_schedule(FixedUpdate);
+    assert_eq!(
+        app.world().resource::<PlayerInput>().move_axis,
+        [0.0, 0.0, 1.0]
+    );
     app.world_mut().resource_mut::<PlayerInput>().delta_seconds = 1.0;
     app.update();
     let transform = app.world().get::<Transform>(player).unwrap();
@@ -1187,15 +1195,17 @@ fn keyboard_and_mouse_drive_the_player() {
         delta: Vec2::new(50.0, 0.0),
     });
     app.update();
+    app.world_mut().run_schedule(FixedUpdate);
+    assert_eq!(
+        app.world().resource::<PlayerInput>().look_delta,
+        [-0.1, 0.0]
+    );
+    app.update();
     let player = app.world().get::<LudifexPlayer>(player).unwrap();
     assert!(
         (player.yaw + 0.1).abs() < 1e-4,
         "mouse right turns right (decreases yaw), got yaw {}",
         player.yaw
-    );
-    assert_eq!(
-        app.world().resource::<PlayerInput>().look_delta,
-        [-0.1, 0.0]
     );
 }
 
@@ -1208,6 +1218,7 @@ fn vertical_look_responds_and_invert_y_flips_the_sign() {
         delta: Vec2::new(0.0, 50.0),
     });
     app.update();
+    app.world_mut().run_schedule(FixedUpdate);
     assert!(
         (app.world().resource::<PlayerInput>().look_delta[1] + 0.1).abs() < 1e-4,
         "natural look: positive delta.y is mouse-down and lowers the view (-pitch), got {:?}",
@@ -1218,6 +1229,7 @@ fn vertical_look_responds_and_invert_y_flips_the_sign() {
         delta: Vec2::new(0.0, 50.0),
     });
     app.update();
+    app.world_mut().run_schedule(FixedUpdate);
     assert!(
         (app.world().resource::<PlayerInput>().look_delta[1] - 0.1).abs() < 1e-4,
         "invert_y flips the vertical look sign, got {:?}",
@@ -1528,6 +1540,7 @@ fn captured_input_zeroes_player_movement() {
     let mut app = App::new();
     app.add_plugins(LudifexPlugin::new(TestBackend));
     app.insert_resource(ludifex_bevy::LudifexInputCapture(true));
+    app.insert_resource(ButtonInput::<KeyCode>::default());
     let player = app
         .world_mut()
         .spawn((
@@ -1544,6 +1557,9 @@ fn captured_input_zeroes_player_movement() {
         input.move_axis = [0.0, 0.0, 1.0];
         input.delta_seconds = 1.0;
     }
+    // The fixed-tick stream projects the captured input as zero.
+    app.world_mut().run_schedule(FixedUpdate);
+    assert_eq!(app.world().resource::<PlayerInput>().move_axis, [0.0; 3]);
     app.update();
     let transform = app.world().get::<Transform>(player).unwrap();
     assert!(transform.translation.length() < 1e-6);
@@ -1554,11 +1570,11 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
     let (mut app, player) = movement_app();
     app.world_mut()
         .resource_mut::<ludifex_bevy::LudifexModes>()
-        .set_main(ludifex_bevy::MainMode::Moba)
+        .set_main(ludifex_bevy::MainMode::Observer)
         .unwrap();
     app.update();
     let camera = *app.world().resource::<LudifexCamera>();
-    assert_eq!(camera.control, ControlMode::Rts);
+    assert_eq!(camera.control, ControlMode::Command);
     assert_eq!(camera.rig, CameraRig::TopDown);
     app.world_mut()
         .resource_mut::<ludifex_bevy::ClickMoveTarget>()
@@ -1573,14 +1589,19 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
     // RTS control ignores WASD and walks toward the click target instead.
     assert!(position.x > 66.0, "{position:?}");
     assert!((position.z - 64.0).abs() < 0.05, "{position:?}");
-    assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_some());
+    assert!(
+        app.world()
+            .resource::<ludifex_bevy::ClickMoveTarget>()
+            .0
+            .is_some()
+    );
     // Switching back to ARPG keeps the order and the character keeps walking.
     app.world_mut()
         .resource_mut::<ludifex_bevy::ClickMoveTarget>()
         .0 = Some([74.0, 64.0]);
     app.world_mut()
         .resource_mut::<ludifex_bevy::LudifexModes>()
-        .set_main(ludifex_bevy::MainMode::Arpg)
+        .set_main(ludifex_bevy::MainMode::Embodied)
         .unwrap();
     {
         let mut input = app.world_mut().resource_mut::<PlayerInput>();
@@ -1593,10 +1614,15 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
     let after = player_pos(&app, player);
     assert_eq!(
         app.world().resource::<LudifexCamera>().control,
-        ControlMode::Rpg
+        ControlMode::Embodied
     );
     assert!(after.x > before.x + 0.5, "{before:?} -> {after:?}");
-    assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_some());
+    assert!(
+        app.world()
+            .resource::<ludifex_bevy::ClickMoveTarget>()
+            .0
+            .is_some()
+    );
     // Mouse look (or a synthetic motion delta from the cursor grab change)
     // does not cancel the order.
     {
@@ -1605,7 +1631,12 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
         input.delta_seconds = 0.1;
     }
     app.update();
-    assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_some());
+    assert!(
+        app.world()
+            .resource::<ludifex_bevy::ClickMoveTarget>()
+            .0
+            .is_some()
+    );
     // Manual movement input in ARPG cancels the order.
     {
         let mut input = app.world_mut().resource_mut::<PlayerInput>();
@@ -1614,7 +1645,12 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
         input.delta_seconds = 0.1;
     }
     app.update();
-    assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_none());
+    assert!(
+        app.world()
+            .resource::<ludifex_bevy::ClickMoveTarget>()
+            .0
+            .is_none()
+    );
     // Re-issue the order and let it finish.
     app.world_mut()
         .resource_mut::<ludifex_bevy::ClickMoveTarget>()
@@ -1629,7 +1665,12 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
     }
     let position = player_pos(&app, player);
     assert!((position.x - 74.0).abs() < 0.3, "{position:?}");
-    assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_none());
+    assert!(
+        app.world()
+            .resource::<ludifex_bevy::ClickMoveTarget>()
+            .0
+            .is_none()
+    );
 }
 
 fn movement_app() -> (App, Entity) {

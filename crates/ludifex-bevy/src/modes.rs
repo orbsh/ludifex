@@ -1,32 +1,31 @@
-//! Modal operation system: two play modes (ARPG / MOBA) plus editor modes,
-//! camera/control presets, configurable default, disableable modes and
-//! auxiliary modes.
+//! Modal operation system: two play modes (Embodied / Observer; 代入 / 旁观)
+//! plus editor modes, camera/control presets, configurable default,
+//! disableable modes and auxiliary modes.
 //!
-//! ARPG merges the old first-person and third-person play: the camera sits
-//! behind and above the head, and a ranged weapon (the `fps` auxiliary
-//! combat style) moves it forward toward a first-person framing. MOBA is the
-//! top-down mode; its viewport/selection lock is a manual toggle (`moba_lock`)
-//! so the unlocked state gives the old RTS free camera and multi-select.
+//! Embodied merges the old first-person and third-person play: the camera
+//! sits behind and above the head, and a ranged weapon (the `aim` auxiliary,
+//! 瞄准) moves it forward toward a first-person framing. Observer is the
+//! top-down mode; its viewport/selection lock is a manual toggle
+//! (`observer_lock`; unlocked = Command, 指挥) giving a free camera and
+//! multi-select.
 
 use bevy::prelude::*;
 
-use crate::{
-    CameraMode, CameraRig, ControlMode, LudifexCamera, LudifexCharacters, LudifexConsole,
-};
+use crate::{CameraMode, CameraRig, ControlMode, LudifexCamera, LudifexCharacters, LudifexConsole};
 
 /// A primary operation mode. Each main mode owns the camera rig, control
 /// scheme and selection preset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MainMode {
-    /// Action-RPG play mode: third-person camera behind and above the head
-    /// (ranged weapon pushes it forward to a first-person framing), single
-    /// protagonist.
-    Arpg,
-    /// Top-down play mode: camera locked to the protagonist and selection
-    /// locked while `moba_lock` is on; with the lock off the camera pans
-    /// freely and any character can be selected. The only main mode that
-    /// accepts the `Build` auxiliary mode.
-    Moba,
+    /// Embodied play mode (代入; internal alias Embodied): third-person camera
+    /// behind and above the head (ranged weapon pushes it forward to a
+    /// first-person framing), single protagonist.
+    Embodied,
+    /// Observer play mode (旁观; internal alias Observer): top-down; camera and
+    /// selection locked to the protagonist while `observer_lock` is on; with
+    /// the lock off it is the Command state (指挥, free pan, multi-select).
+    /// The only main mode that accepts the `Build` auxiliary mode.
+    Observer,
     /// God/editor mode: free cursor camera, no gameplay locks.
     God,
     /// Scene-wide asset management (property/library of the whole scene):
@@ -35,12 +34,17 @@ pub enum MainMode {
 }
 
 impl MainMode {
-    pub const ALL: [MainMode; 4] = [MainMode::Arpg, MainMode::Moba, MainMode::God, MainMode::Assets];
+    pub const ALL: [MainMode; 4] = [
+        MainMode::Embodied,
+        MainMode::Observer,
+        MainMode::God,
+        MainMode::Assets,
+    ];
 
     pub const fn id(self) -> &'static str {
         match self {
-            MainMode::Arpg => "arpg",
-            MainMode::Moba => "moba",
+            MainMode::Embodied => "embodied",
+            MainMode::Observer => "observer",
             MainMode::God => "god",
             MainMode::Assets => "assets",
         }
@@ -48,8 +52,8 @@ impl MainMode {
 
     pub const fn label(self) -> &'static str {
         match self {
-            MainMode::Arpg => "ARPG",
-            MainMode::Moba => "MOBA",
+            MainMode::Embodied => "EMBODIED",
+            MainMode::Observer => "OBSERVER",
             MainMode::God => "GOD",
             MainMode::Assets => "ASSETS",
         }
@@ -57,10 +61,9 @@ impl MainMode {
 
     pub fn parse(text: &str) -> Option<Self> {
         match text.to_ascii_lowercase().as_str() {
-            "arpg" | "rpg" | "fps" | "firstperson" | "shooter" | "adventure" | "single" => {
-                Some(MainMode::Arpg)
-            }
-            "moba" | "mob" => Some(MainMode::Moba),
+            "embodied" | "代入" | "arpg" | "rpg" | "fps" | "firstperson" | "shooter"
+            | "adventure" | "single" => Some(MainMode::Embodied),
+            "observer" | "旁观" | "moba" | "mob" => Some(MainMode::Observer),
             "god" | "editor" | "free" => Some(MainMode::God),
             "asset" | "assets" | "library" => Some(MainMode::Assets),
             _ => None,
@@ -70,26 +73,26 @@ impl MainMode {
     /// Auxiliary modes that may be loaded under this main mode.
     pub fn allowed_aux(self) -> &'static [AuxMode] {
         match self {
-            MainMode::Arpg => &[AuxMode::Melee, AuxMode::Fps],
-            MainMode::Moba => &[AuxMode::Build],
+            MainMode::Embodied => &[AuxMode::Melee, AuxMode::Aim],
+            MainMode::Observer => &[AuxMode::Build],
             MainMode::God | MainMode::Assets => &[],
         }
     }
 
     /// Camera rig, control scheme and selection preset owned by this mode.
-    /// MOBA's lock fields are filled from `LudifexModes::moba_lock`.
+    /// Observer's lock fields are filled from `LudifexModes::observer_lock`.
     pub fn preset(self) -> ModePreset {
         match self {
-            MainMode::Arpg => ModePreset {
-                control: ControlMode::Rpg,
+            MainMode::Embodied => ModePreset {
+                control: ControlMode::Embodied,
                 rig: CameraRig::ThirdPerson,
                 camera_mode: CameraMode::Roam,
                 view_distance: Some(4.5),
                 topdown_follow: true,
                 selection_locked: true,
             },
-            MainMode::Moba => ModePreset {
-                control: ControlMode::Rts,
+            MainMode::Observer => ModePreset {
+                control: ControlMode::Command,
                 rig: CameraRig::TopDown,
                 camera_mode: CameraMode::Roam,
                 view_distance: None,
@@ -116,23 +119,23 @@ impl MainMode {
     }
 }
 
-/// Auxiliary (sub-)mode loaded on top of a main mode: ARPG + Melee/FPS
-/// (ranged weapon style moves the camera forward), MOBA + Build (build mode
-/// is a sub-mode of MOBA, bounded by its top-down viewport).
+/// Auxiliary (sub-)mode loaded on top of a main mode: Embodied + Melee/Aim
+/// (the Aim state, 瞄准: a ranged weapon pulls the camera forward), Observer
+/// + Build (建造: build mode bounded by the top-down viewport).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AuxMode {
     Melee,
-    Fps,
+    Aim,
     Build,
 }
 
 impl AuxMode {
-    pub const ALL: [AuxMode; 3] = [AuxMode::Melee, AuxMode::Fps, AuxMode::Build];
+    pub const ALL: [AuxMode; 3] = [AuxMode::Melee, AuxMode::Aim, AuxMode::Build];
 
     pub const fn id(self) -> &'static str {
         match self {
             AuxMode::Melee => "melee",
-            AuxMode::Fps => "fps",
+            AuxMode::Aim => "aim",
             AuxMode::Build => "build",
         }
     }
@@ -140,7 +143,7 @@ impl AuxMode {
     pub const fn label(self) -> &'static str {
         match self {
             AuxMode::Melee => "MELEE",
-            AuxMode::Fps => "FPS",
+            AuxMode::Aim => "AIM",
             AuxMode::Build => "BUILD",
         }
     }
@@ -148,7 +151,7 @@ impl AuxMode {
     pub fn parse(text: &str) -> Option<Self> {
         match text.to_ascii_lowercase().as_str() {
             "melee" | "fight" | "combat" | "格斗" => Some(AuxMode::Melee),
-            "fps" | "shooter" | "射击" => Some(AuxMode::Fps),
+            "aim" | "瞄准" | "fps" | "shooter" | "射击" => Some(AuxMode::Aim),
             "build" | "builder" | "edit" => Some(AuxMode::Build),
             _ => None,
         }
@@ -166,7 +169,7 @@ pub struct ModePreset {
 }
 
 /// Global modal state: current main mode, configurable default mode, disabled
-/// main modes, MOBA viewport lock and loaded auxiliary modes for the active
+/// main modes, Observer viewport lock and loaded auxiliary modes for the active
 /// main mode.
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub struct LudifexModes {
@@ -174,20 +177,20 @@ pub struct LudifexModes {
     pub default: MainMode,
     disabled: [bool; 4],
     pub aux: Vec<AuxMode>,
-    /// MOBA manual viewport lock: locked follows the protagonist and locks the
+    /// Observer manual viewport lock: locked follows the protagonist and locks the
     /// selection; unlocked pans freely and selects any character.
-    pub moba_lock: bool,
+    pub observer_lock: bool,
     pub revision: u64,
 }
 
 impl Default for LudifexModes {
     fn default() -> Self {
         Self {
-            main: MainMode::Arpg,
-            default: MainMode::Arpg,
+            main: MainMode::Embodied,
+            default: MainMode::Embodied,
             disabled: [false; 4],
             aux: Vec::new(),
-            moba_lock: true,
+            observer_lock: true,
             revision: 0,
         }
     }
@@ -227,20 +230,20 @@ impl LudifexModes {
         Ok(())
     }
 
-    /// Manual MOBA viewport lock toggle. Returns whether the lock changed.
-    pub fn set_moba_lock(&mut self, locked: bool) -> bool {
-        if self.moba_lock == locked {
+    /// Manual Observer viewport lock toggle. Returns whether the lock changed.
+    pub fn set_observer_lock(&mut self, locked: bool) -> bool {
+        if self.observer_lock == locked {
             return false;
         }
-        self.moba_lock = locked;
+        self.observer_lock = locked;
         self.revision = self.revision.wrapping_add(1);
         true
     }
 
-    pub fn toggle_moba_lock(&mut self) -> bool {
-        self.moba_lock = !self.moba_lock;
+    pub fn toggle_observer_lock(&mut self) -> bool {
+        self.observer_lock = !self.observer_lock;
         self.revision = self.revision.wrapping_add(1);
-        self.moba_lock
+        self.observer_lock
     }
 
     pub fn set_default(&mut self, mode: MainMode) -> Result<(), String> {
@@ -332,22 +335,22 @@ impl LudifexModes {
     }
 
     pub fn build_active(&self) -> bool {
-        self.main == MainMode::Moba && self.has_aux(AuxMode::Build)
+        self.main == MainMode::Observer && self.has_aux(AuxMode::Build)
     }
 
     pub fn preset(&self) -> ModePreset {
         let mut preset = self.main.preset();
-        if self.main == MainMode::Moba {
-            preset.topdown_follow = self.moba_lock;
-            preset.selection_locked = self.moba_lock;
+        if self.main == MainMode::Observer {
+            preset.topdown_follow = self.observer_lock;
+            preset.selection_locked = self.observer_lock;
         }
         preset
     }
 
     /// Camera rig after auxiliary modes: the ranged-weapon auxiliary style
-    /// pulls the ARPG camera forward to a first-person-like framing.
+    /// pulls the Embodied camera forward to a first-person-like framing.
     pub fn camera_rig(&self) -> CameraRig {
-        if self.main == MainMode::Arpg && self.has_aux(AuxMode::Fps) {
+        if self.main == MainMode::Embodied && self.has_aux(AuxMode::Aim) {
             CameraRig::FirstPerson
         } else {
             self.preset().rig
@@ -387,34 +390,36 @@ mod tests {
 
     #[test]
     fn main_mode_parse_and_presets() {
-        assert_eq!(MainMode::parse("arpg"), Some(MainMode::Arpg));
-        assert_eq!(MainMode::parse("rpg"), Some(MainMode::Arpg));
-        assert_eq!(MainMode::parse("fps"), Some(MainMode::Arpg));
-        assert_eq!(MainMode::parse("moba"), Some(MainMode::Moba));
-        assert_eq!(MainMode::parse("rts"), None);
+        assert_eq!(MainMode::parse("embodied"), Some(MainMode::Embodied));
+        assert_eq!(MainMode::parse("代入"), Some(MainMode::Embodied));
+        assert_eq!(MainMode::parse("arpg"), Some(MainMode::Embodied));
+        assert_eq!(MainMode::parse("observer"), Some(MainMode::Observer));
+        assert_eq!(MainMode::parse("旁观"), Some(MainMode::Observer));
+        assert_eq!(MainMode::parse("moba"), Some(MainMode::Observer));
+        assert_eq!(MainMode::parse("command"), None);
         assert_eq!(MainMode::parse("build"), None);
         assert_eq!(MainMode::parse("nope"), None);
-        let arpg = MainMode::Arpg.preset();
+        let arpg = MainMode::Embodied.preset();
         assert_eq!(arpg.rig, CameraRig::ThirdPerson);
         assert!(arpg.selection_locked);
-        let moba = MainMode::Moba.preset();
-        assert_eq!(moba.control, ControlMode::Rts);
+        let moba = MainMode::Observer.preset();
+        assert_eq!(moba.control, ControlMode::Command);
         assert_eq!(moba.rig, CameraRig::TopDown);
         assert!(moba.topdown_follow && moba.selection_locked);
     }
 
     #[test]
-    fn moba_lock_is_a_manual_toggle() {
+    fn observer_lock_is_a_manual_toggle() {
         let mut modes = LudifexModes::default();
-        modes.set_main(MainMode::Moba).unwrap();
+        modes.set_main(MainMode::Observer).unwrap();
         let locked = modes.preset();
-        assert_eq!(locked.control, ControlMode::Rts);
+        assert_eq!(locked.control, ControlMode::Command);
         assert!(locked.topdown_follow && locked.selection_locked);
-        assert!(modes.set_moba_lock(false));
+        assert!(modes.set_observer_lock(false));
         let unlocked = modes.preset();
         assert_eq!(unlocked.rig, CameraRig::TopDown);
         assert!(!unlocked.topdown_follow && !unlocked.selection_locked);
-        assert!(modes.set_moba_lock(true));
+        assert!(modes.set_observer_lock(true));
         assert!(modes.preset().selection_locked);
     }
 
@@ -424,12 +429,12 @@ mod tests {
         modes.set_default(MainMode::God).unwrap();
         assert_eq!(modes.default, MainMode::God);
         assert!(modes.disable(MainMode::God).is_err());
-        modes.set_default(MainMode::Arpg).unwrap();
-        modes.disable(MainMode::Moba).unwrap();
-        assert!(modes.set_main(MainMode::Moba).is_err());
-        modes.enable(MainMode::Moba);
-        modes.set_main(MainMode::Moba).unwrap();
-        assert_eq!(modes.main, MainMode::Moba);
+        modes.set_default(MainMode::Embodied).unwrap();
+        modes.disable(MainMode::Observer).unwrap();
+        assert!(modes.set_main(MainMode::Observer).is_err());
+        modes.enable(MainMode::Observer);
+        modes.set_main(MainMode::Observer).unwrap();
+        assert_eq!(modes.main, MainMode::Observer);
     }
 
     #[test]
@@ -448,21 +453,21 @@ mod tests {
     fn ranged_auxiliary_style_pulls_the_arpg_camera_forward() {
         let mut modes = LudifexModes::default();
         assert_eq!(modes.camera_rig(), CameraRig::ThirdPerson);
-        modes.set_aux(AuxMode::Fps, true).unwrap();
+        modes.set_aux(AuxMode::Aim, true).unwrap();
         assert_eq!(modes.camera_rig(), CameraRig::FirstPerson);
-        modes.set_aux(AuxMode::Fps, false).unwrap();
+        modes.set_aux(AuxMode::Aim, false).unwrap();
         assert_eq!(modes.camera_rig(), CameraRig::ThirdPerson);
     }
 
     #[test]
     fn auxiliary_modes_follow_main_mode() {
         let mut modes = LudifexModes::default();
-        modes.set_aux(AuxMode::Fps, true).unwrap();
-        assert!(modes.has_aux(AuxMode::Fps));
-        modes.set_main(MainMode::Moba).unwrap();
+        modes.set_aux(AuxMode::Aim, true).unwrap();
+        assert!(modes.has_aux(AuxMode::Aim));
+        modes.set_main(MainMode::Observer).unwrap();
         assert!(modes.aux.is_empty());
         assert!(modes.set_aux(AuxMode::Melee, true).is_err());
-        modes.set_main(MainMode::Arpg).unwrap();
+        modes.set_main(MainMode::Embodied).unwrap();
         modes.set_aux(AuxMode::Melee, true).unwrap();
         assert!(modes.has_aux(AuxMode::Melee));
     }
@@ -471,10 +476,10 @@ mod tests {
     fn build_is_a_moba_auxiliary_mode_only() {
         let mut modes = LudifexModes::default();
         assert!(modes.set_aux(AuxMode::Build, true).is_err());
-        modes.set_main(MainMode::Moba).unwrap();
+        modes.set_main(MainMode::Observer).unwrap();
         assert!(modes.set_aux(AuxMode::Build, true).is_ok());
         assert!(modes.build_active());
-        modes.set_main(MainMode::Arpg).unwrap();
+        modes.set_main(MainMode::Embodied).unwrap();
         assert!(!modes.build_active());
     }
 }
