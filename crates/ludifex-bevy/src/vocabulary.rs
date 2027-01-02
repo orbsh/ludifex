@@ -87,6 +87,13 @@ pub enum Command {
         key: StreamKey,
         point: [f32; 2],
     },
+    /// Teleport the protagonist to an explicit feet position; the operator
+    /// owns position/feet_y, so teleports enter through the stream instead of
+    /// writing ECS mirrors the next fixed tick would overwrite.
+    Teleport {
+        feet: [f32; 3],
+        grounded: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

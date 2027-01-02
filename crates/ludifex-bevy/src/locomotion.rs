@@ -224,6 +224,7 @@ impl Operator for LocomotionOperator {
         let mut right_pressed = false;
         let mut attack_pressed = false;
         let mut new_order: Option<[f32; 2]> = None;
+        let mut teleport: Option<([f32; 3], bool)> = None;
         for event in ctx.events {
             match &event.payload {
                 StreamPayload::Command(Command::MoveIntent { axis: command_axis }) => {
@@ -244,6 +245,9 @@ impl Operator for LocomotionOperator {
                 StreamPayload::Command(Command::LeftPressed) => left_pressed = true,
                 StreamPayload::Command(Command::RightPressed) => right_pressed = true,
                 StreamPayload::Command(Command::Attack) => attack_pressed = true,
+                StreamPayload::Command(Command::Teleport { feet, grounded }) => {
+                    teleport = Some((*feet, *grounded));
+                }
                 StreamPayload::Command(Command::MoveTo {
                     key: StreamKey::Character(id),
                     point,
@@ -278,6 +282,34 @@ impl Operator for LocomotionOperator {
         let old_action = state.action;
         let mut domain: Vec<DomainEvent> = Vec::new();
         let mut order_changed = false;
+
+        // A teleport command sets the authoritative feet position directly;
+        // pending orders, velocities and action timers are dropped so the
+        // mirror written this tick already carries the new pose.
+        if let Some((feet, grounded)) = teleport {
+            if state.click_order.take().is_some() {
+                domain.push(DomainEvent::MoveEnded {
+                    key,
+                    move_id: MoveId::WalkOrder,
+                    reason: MoveEndReason::Interrupted,
+                });
+            }
+            state.position = [feet[0], feet[1] + state.eye_height, feet[2]];
+            state.feet_y = feet[1];
+            state.grounded = grounded;
+            state.action = if grounded {
+                MoveAction::Walk
+            } else {
+                MoveAction::Air
+            };
+            state.vertical_velocity = 0.0;
+            state.horizontal_velocity = [0.0, 0.0];
+            state.dash_timer = 0.0;
+            state.side_timer = 0.0;
+            state.slide_timer = 0.0;
+            state.jumps_used = if grounded { 0 } else { 1 };
+            state.buffer = ActionBuffer::default();
+        }
 
         // Click-move order bookkeeping: set from MoveTo commands, cancel on
         // direct Embodied input, finish on arrival.

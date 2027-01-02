@@ -43,12 +43,14 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::Msaa;
 use bevy::window::WindowPlugin;
 use build_kind::{CurvePointInput, StagedBuildingInputs};
-use ludifex_bevy::stream::LudifexStream;
+use ludifex_bevy::stream::{CommandInputQueue, LudifexStream};
+use ludifex_bevy::vocabulary::Command as StreamCommand;
 use ludifex_bevy::{
     ActionState, CameraRig, CanopyPlatform, CharacterInfo, ChunkVisibility, CollisionBox,
     CollisionCylinder, CollisionRing, LudifexAction, LudifexCharacters, LudifexConsole,
     LudifexModes, LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld, MainMode,
-    MoveAction, PlayerLocomotion, StreamedTerrainChunk, StreamingFocus, TerrainStreaming,
+    MoveAction, PLAYER_RADIUS, PlayerLocomotion, StreamedTerrainChunk, StreamingFocus,
+    TerrainStreaming,
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
@@ -1241,12 +1243,13 @@ fn sync_character_rings(
                 continue;
             }
             let center = actor_transform.translation;
+            let surface = ring_surface(center, map);
             let mut previous: Option<Vec3> = None;
             for index in 0..=segments_per_ring {
                 let angle = index as f32 / segments_per_ring as f32 * std::f32::consts::TAU;
                 let x = center.x + angle.cos() * radius;
                 let z = center.z + angle.sin() * radius;
-                let point = Vec3::new(x, map.height_at(x, z) + 0.06, z);
+                let point = Vec3::new(x, surface.y_at(x, z), z);
                 if let Some(last) = previous {
                     segments.push((last, point));
                 }
@@ -1272,9 +1275,7 @@ fn sync_character_rings(
                 let tip_xz = center_xz + facing * (radius + 0.22);
                 let base_left_xz = center_xz + rotate(facing, 0.20) * (radius - 0.04);
                 let base_right_xz = center_xz + rotate(facing, -0.20) * (radius - 0.04);
-                let ground_point = |point: Vec2| {
-                    Vec3::new(point.x, map.height_at(point.x, point.y) + 0.06, point.y)
-                };
+                let ground_point = |point: Vec2| Vec3::new(point.x, surface.y_at(point.x, point.y), point.y);
                 let tip = ground_point(tip_xz);
                 let base_left = ground_point(base_left_xz);
                 let base_right = ground_point(base_right_xz);
@@ -1516,14 +1517,16 @@ fn sync_teleport_lines(
         };
     let segments_per_ring = 40usize;
     let radius = CHARACTER_RING_RADIUS * radius_factor;
+    let surface = ring_surface(feet, map);
     let mut segments: Vec<(Vec3, Vec3)> = Vec::new();
     let ring_point = |angle: f32, y: Option<f32>| -> Vec3 {
         let x = feet.x + angle.cos() * radius;
         let z = feet.z + angle.sin() * radius;
-        let y = y.unwrap_or_else(|| map.height_at(x, z) + 0.06);
+        let y = y.unwrap_or_else(|| surface.y_at(x, z));
         Vec3::new(x, y, z)
     };
-    // Base ring follows the terrain like the character selection ring.
+    // Base ring sits on the standing surface (terrain on the ground, a flat
+    // ring at the feet when standing on a platform or built top).
     if show_base {
         let mut previous: Option<Vec3> = None;
         for index in 0..=segments_per_ring {
@@ -1551,7 +1554,7 @@ fn sync_teleport_lines(
         }
     }
     if !show_surface && curtain_height > 0.005 {
-        let bottom = bottom_y.unwrap_or_else(|| map.height_at(feet.x, feet.z) + 0.06);
+        let bottom = bottom_y.unwrap_or_else(|| surface.y_at(feet.x, feet.z));
         segments.push((
             Vec3::new(feet.x, bottom, feet.z),
             Vec3::new(feet.x, top_y, feet.z),
@@ -1687,8 +1690,8 @@ fn sync_teleport_lines(
 }
 
 /// Open-top, open-bottom translucent skin between the two rings. With
-/// `bottom_y = None` the bottom edge follows the terrain like the base ring;
-/// `Some(y)` raises it so the curtain can shrink from both ends.
+/// `bottom_y = None` the bottom edge sits on the standing surface like the
+/// base ring; `Some(y)` raises it so the curtain can shrink from both ends.
 fn teleport_curtain_surface_mesh(
     map: &HeightMap,
     feet: Vec3,
@@ -1697,10 +1700,11 @@ fn teleport_curtain_surface_mesh(
     top_y: f32,
     segments: usize,
 ) -> BevyMesh {
+    let surface = ring_surface(feet, map);
     let point = |angle: f32, y: Option<f32>| -> [f32; 3] {
         let x = feet.x + angle.cos() * radius;
         let z = feet.z + angle.sin() * radius;
-        let y = y.unwrap_or_else(|| map.height_at(x, z) + 0.06);
+        let y = y.unwrap_or_else(|| surface.y_at(x, z));
         [x, y, z]
     };
     let mut positions: Vec<[f32; 3]> = Vec::new();
@@ -2610,9 +2614,46 @@ const TELEPORT_ARRIVE_TIME: f32 = TELEPORT_ARRIVE_POINT
 const TELEPORT_BREATH_SECS: f32 = 1.4;
 const TELEPORT_CURTAIN_HEIGHT: f32 = 1.85;
 const TELEPORT_CURTAIN_ALPHA: f32 = 0.28;
+/// How long Loading waits for an elevated target's standing support (tree
+/// canopy platforms, built tops) to stream in before falling back to the
+/// actual surface below the target.
+const TELEPORT_LOAD_TIMEOUT: f32 = 3.0;
 const CHARACTER_RING_RADIUS: f32 = 0.62;
 const CHARACTER_RING_RGB: [f32; 3] = [1.0, 0.95, 0.1];
+/// Height above the terrain below which the foot ring lies on the terrain;
+/// higher than this the character stands on a platform/structure and the
+/// ring becomes a flat ring at the standing surface.
+const RING_STANDING_EPSILON: f32 = 0.15;
 const GOD_AIRDROP_HEIGHT: f32 = 18.0;
+
+/// Standing surface under a character for the foot ring and teleport VFX:
+/// on the ground the ring follows the terrain per point; on a platform or
+/// built top it is a flat ring at the feet height (never drops back to the
+/// terrain below the platform).
+fn ring_surface(feet: Vec3, map: &HeightMap) -> RingSurface<'_> {
+    let terrain = map.height_at(feet.x, feet.z);
+    RingSurface {
+        feet_y: feet.y,
+        elevated: feet.y - terrain > RING_STANDING_EPSILON,
+        map,
+    }
+}
+
+struct RingSurface<'a> {
+    feet_y: f32,
+    elevated: bool,
+    map: &'a HeightMap,
+}
+
+impl RingSurface<'_> {
+    fn y_at(&self, x: f32, z: f32) -> f32 {
+        if self.elevated {
+            self.feet_y + 0.06
+        } else {
+            self.map.height_at(x, z) + 0.06
+        }
+    }
+}
 
 #[derive(Resource, Default)]
 struct TeleportLineVisual {
@@ -2642,6 +2683,7 @@ pub(crate) struct TeleportState {
     focus_chunks: Vec<StreamChunk>,
     elapsed: f32,
     loading_hold: f32,
+    loading_elapsed: f32,
     airdrop: bool,
 }
 
@@ -2887,6 +2929,7 @@ fn begin_teleport(
     state.target = Some(target);
     state.elapsed = 0.0;
     state.loading_hold = 0.0;
+    state.loading_elapsed = 0.0;
     state.airdrop = airdrop;
     state.phase = Some(if airdrop {
         TeleportPhase::Loading
@@ -2915,9 +2958,11 @@ fn drive_teleport(
     mut locomotion: ResMut<PlayerLocomotion>,
     mut console: ResMut<LudifexConsole>,
     world: Res<LudifexWorld>,
+    obstacles: Option<Res<LudifexObstacles>>,
     subspace: Res<SubspaceState>,
     mut players: Query<(&mut Transform, &LudifexPlayer)>,
     terrain: Query<&StreamedTerrainChunk>,
+    mut injected: ResMut<CommandInputQueue>,
 ) {
     let TeleportResources {
         mut markers,
@@ -3081,6 +3126,7 @@ fn drive_teleport(
         }
         TeleportPhase::Loading => {
             state.elapsed += dt;
+            state.loading_elapsed += dt;
             for key in &state.focus_chunks {
                 focus.chunks.insert(chunk_from_coords(key.0, key.1));
             }
@@ -3088,12 +3134,38 @@ fn drive_teleport(
             let loaded = terrain
                 .iter()
                 .any(|streamed| chunk_coords(streamed.chunk) == target_chunk);
+            // An elevated target (tree canopy, built top) also needs its
+            // standing support streamed in before the character arrives;
+            // otherwise the first grounded tick has nothing to stand on and
+            // the player falls back to the ground.
+            let support_fallback = world.0.heightmap().and_then(|map| {
+                let terrain_y = map.height_at(target.x, target.z);
+                if target.y <= terrain_y + 0.2 {
+                    return None;
+                }
+                let support = obstacles.as_deref().map_or(terrain_y, |obstacles| {
+                    obstacles.support_height(
+                        target.x,
+                        target.z,
+                        PLAYER_RADIUS,
+                        target.y + 0.05,
+                        terrain_y,
+                    )
+                });
+                (support < target.y - 0.05).then_some(support)
+            });
+            let support_ready = support_fallback.is_none();
+            let timed_out = state.loading_elapsed >= TELEPORT_LOAD_TIMEOUT;
             if loaded {
                 state.loading_hold += dt;
             } else {
                 state.loading_hold = 0.0;
             }
-            if loaded && (state.airdrop || state.loading_hold >= TELEPORT_STAGE_HOLD) {
+            if loaded
+                && (state.airdrop
+                    || (state.loading_hold >= TELEPORT_STAGE_HOLD
+                        && (support_ready || timed_out)))
+            {
                 if state.airdrop {
                     if let Some((mut transform, _)) = players.iter_mut().next() {
                         transform.translation = Vec3::new(
@@ -3109,6 +3181,10 @@ fn drive_teleport(
                     locomotion.grounded = false;
                     locomotion.action = MoveAction::Walk;
                     locomotion.jumps_used = 0;
+                    injected.0.push_back(StreamCommand::Teleport {
+                        feet: [target.x, target.y + GOD_AIRDROP_HEIGHT, target.z],
+                        grounded: false,
+                    });
                     state.phase = None;
                     state.target = None;
                     state.elapsed = 0.0;
@@ -3123,6 +3199,19 @@ fn drive_teleport(
                         ),
                     );
                 } else {
+                    if let Some(fallback) = support_fallback {
+                        // Support never streamed in (e.g. the tree was
+                        // chopped): land on the actual surface below instead
+                        // of hanging at the old canopy height.
+                        state.target = Some(Vec3::new(target.x, fallback, target.z));
+                        push_console_line(
+                            &mut console,
+                            "teleport",
+                            &format!(
+                                "target support missing; landing at height {fallback:.1}"
+                            ),
+                        );
+                    }
                     state.elapsed = 0.0;
                     state.phase = Some(TeleportPhase::Collapse);
                 }
@@ -3136,6 +3225,13 @@ fn drive_teleport(
                 }
                 anchor.0 = target;
                 locomotion.feet_y = target.y;
+                // The locomotion stream operator owns position/feet_y: send
+                // the teleport through the stream so the next fixed tick's
+                // mirror carries the target instead of the pre-teleport pose.
+                injected.0.push_back(StreamCommand::Teleport {
+                    feet: target.to_array(),
+                    grounded: true,
+                });
                 state.elapsed = 0.0;
                 state.phase = Some(TeleportPhase::Arrive);
             }
@@ -4732,6 +4828,7 @@ fn stream_world_content(
     players: Query<&Transform, With<LudifexPlayer>>,
     entities: Query<(Entity, &StreamedEntity)>,
     terrain: Query<&StreamedTerrainChunk>,
+    teleport: Option<Res<TeleportState>>,
 ) {
     let Some(spec) = ctx.spec.as_deref() else {
         return;
@@ -4743,6 +4840,16 @@ fn stream_world_content(
         return;
     };
     let pos = Vec2::new(player.translation.x, player.translation.z);
+    // While a teleport loads/collapses, content layers stream around the
+    // destination (the frozen protagonist transform is still at the source);
+    // unloading keeps using the player position.
+    let focus_pos = teleport
+        .as_deref()
+        .and_then(|teleport| match teleport.phase {
+            Some(TeleportPhase::Loading | TeleportPhase::Collapse) => teleport.target,
+            _ => None,
+        })
+        .map_or(pos, |target| Vec2::new(target.x, target.z));
     let frame_budget_ms = (time.delta_secs() * 1000.0 * 0.2).clamp(0.5, 4.0);
     let deadline =
         std::time::Instant::now() + std::time::Duration::from_secs_f32(frame_budget_ms / 1000.0);
@@ -4932,7 +5039,8 @@ fn stream_world_content(
         .iter()
         .filter(|building| {
             let key = chunk_key(building.position[0], building.position[2], b.cell);
-            chunk_distance_sq(key, b.cell, pos) <= load_sq || ctx.fog.revealed.contains_key(&key)
+            chunk_distance_sq(key, b.cell, focus_pos) <= load_sq
+                || ctx.fog.revealed.contains_key(&key)
         })
         .cloned()
         .collect();
@@ -4993,15 +5101,15 @@ fn stream_world_content(
         // 3. Load vegetation chunks inside the load radius.
         let veg = ctx.streaming.vegetation;
         let load_sq = veg.load * veg.load;
-        let min_x = ((pos.x - veg.load) / veg.cell).floor() as i32;
-        let max_x = ((pos.x + veg.load) / veg.cell).floor() as i32;
-        let min_z = ((pos.y - veg.load) / veg.cell).floor() as i32;
-        let max_z = ((pos.y + veg.load) / veg.cell).floor() as i32;
+        let min_x = ((focus_pos.x - veg.load) / veg.cell).floor() as i32;
+        let max_x = ((focus_pos.x + veg.load) / veg.cell).floor() as i32;
+        let min_z = ((focus_pos.y - veg.load) / veg.cell).floor() as i32;
+        let max_z = ((focus_pos.y + veg.load) / veg.cell).floor() as i32;
         let mut vegetation_candidates = std::collections::BTreeSet::new();
         for cx in min_x..=max_x {
             for cz in min_z..=max_z {
                 let key = (cx, cz);
-                if chunk_distance_sq(key, veg.cell, pos) <= load_sq {
+                if chunk_distance_sq(key, veg.cell, focus_pos) <= load_sq {
                     vegetation_candidates.insert(key);
                 }
             }
@@ -5107,8 +5215,8 @@ fn stream_world_content(
                         thickness: 0.04,
                     });
                 }
-                let dx = instance.position[0] - pos.x;
-                let dz = instance.position[2] - pos.y;
+                let dx = instance.position[0] - focus_pos.x;
+                let dz = instance.position[2] - focus_pos.y;
                 let distance_sq = dx * dx + dz * dz;
                 let lod_tier = canopy_lod_tier(distance_sq, None);
                 let lod = match lod_tier {
@@ -5224,15 +5332,15 @@ fn stream_world_content(
     {
         let chars = ctx.streaming.characters;
         let char_load_sq = chars.load * chars.load;
-        let c_min_x = ((pos.x - chars.load) / chars.cell).floor() as i32;
-        let c_max_x = ((pos.x + chars.load) / chars.cell).floor() as i32;
-        let c_min_z = ((pos.y - chars.load) / chars.cell).floor() as i32;
-        let c_max_z = ((pos.y + chars.load) / chars.cell).floor() as i32;
+        let c_min_x = ((focus_pos.x - chars.load) / chars.cell).floor() as i32;
+        let c_max_x = ((focus_pos.x + chars.load) / chars.cell).floor() as i32;
+        let c_min_z = ((focus_pos.y - chars.load) / chars.cell).floor() as i32;
+        let c_max_z = ((focus_pos.y + chars.load) / chars.cell).floor() as i32;
         let mut character_candidates = std::collections::BTreeSet::new();
         for cx in c_min_x..=c_max_x {
             for cz in c_min_z..=c_max_z {
                 let key = (cx, cz);
-                if chunk_distance_sq(key, chars.cell, pos) <= char_load_sq {
+                if chunk_distance_sq(key, chars.cell, focus_pos) <= char_load_sq {
                     character_candidates.insert(key);
                 }
             }
@@ -5656,6 +5764,7 @@ mod tests {
             focus_chunks: Vec::new(),
             elapsed: 0.0,
             loading_hold: 0.0,
+            loading_elapsed: 0.0,
             airdrop: false,
         };
         let feet = Vec3::ZERO;
@@ -5956,6 +6065,47 @@ mod tests {
         assert!(
             pulled < 4.5 && pulled > 0.5,
             "camera should pull in along the head ray, got {pulled}"
+        );
+    }
+
+    #[test]
+    fn ring_surface_stays_on_the_standing_platform() {
+        let map = HeightMap::new_flat(32, 1.0, 2.0);
+        // On the ground the ring follows the terrain.
+        let ground = ring_surface(Vec3::new(5.0, 2.0, 5.0), &map);
+        assert!(!ground.elevated);
+        assert!((ground.y_at(5.0, 5.0) - 2.06).abs() < 1e-4);
+        // On an elevated platform (tree canopy, built top) the ring is flat
+        // at the feet height and never drops back to the terrain below.
+        let elevated = ring_surface(Vec3::new(5.0, 8.0, 5.0), &map);
+        assert!(elevated.elevated);
+        assert!((elevated.y_at(5.0, 5.0) - 8.06).abs() < 1e-4);
+        assert!(
+            (elevated.y_at(20.0, -20.0) - 8.06).abs() < 1e-4,
+            "flat ring ignores the terrain below the platform"
+        );
+        // The teleport curtain skin uses the same standing surface: on an
+        // elevated feet its bottom edge sits at the feet, not on the ground.
+        let mesh = teleport_curtain_surface_mesh(
+            &map,
+            Vec3::new(5.0, 8.0, 5.0),
+            CHARACTER_RING_RADIUS,
+            None,
+            8.06 + TELEPORT_CURTAIN_HEIGHT,
+            40,
+        );
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(BevyMesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("curtain mesh has positions");
+        };
+        let min_y = positions
+            .iter()
+            .map(|point| point[1])
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            (min_y - 8.06).abs() < 1e-3,
+            "curtain bottom stays at the feet, got min y {min_y}"
         );
     }
 }

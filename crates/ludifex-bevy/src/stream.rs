@@ -619,7 +619,7 @@ impl Operator for InputProjectionOperator {
                 Command::RightPressed => projection.right_pressed = true,
                 Command::Attack => projection.attack_pressed = true,
                 Command::Steer { steps } => projection.wheel_steps += *steps,
-                Command::Select { .. } | Command::MoveTo { .. } => {}
+                Command::Select { .. } | Command::MoveTo { .. } | Command::Teleport { .. } => {}
             }
         }
         ctx.outputs.push(StreamOutput::Input(projection));
@@ -658,15 +658,27 @@ impl Operator for CombatActionOperator {
         let key = StreamKey::World;
         let mut attack = false;
         let mut wheel = 0.0f32;
+        let mut teleported = false;
         for event in ctx.events {
             match &event.payload {
                 StreamPayload::Command(Command::Attack) => attack = true,
                 StreamPayload::Command(Command::Steer { steps }) => wheel += *steps,
+                StreamPayload::Command(Command::Teleport { .. }) => teleported = true,
                 _ => {}
             }
         }
         let machine = self.machines.get_mut(key);
         let mut domain: Vec<DomainEvent> = Vec::new();
+        if teleported && let Some(move_id) = move_id_for(machine.state) {
+            domain.push(DomainEvent::MoveEnded {
+                key,
+                move_id,
+                reason: MoveEndReason::Interrupted,
+            });
+        }
+        if teleported {
+            *machine = ActionMachine::default();
+        }
         if ctx.env.grounded {
             if let Some(move_id) = move_id_for(machine.state) {
                 domain.push(DomainEvent::MoveEnded {
@@ -1660,6 +1672,134 @@ mod tests {
             }
         }
         assert!(order_started && order_ended);
+    }
+
+    /// Physics with a raised platform at height 25 around the origin.
+    struct PlatformPhysics;
+
+    impl PhysicsWorld for PlatformPhysics {
+        fn has_heightmap(&self) -> bool {
+            true
+        }
+        fn height_at(&self, _x: f32, _z: f32) -> f32 {
+            10.0
+        }
+        fn clamp_point(&self, x: f32, z: f32) -> [f32; 2] {
+            [x, z]
+        }
+        fn resolve(
+            &self,
+            _from: [f32; 2],
+            desired: [f32; 2],
+            _feet_y: f32,
+            _radius: f32,
+            _body_height: f32,
+        ) -> [f32; 2] {
+            desired
+        }
+        fn support_height(
+            &self,
+            x: f32,
+            z: f32,
+            _radius: f32,
+            up_to: f32,
+            terrain: f32,
+        ) -> f32 {
+            if x.abs() < 2.0 && z.abs() < 2.0 && up_to >= 25.0 {
+                25.0
+            } else {
+                terrain
+            }
+        }
+        fn climbable_top(
+            &self,
+            _x: f32,
+            _z: f32,
+            _feet_y: f32,
+            _radius: f32,
+            _stand_height: f32,
+        ) -> Option<f32> {
+            None
+        }
+    }
+
+    fn locomotion_mirror(outputs: &[StreamOutput]) -> crate::locomotion::LocomotionMirror {
+        outputs
+            .iter()
+            .find_map(|output| match output {
+                StreamOutput::Locomotion(mirror) => Some(mirror.clone()),
+                _ => None,
+            })
+            .expect("locomotion mirror output")
+    }
+
+    #[test]
+    fn teleport_command_moves_the_authoritative_state_and_keeps_elevated_ground() {
+        let env = StreamEnv {
+            protagonist: Some(0),
+            protagonist_position: Some([0.0, 11.7, 0.0]),
+            player_speed: 3.2,
+            camera_eye_height: 1.7,
+            camera_mode: crate::CameraMode::Roam,
+            dt_seconds: 1.0 / FIXED_TICK_HZ,
+            ..Default::default()
+        };
+        let physics = PlatformPhysics;
+        let mut runtime = LudifexStream::default().runtime;
+        // Prime the operator on the ground.
+        let out = runtime.tick_with_inputs(1, &env, vec![], vec![], Some(&physics));
+        let mirror = locomotion_mirror(&out);
+        assert!((mirror.feet_y - 10.0).abs() < 1e-3);
+        // Teleport onto the raised platform: the mirror carries the new pose
+        // and the elevated feet stay put because support exists there.
+        let out = runtime.tick_with_inputs(
+            2,
+            &env,
+            vec![],
+            vec![Command::Teleport {
+                feet: [1.0, 25.0, 1.0],
+                grounded: true,
+            }],
+            Some(&physics),
+        );
+        let mirror = locomotion_mirror(&out);
+        assert!((mirror.feet_y - 25.0).abs() < 1e-3, "{mirror:?}");
+        assert!((mirror.position[0] - 1.0).abs() < 1e-4);
+        assert!((mirror.position[2] - 1.0).abs() < 1e-4);
+        assert!(mirror.grounded);
+        assert_eq!(mirror.action, MoveAction::Walk);
+        // Later ticks keep the character on the platform instead of snapping
+        // back to the pre-teleport ground pose.
+        let out = runtime.tick_with_inputs(3, &env, vec![], vec![], Some(&physics));
+        let mirror = locomotion_mirror(&out);
+        assert!((mirror.feet_y - 25.0).abs() < 1e-3, "{mirror:?}");
+        assert!((mirror.position[0] - 1.0).abs() < 1e-4);
+
+        // Airdrop teleport (grounded = false) starts airborne and falls onto
+        // the ground below.
+        let out = runtime.tick_with_inputs(
+            4,
+            &env,
+            vec![],
+            vec![Command::Teleport {
+                feet: [0.5, 30.0, 0.5],
+                grounded: false,
+            }],
+            Some(&physics),
+        );
+        let mirror = locomotion_mirror(&out);
+        assert!(!mirror.grounded || mirror.feet_y < 30.0);
+        assert!((mirror.position[0] - 0.5).abs() < 1e-4);
+        let mut landed = false;
+        for next in 5..200u64 {
+            let out = runtime.tick_with_inputs(next, &env, vec![], vec![], Some(&physics));
+            let mirror = locomotion_mirror(&out);
+            if mirror.grounded && mirror.feet_y <= 25.01 {
+                landed = true;
+                break;
+            }
+        }
+        assert!(landed, "airdrop falls and lands on the platform");
     }
 
     fn action_mirror(outputs: &[StreamOutput]) -> LudifexAction {
