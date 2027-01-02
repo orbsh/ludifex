@@ -29,7 +29,7 @@ and large random holes can drop a walker to a lower tier.
    - *Leaf layer* (树叶层) is generated on that surface and is species-specific:
      broadleaf uses asymmetric BSP cuts instead of a regular grid — each cut
      picks one of {0.33, 0.40, 0.60, 0.67} (a repair cut may use 0.5), starts
-     with 1–3 random cuts and keeps cutting while any board exceeds a bound;
+     with 0–1 random cuts and keeps cutting while any board exceeds a bound;
      at most 24 pieces per region (a safety cap; typical regions stay under
      10), the cut axis is random and a repair cuts along the long axis.
      12–14% small pieces are randomly omitted, plank thickness is 0.15 m, and
@@ -37,11 +37,14 @@ and large random holes can drop a walker to a lower tier.
      bounds (measured after gap inset): minimum side 0.44 m, maximum side
      2.10 m, target aspect ratio ≤ 1.60 — no huge
      blocks and no long narrow strips such as 1:3; elongated pieces are
-     randomly cut across the long axis and offset. The edge gap defaults to
-     0.20 m (twice the old 0.10 m) via `DEFAULT_LEAF_GAP`, tunable through
-     `LUDIFEX_CANOPY_LEAF_GAP`. Adjacent same-plane cells merge with 20%
-     probability into a width-doubled region before cutting, producing large
-     colour blocks crossing voxel boundaries. Conifer places 0.05 m diameter short vertical sticks (one third of the old
+     randomly cut across the long axis and offset. The base edge gap is
+     0.20 m via `DEFAULT_LEAF_GAP`, tunable through `LUDIFEX_CANOPY_LEAF_GAP`;
+     each BSP region widens its gap randomly by 1–2× (0.20–0.40 m) so board
+     spacing varies instead of being uniform. Adjacent same-plane cells merge
+     with 50% probability per axis before cutting — floors into 1×2 or 2×2
+     cell blocks, vertical faces along the tangent strip up to 3 cells
+     (3 × 6 ft) — producing large boards and colour blocks crossing voxel
+     boundaries. Conifer places 0.05 m diameter short vertical sticks (one third of the old
      0.15 m) around each tier's square perimeter: detailed LOD uses 0.15 m
      spacing (double density), keep chance 0.78, in one ring (the two-ring
      trial was too dense); sticks are 0.40 m tall — one third of the old ~1.2 m
@@ -51,8 +54,9 @@ and large random holes can drop a walker to a lower tier.
 2. **Every multi-layer tier is a floor layer.** Horizontal separations are
    mandatory and may not be omitted, including those hidden inside the canopy
    between stacked layers. Every layer cell gets discrete horizontal boards on
-   its top face: asymmetric BSP cuts in detailed mode (adjacent cells may
-   merge with 20% probability before cutting, at most 24 pieces per region,
+   its top face: asymmetric BSP cuts in detailed mode (adjacent cells merge
+   with 50% probability per axis into 1×2 or 2×2 cell blocks before cutting,
+   at most 24 pieces per region,
    varied large/small boards under the same visible bounds: min side 0.44 m,
    max side 2.10 m, aspect ratio ≤ 1.60, random omissions/gaps, at least one
    board per cell; no regular 2×2 or 3×3 grid). Conifer has an independent floor for
@@ -192,7 +196,9 @@ and large random holes can drop a walker to a lower tier.
 
 - `crates/ludifex-app/src/canopy.rs`: `bsp_rects` implements constrained
   asymmetric splitting (ratios, bounds, repair cuts, at most 24 pieces);
-  `merge_floor_cells` implements 20% cross-cell merging; `push_floor_panels`
+  `merge_floor_cells` implements per-axis 50% cross-cell merging into 1×2 /
+  2×2 floor blocks (vertical faces merge up to 3 tangent cells); `region_gap`
+  widens each region's gap randomly 1–2×; `push_floor_panels`
   generates uneven discrete tier boards; `make_big_hole` implements the 32%
   clustered big-hole rule; `generate_broadleaf`, `generate_conifer` and
   `generate_palm` implement the three leaf idioms; `leaf_gap()` and
