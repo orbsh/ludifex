@@ -2,23 +2,24 @@
 
 [中文版](PLAN.zh-CN.md)
 
-Status: pre-alpha. This is the work order as a multi-level checklist: completed items stay as one-sentence summaries, pending items are unchecked; decisions and details live in the linked ADRs (see [adr/](adr/README.md)). Gate: `scripts/gate.nu`.
+Status: pre-alpha. This is the work order as a multi-level checklist wiki: completed items stay as one-sentence summaries, pending items are unchecked; decisions and details live in the linked ADRs (see [adr/](adr/README.md)). Gate: `scripts/gate.nu`.
 
 ## 1. Gameplay / Camera (high priority)
 
 How the player sees and moves through the world: the two play modes, their cameras, aiming grammar and teleport mobility. Code: `crates/ludifex-bevy/src/modes.rs`, `crates/ludifex-app/src/{main,selection}.rs`; ruling ADR-0038.
 
 ### Modes and cameras
-- [x] Two play modes ARPG/MOBA plus editor modes God/Assets live in `LudifexModes`, each owning its camera/control preset (ADR-0038).
-- [x] ARPG merges FPS and RPG: third-person camera 4.5 m behind and 0.55 m above the head at level view, pulled in along the head ray to clear terrain + 0.35 m when looking up, with the ranged auxiliary pulling it forward to first-person-like framing (ADR-0038).
-- [x] MOBA is 45° top-down with a manual viewport lock (`V`, `mode lock on|off`, `mode rts` = unlocked), wheel height and right-drag pitch (ADR-0038).
-- [x] Tab switches ARPG <-> MOBA, Esc returns to the default mode; old FPS/RTS modes, lock axes and the top-centre lock HUD are removed (ADR-0038).
-- [x] Click-to-move walks the protagonist to clicked targets/ground and unlocked-MOBA selection/box orders walk the selection; direct input cancels the order (ADR-0038).
-- [x] Fix: switching modes no longer interrupts a walking order — click-move orders survive the MOBA -> ARPG switch and keep walking to arrival; only WASD/jump/attack cancels (mouse look does not, since the cursor-grab change emits synthetic motion) (ADR-0038).
+- [x] Terminology: the two play modes are Embodied (代入, internal alias ARPG) and Observer (旁观, internal alias MOBA); the ranged-weapon state is Aim (瞄准), the unlocked top-down state is Command (指挥), the build sub-mode is Build (建造) — docs may use ARPG/MOBA/RTS as explanatory aliases (ADR-0038).
+- [x] Embodied/Observer plus editor modes God/Assets live in `LudifexModes`, each owning its camera/control preset (ADR-0038).
+- [x] Embodied (ARPG) merges FPS and RPG: third-person camera 4.5 m behind and 0.55 m above the head at level view, pulled in along the head ray to clear terrain + 0.35 m when looking up, with the Aim (瞄准) state pulling it forward to first-person-like framing (ADR-0038).
+- [x] Observer (MOBA) is 45° top-down with a manual viewport lock (`V`, `mode lock on|off`): locked follows the hero, unlocked is Command (指挥, `mode rts`) with free pan, selection and box-select; wheel height and right-drag pitch (ADR-0038).
+- [x] Tab switches Embodied <-> Observer, Esc returns to the default mode; old FPS/RTS modes, lock axes and the top-centre lock HUD are removed (ADR-0038).
+- [x] Click-to-move walks the protagonist to clicked targets/ground and Command selection/box orders walk the selection; direct input cancels the order (ADR-0038).
+- [x] Fix: switching modes no longer interrupts a walking order — click-move orders survive the Observer -> Embodied switch and keep walking to arrival; only WASD/jump/attack cancels (mouse look does not, since the cursor-grab change emits synthetic motion) (ADR-0038).
 - [x] World streaming center follows the unlocked top-down focus (ADR-0038).
-- [ ] Spell aiming grammar by mode: ARPG aims along the camera/character line (crosshair with pitch; projectile and facing-direction ground wave, no area targeting), MOBA aims with the cursor on the ground plane (directional wave, designated area, plane projectile) (ADR-0038).
-- [ ] Combat teleport as a normal skill: MOBA range = visible area plus time limit, unlocked-view teleport point is slower and costs mana by distance, built teleport arrays have more restrictions, god markers stay editor-only (ADR-0038, ADR-0035, ADR-0034).
-- [ ] Weapon-type camera coupling: ranged weapons drive the forward camera instead of the manual `fps` auxiliary style (ADR-0038).
+- [ ] Spell aiming grammar by mode: Embodied aims along the camera/character line (crosshair with pitch; projectile and facing-direction ground wave, no area targeting), Observer aims with the cursor on the ground plane (directional wave, designated area, plane projectile) (ADR-0038).
+- [ ] Combat teleport as a normal skill: Observer range = visible area plus time limit, Command view teleport point is slower and costs mana by distance, built teleport arrays have more restrictions, god markers stay editor-only; teleport is magic's counter to melee with view asymmetry (ADR-0038, ADR-0035, ADR-0034).
+- [ ] Weapon-type camera coupling: ranged weapons enter the Aim state automatically instead of the manual `fps` auxiliary style (ADR-0038).
 - [ ] Pathfinding for click-move (A*/navmesh/grid search); currently straight-line walk with obstacle sliding (ADR-0038).
 
 ## 2. Actions (spells, melee)
@@ -32,16 +33,16 @@ Combat and movement: spells (element magic) and melee/action moves. Code: `ludif
 ### Melee and movement
 - [x] Action system first slice: state-derived flying kick, wheel steering/spin kick and leg clash, with `PlayerInput.wheel_steps` as a first-class input (ADR-0032).
 - [x] Melee lock and qi-track duel (ADR-0030).
-- [x] Locomotion: walk/run/jump/dash/side-step/slide/crawl/climb with double-tap and buffer timers; ARPG wheel is the leg action input and no longer zooms (ADR-0032, ADR-0038).
+- [x] Locomotion: walk/run/jump/dash/side-step/slide/crawl/climb with double-tap and buffer timers; Embodied wheel is the leg action input and no longer zooms (ADR-0032, ADR-0038).
 - [ ] Combat teleport momentum, beacon launch and marks, arrival warning timeline and presentation (ADR-0035).
 - [ ] Canopy cushion and rebound: solid bounce surfaces from all sides, chained rebounds rise higher, lateral rebound; rebound math is game-feel tuned and need not obey strict physics (ADR-0037, not implemented).
 - [ ] Remaining action-system slices beyond the first slice (ADR-0032).
 
-## 3. Building
+## 3. Building (建造)
 
 Player-built structures and terrain editing, from plans to persisted stage inputs. Code: `crates/ludifex-app/src/{build,build_kind,build_wall,build_house}.rs`; ruling ADR-0028.
 
-- [x] Build is the MOBA auxiliary mode: `B` opens the radial, `Ctrl+B` edits terrain, `Esc` exits, and brushes are disabled in top-down modes (ADR-0038).
+- [x] Build (建造) is the Observer auxiliary mode: `B` opens the radial, `Ctrl+B` edits terrain, `Esc` exits, and brushes are disabled in top-down modes (ADR-0038).
 - [x] Dynamic build kinds: `BuildRegistry` of `BuildKind` factories with stage-typed plans (wall Curve/Frame/Volume/Filled, house Outline/Frame/Hollow/Hollowed, select Empty/Box) (ADR-0028).
 - [x] Staged building user data: per-stage inputs (`StagedBuildingInputs`) persist and plans rebuild geometry/colliders on load (ADR-0034).
 - [x] Ground tools, Blender-style 1 px wireframe, ground-projected cross and box tools; personal markers and scene buildings both persist (ADR-0023, ADR-0028, ADR-0034).
@@ -56,10 +57,10 @@ How keyboard, mouse and wheel reach the game: bindings, capture, hotkeys and cur
 
 - [x] Keyboard/mouse player input and voxel picking (WASD, mouse look, jump/crouch, LMB/RMB tools) (Phase 14).
 - [x] Input capture (`LudifexInputCapture`) blocks world input while console/help overlays are open (ADR-0010).
-- [x] Mode hotkeys and pointer handling: Tab ARPG <-> MOBA, Esc default, V MOBA lock, per-mode cursor shapes (ADR-0038).
-- [x] Wheel as a first-class two-direction input feeding the action system and MOBA camera height (ADR-0032, ADR-0038).
+- [x] Mode hotkeys and pointer handling: Tab Embodied <-> Observer, Esc default, V Observer lock, per-mode cursor shapes (ADR-0038).
+- [x] Wheel as a first-class two-direction input feeding the action system and Observer camera height (ADR-0032, ADR-0038).
 - [x] Per-mode virtual-keyboard HUD lists only the valid keys with keycaps (ADR-0024, revised by ADR-0038).
-- [ ] Complete the leg-action wheel wiring in ARPG beyond the first slice (ADR-0032).
+- [ ] Complete the leg-action wheel wiring in Embodied beyond the first slice (ADR-0032).
 
 ## 5. UI
 
@@ -68,8 +69,10 @@ On-screen UI: help, console, HUD, panels and overlays. Code: `crates/ludifex-app
 - [x] Help overlay with config tabs and a command console (ADR-0010).
 - [x] God-only asset management panel with amiibo-style asset drops (ADR-0025).
 - [x] Full-window viewport frame and removal of the old top-centre lock HUD (ADR-0038).
-- [ ] Spell aiming UI: ARPG crosshair aim, MOBA ground direction line and area ring previews (ADR-0038).
+- [ ] Spell aiming UI: Embodied crosshair aim, Observer ground direction line and area ring previews (ADR-0038).
 - [ ] UI unification and Chinese/English wording sync across camera tab, help text and mode wording (ADR-0038).
+- [ ] Unique, concise, high-performance design language: one distinctive, unified design and visual language for the UI.
+- [ ] HUD/help shows the official terms (代入/旁观/瞄准/指挥/建造); needs a bundled CJK font because Bevy's default font has no CJK glyphs.
 
 ## 6. Vegetation
 
@@ -104,7 +107,7 @@ Content packs and logic extensions that plug into the engine command bus. Ruling
 
 ## 9. Parametric modeling
 
-The geometry/plant/character authoring kernel: op IR, operator forest, evaluator, glTF bridge and parametric generators. Crates `ludifex-{op,kernel,eval,store,world,ext,blender}`; rulings ADR-0002, ADR-0003, ADR-0004, ADR-0005, ADR-0023.
+The geometry authoring kernel: op IR, operator forest, evaluator, glTF bridge and parametric generators. Crates `ludifex-{op,kernel,eval,store,world,ext,blender}`; rulings ADR-0002, ADR-0003, ADR-0004, ADR-0005, ADR-0023.
 
 - [x] Op IR, operator DAG with subtree hashes and the evaluator cache keyed by hash x kernel version (ADR-0002, ADR-0004).
 - [x] Kernel op set and geometry backend seam; the mesh backend on boolmesh covers booleans and authoring ops (ADR-0005).
@@ -114,12 +117,19 @@ The geometry/plant/character authoring kernel: op IR, operator forest, evaluator
 - [x] CC0 wooden mannequin GLB, procedural mannequin/humanoid/deer and low-poly models (ADR-0018, ADR-0019, ADR-0020, ADR-0016).
 - [ ] B-rep kernels are deferred until exact curved surfaces or CAD import are needed (ADR-0005).
 
-## 10. Other open items
+## 10. Characters / Modeling
+
+Characters and their visual modeling, procedural by default like trees. Code: `crates/ludifex-app/src/{creature,wooden,humanoid,mannequin,lowpoly}.rs`; rulings ADR-0018, ADR-0019, ADR-0020, ADR-0021, ADR-0022, ADR-0023, ADR-0034.
+
+- [x] The protagonist currently uses the 2.7k wooden mannequin GLB as a placeholder; the 27k tier is removed and the 1k comparison stays in camp (ADR-0034).
+- [x] Procedural low-poly models and a data-driven creature spec generator (mannequin, deer, humanoid triangle budget) (ADR-0016, ADR-0021, ADR-0022).
+- [ ] The final protagonist is not necessarily a mannequin — the mannequin is only a placeholder; like trees, the final character should have its own distinctive modeling style (a dedicated procedural/style generator).
+
+## 11. Other open items
 
 Cross-cutting leftovers that do not fit a theme.
 
 - [x] Terrain chunk names fixed as `terrain/<x>/<z>` (ADR-0008).
 - [ ] Reference naming: anchor names are stable ids across republish (ADR-0008).
-- [x] 27k mannequin removed at user request; the 1k comparison tier stays in camp (ADR-0034).
 - [ ] Scene persistence beyond built user data: infinite map and journal/voxel persistence pending (ADR-0033).
 - [ ] `PointerMode::Shoot` (the `cursor shoot` crosshair) naming still uses the retired mode name; rename or fold into the per-mode cursor rules.
