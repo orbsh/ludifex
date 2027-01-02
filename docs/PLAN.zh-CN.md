@@ -51,17 +51,17 @@
 ### 格斗与移动
 - [x] 动作系统第一切片：状态派生飞踢、滚轮转向/旋踢与腿部碰撞，`PlayerInput.wheel_steps` 为一等输入（ADR-0032）。
 - [x] 1v1 锁战与气对决（ADR-0030）。
-- [x] 移动：走/跑/跳/冲刺/侧步/滑铲/爬行/攀爬，带双击与缓冲计时；代入中滚轮是腿部动作输入，不再变焦（ADR-0032、ADR-0038）。
+- [x] 移动：走/跑/跳/冲刺/侧步/滑铲/爬行/攀爬，带双击与缓冲计时；代入中滚轮是腿部动作输入，不再变焦（ADR-0032、ADR-0038）。 攀爬只适用于树干与树冠；建造的墙、围墙、屋顶与流式建筑只阻挡不可攀爬。
 - [ ] 战斗传送动量、信标发射与标记、到达预警时间线与呈现（ADR-0035）。
 - [ ] 树冠缓冲与反弹：四面实体反弹面、连弹逐次更高、侧向反弹；反弹计算按手感设计，不要求严格物理（ADR-0037，未实现）。
 - [ ] 动作系统第一切片之后的剩余切片（ADR-0032）。
 
 ## 4. 建造
 
-玩家建造的结构与地形编辑，从方案到分阶段输入持久化。代码：`crates/ludifex-app/src/{build,build_kind,build_wall,build_house}.rs`；裁决 ADR-0028。
+玩家建造的结构与地形编辑，从方案到分阶段输入持久化。代码：`crates/ludifex-app/src/{build,build_kind,build_wall,build_enclosure,build_roof}.rs`；裁决 ADR-0028。
 
 - [x] 建造是旁观的辅助模式：`B` 开径向菜单，`Ctrl+B` 地形编辑，`Esc` 退出，俯视模式下笔刷禁用（ADR-0038）。
-- [x] 动态建造种类：`BuildRegistry` + `BuildKind` 工厂与阶段类型化方案（墙 Curve/Frame/Volume/Filled、房屋 Outline/Frame/Hollow/Hollowed、选择 Empty/Box）（ADR-0028）。
+- [x] 动态建造种类：`BuildRegistry` 由 `BuildKind` 工厂组成，方案按阶段枚举（wall / fence：Curve/Frame/Volume/Filled；enclosure：Outline/Frame/Hollow/Hollowed；select：Empty/Box；roof：Base/Frame/Volume/Filled，可调脊长、高度、厚度）（ADR-0028）。所有建造厚度设置统一用滚轮，向上加厚。
 - [x] 分阶段建筑用户数据：各阶段输入（`StagedBuildingInputs`）持久化，加载时由方案重建几何与碰撞（ADR-0034）。
 - [x] 地面工具、Blender 式 1 像素线框、贴地十字与框选工具；个人标记与场景建筑都持久化（ADR-0023、ADR-0028、ADR-0034）。
 - [x] 传送阵作为特殊建筑：底座+立柱几何与 `array add|list|remove|teleport` 命令（ADR-0034）。

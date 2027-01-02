@@ -768,7 +768,9 @@ impl LudifexObstacles {
         support
     }
 
-    /// Top of a climbable built wall/house blocking the player at `(x, z)`.
+    /// Top of a climbable tree surface (trunk/canopy solid box, or canopy
+    /// floor platform) overlapping the player at `(x, z)`. Built walls, houses
+    /// and streamed buildings are deliberately not climbable.
     pub fn climbable_top(
         &self,
         x: f32,
@@ -779,24 +781,7 @@ impl LudifexObstacles {
     ) -> Option<f32> {
         let point = Vec2::new(x, z);
         let mut best: Option<f32> = None;
-        for segment in &self.built_segments {
-            if feet_y >= segment.top - 0.02 || feet_y + body_height <= segment.bottom {
-                continue;
-            }
-            let start = Vec2::from(segment.a);
-            let end = Vec2::from(segment.b);
-            let line = end - start;
-            let length_sq = line.length_squared();
-            let t = if length_sq > 1e-8 {
-                ((point - start).dot(line) / length_sq).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            if (point - (start + line * t)).length() <= segment.radius + radius + 0.08 {
-                best = Some(best.map_or(segment.top, |current: f32| current.max(segment.top)));
-            }
-        }
-        for box_collider in &self.built_boxes {
+        for box_collider in &self.static_boxes {
             if feet_y >= box_collider.top - 0.02 || feet_y + body_height <= box_collider.bottom {
                 continue;
             }
@@ -810,6 +795,17 @@ impl LudifexObstacles {
                 best = Some(best.map_or(box_collider.top, |current: f32| {
                     current.max(box_collider.top)
                 }));
+            }
+        }
+        for platform in &self.canopy_platforms {
+            let bottom = platform.top - platform.thickness.max(0.0);
+            if feet_y >= platform.top - 0.02 || feet_y + body_height <= bottom {
+                continue;
+            }
+            if (point.x - platform.center[0]).abs() <= platform.half[0] + radius + 0.08
+                && (point.y - platform.center[1]).abs() <= platform.half[1] + radius + 0.08
+            {
+                best = Some(best.map_or(platform.top, |current: f32| current.max(platform.top)));
             }
         }
         best

@@ -613,8 +613,6 @@ impl Operator for LocomotionOperator {
             ];
             let resolved = physics.resolve(from, desired, state.feet_y, PLAYER_RADIUS, body_height);
             let [next_x, next_z] = physics.clamp_point(resolved[0], resolved[1]);
-            let blocked =
-                (resolved[0] - desired[0]).abs() + (resolved[1] - desired[1]).abs() > 0.01;
             let forward_held = axis[2] > 0.3;
             let climb_top =
                 physics.climbable_top(next_x, next_z, state.feet_y, PLAYER_RADIUS, STAND_HEIGHT);
@@ -630,8 +628,7 @@ impl Operator for LocomotionOperator {
                     state.grounded = false;
                     state.jumps_used = 1;
                 }
-            } else if blocked
-                && forward_held
+            } else if forward_held
                 && !matches!(
                     state.action,
                     MoveAction::Crouch | MoveAction::Crawl | MoveAction::Slide

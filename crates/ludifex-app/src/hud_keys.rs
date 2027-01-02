@@ -278,7 +278,18 @@ mod tests {
         let keys: Vec<&str> = hints.iter().map(|(key, _)| *key).collect();
         assert_eq!(
             keys,
-            vec!["1", "2", "3", "Alt+Wheel", "Alt+Mouse", "B", "Tab", "Esc"]
+            vec![
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "Alt+Wheel",
+                "Alt+Mouse",
+                "B",
+                "Tab",
+                "Esc"
+            ]
         );
     }
 

@@ -8,8 +8,9 @@
 mod animals;
 mod asset_mode;
 mod build;
-mod build_house;
+mod build_enclosure;
 mod build_kind;
+mod build_roof;
 mod build_select;
 mod build_wall;
 mod canopy;
@@ -480,6 +481,73 @@ struct SceneSnapshot {
     teleport_history: Vec<[f32; 3]>,
 }
 
+#[derive(Deserialize)]
+struct LegacyStagedBuildingInputs {
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    stage: u8,
+    #[serde(default)]
+    curve: Vec<crate::build_kind::CurvePointInput>,
+    #[serde(default)]
+    closed: bool,
+    #[serde(default)]
+    thickness: f32,
+    #[serde(default)]
+    height: f32,
+    #[serde(default)]
+    foundations: Vec<crate::build_kind::FoundationInput>,
+    #[serde(default)]
+    decorations: Vec<crate::build_kind::DecorationInput>,
+    #[serde(default)]
+    fill_progress: f32,
+}
+
+impl From<LegacyStagedBuildingInputs> for StagedBuildingInputs {
+    fn from(legacy: LegacyStagedBuildingInputs) -> Self {
+        Self {
+            kind: legacy.kind,
+            stage: legacy.stage,
+            curve: legacy.curve,
+            closed: legacy.closed,
+            thickness: legacy.thickness,
+            height: legacy.height,
+            foundations: legacy.foundations,
+            decorations: legacy.decorations,
+            fill_progress: legacy.fill_progress,
+            ridge_length: 0.0,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct LegacyBuildingPlacement {
+    id: u32,
+    #[serde(default)]
+    name: String,
+    position: [f32; 3],
+    yaw: f32,
+    width: f32,
+    depth: f32,
+    height: f32,
+    stages: LegacyStagedBuildingInputs,
+}
+
+impl From<LegacyBuildingPlacement> for BuildingPlacement {
+    fn from(legacy: LegacyBuildingPlacement) -> Self {
+        Self {
+            id: legacy.id,
+            name: legacy.name,
+            position: legacy.position,
+            yaw: legacy.yaw,
+            width: legacy.width,
+            depth: legacy.depth,
+            height: legacy.height,
+            stages: legacy.stages.into(),
+        }
+    }
+}
+
 /// Pre-history snapshot layout kept for loading existing scene files: postcard
 /// has no trailing-field default, so the new layout is tried first and this
 /// legacy layout is the fallback.
@@ -494,11 +562,11 @@ struct LegacySceneSnapshot {
     player_speed: f32,
     anchor: [f32; 3],
     #[serde(default)]
-    buildings: Vec<BuildingPlacement>,
+    buildings: Vec<LegacyBuildingPlacement>,
     #[serde(default)]
     markers: Vec<MapMarker>,
     #[serde(default)]
-    staged_plans: Vec<StagedBuildingInputs>,
+    staged_plans: Vec<LegacyStagedBuildingInputs>,
 }
 
 impl From<LegacySceneSnapshot> for SceneSnapshot {
@@ -512,9 +580,9 @@ impl From<LegacySceneSnapshot> for SceneSnapshot {
             player_pitch: legacy.player_pitch,
             player_speed: legacy.player_speed,
             anchor: legacy.anchor,
-            buildings: legacy.buildings,
+            buildings: legacy.buildings.into_iter().map(Into::into).collect(),
             markers: legacy.markers,
-            staged_plans: legacy.staged_plans,
+            staged_plans: legacy.staged_plans.into_iter().map(Into::into).collect(),
             teleport_history: Vec::new(),
         }
     }
@@ -3260,6 +3328,7 @@ fn drive_buildings(
         height,
         decorations: Vec::new(),
         fill_progress: 1.0,
+        ridge_length: 0.0,
     };
     registry.buildings.push(BuildingPlacement {
         id,
@@ -3327,6 +3396,7 @@ fn place_teleport_array(
             foundations: Vec::new(),
             decorations: Vec::new(),
             fill_progress: 1.0,
+            ridge_length: 0.0,
         },
     });
     registry.revision = registry.revision.wrapping_add(1);
@@ -5634,6 +5704,7 @@ mod tests {
             height: 4.0,
             decorations: Vec::new(),
             fill_progress: 0.5,
+            ridge_length: 0.0,
         };
         assert_eq!(stages.fill_progress, 0.5);
         let parts = building_parts(&building);

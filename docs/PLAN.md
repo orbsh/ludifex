@@ -51,17 +51,17 @@ Combat and movement: spells (element magic) and melee/action moves. Code: `ludif
 ### Melee and movement
 - [x] Action system first slice: state-derived flying kick, wheel steering/spin kick and leg clash, with `PlayerInput.wheel_steps` as a first-class input (ADR-0032).
 - [x] Melee lock and qi-track duel (ADR-0030).
-- [x] Locomotion: walk/run/jump/dash/side-step/slide/crawl/climb with double-tap and buffer timers; Embodied wheel is the leg action input and no longer zooms (ADR-0032, ADR-0038).
+- [x] Locomotion: walk/run/jump/dash/side-step/slide/crawl/climb with double-tap and buffer timers; Embodied wheel is the leg action input and no longer zooms (ADR-0032, ADR-0038). Climbing applies to tree trunks/canopy only; built walls, enclosures, roofs and streamed buildings block without being climbable.
 - [ ] Combat teleport momentum, beacon launch and marks, arrival warning timeline and presentation (ADR-0035).
 - [ ] Canopy cushion and rebound: solid bounce surfaces from all sides, chained rebounds rise higher, lateral rebound; rebound math is game-feel tuned and need not obey strict physics (ADR-0037, not implemented).
 - [ ] Remaining action-system slices beyond the first slice (ADR-0032).
 
 ## 4. Building (建造)
 
-Player-built structures and terrain editing, from plans to persisted stage inputs. Code: `crates/ludifex-app/src/{build,build_kind,build_wall,build_house}.rs`; ruling ADR-0028.
+Player-built structures and terrain editing, from plans to persisted stage inputs. Code: `crates/ludifex-app/src/{build,build_kind,build_wall,build_enclosure,build_roof}.rs`; ruling ADR-0028.
 
 - [x] Build (建造) is the Observer auxiliary mode: `B` opens the radial, `Ctrl+B` edits terrain, `Esc` exits, and brushes are disabled in top-down modes (ADR-0038).
-- [x] Dynamic build kinds: `BuildRegistry` of `BuildKind` factories with stage-typed plans (wall Curve/Frame/Volume/Filled, house Outline/Frame/Hollow/Hollowed, select Empty/Box) (ADR-0028).
+- [x] Dynamic build kinds: `BuildRegistry` of `BuildKind` factories with stage-typed plans (wall / fence Curve/Frame/Volume/Filled, enclosure Outline/Frame/Hollow/Hollowed, select Empty/Box, roof Base/Frame/Volume/Filled with ridge length, height and thickness) (ADR-0028). Build thickness controls all use the wheel with wheel-up = thicker.
 - [x] Staged building user data: per-stage inputs (`StagedBuildingInputs`) persist and plans rebuild geometry/colliders on load (ADR-0034).
 - [x] Ground tools, Blender-style 1 px wireframe, ground-projected cross and box tools; personal markers and scene buildings both persist (ADR-0023, ADR-0028, ADR-0034).
 - [x] Teleport arrays as special buildings with pad-plus-posts geometry and `array add|list|remove|teleport` commands (ADR-0034).

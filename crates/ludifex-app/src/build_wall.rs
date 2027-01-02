@@ -52,19 +52,62 @@ pub(crate) enum WallStage {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WallVariant {
+    Wall,
+    Fence,
+}
+
+impl WallVariant {
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            WallVariant::Wall => "wall",
+            WallVariant::Fence => "fence",
+        }
+    }
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            WallVariant::Wall => "Wall",
+            WallVariant::Fence => "Fence",
+        }
+    }
+    pub(crate) fn default_thickness(self) -> f32 {
+        match self {
+            WallVariant::Wall => DEFAULT_THICKNESS,
+            WallVariant::Fence => 2.0 * crate::build_kind::CUN_METERS,
+        }
+    }
+    pub(crate) fn default_height(self) -> f32 {
+        match self {
+            WallVariant::Wall => DEFAULT_HEIGHT,
+            WallVariant::Fence => 4.0 * crate::build_kind::CHI_METERS,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct WallPlan {
     pub stage: WallStage,
+    pub variant: WallVariant,
 }
 
 impl WallPlan {
     pub(crate) fn new() -> Self {
+        Self::with_variant(WallVariant::Wall)
+    }
+
+    pub(crate) fn fence() -> Self {
+        Self::with_variant(WallVariant::Fence)
+    }
+
+    pub(crate) fn with_variant(variant: WallVariant) -> Self {
         Self {
             stage: WallStage::Curve {
                 route: Vec::new(),
                 closed: false,
                 grab_offset: None,
             },
+            variant,
         }
     }
 
@@ -146,16 +189,30 @@ impl BuildKind for WallKind {
         "wall"
     }
     fn label(&self) -> &'static str {
-        "City Wall"
+        "Wall"
     }
     fn create_plan(&self) -> Box<dyn BuildPlan> {
         Box::new(WallPlan::new())
     }
 }
 
+pub(crate) struct FenceKind;
+
+impl BuildKind for FenceKind {
+    fn id(&self) -> &'static str {
+        "fence"
+    }
+    fn label(&self) -> &'static str {
+        "Fence"
+    }
+    fn create_plan(&self) -> Box<dyn BuildPlan> {
+        Box::new(WallPlan::fence())
+    }
+}
+
 impl BuildPlan for WallPlan {
     fn kind_id(&self) -> &'static str {
-        "wall"
+        self.variant.id()
     }
 
     fn stage(&self) -> u8 {
@@ -185,8 +242,8 @@ impl BuildPlan for WallPlan {
                     self.stage = WallStage::Frame {
                         route,
                         closed,
-                        thickness: DEFAULT_THICKNESS,
-                        height: DEFAULT_HEIGHT,
+                        thickness: self.variant.default_thickness(),
+                        height: self.variant.default_height(),
                     };
                     true
                 } else {
@@ -275,8 +332,8 @@ impl BuildPlan for WallPlan {
                 self.stage = WallStage::Frame {
                     route,
                     closed,
-                    thickness: DEFAULT_THICKNESS,
-                    height: DEFAULT_HEIGHT,
+                    thickness: self.variant.default_thickness(),
+                    height: self.variant.default_height(),
                 };
                 DeleteOutcome::Changed
             }
@@ -322,7 +379,7 @@ impl BuildPlan for WallPlan {
         let thickness = self
             .dimensions()
             .map(|(thickness, _)| thickness)
-            .unwrap_or(DEFAULT_THICKNESS);
+            .unwrap_or(self.variant.default_thickness());
         let threshold = (thickness * 0.75).max(1.2);
         let sampled = sample_curve(self.route(), self.closed());
         if sampled.is_empty() {
@@ -496,9 +553,10 @@ impl BuildPlan for WallPlan {
     }
 
     fn prompt(&self) -> String {
+        let title = self.variant.title();
         match &self.stage {
             WallStage::Curve { route, closed, .. } => format!(
-                "City Wall stage 1 curve: click ground adds control point, hold-drag sets curve handle ({} points{})  click first point / C {}  Enter finish  Backspace undo  Esc exit",
+                "{title} stage 1 curve: click ground adds control point, hold-drag sets curve handle ({} points{})  click first point / C {}  Enter finish  Backspace undo  Esc exit",
                 route.len(),
                 if *closed { ", closed" } else { "" },
                 if *closed { "open" } else { "close" },
@@ -506,24 +564,27 @@ impl BuildPlan for WallPlan {
             WallStage::Frame {
                 thickness, height, ..
             } => format!(
-                "City Wall stage 2 frame: wheel thickness {}, mouse up/down height {}  volume {:.1} m3  Enter confirm frame  Del undo  Esc deselect",
+                "{title} stage 2 frame: wheel thickness {} (up thickens), mouse up/down height {}  volume {:.1} m3  Enter confirm frame  Del undo  Esc deselect",
                 format_length(*thickness),
                 format_length(*height),
                 self.volume()
             ),
             WallStage::Volume { .. } => format!(
-                "City Wall stage 3 fill: frame volume {:.1} m3  Enter fill (material debt allowed)  Del undo stage  Esc deselect",
+                "{title} stage 3 fill: frame volume {:.1} m3  Enter fill (material debt allowed)  Del undo stage  Esc deselect",
                 self.volume()
             ),
             WallStage::Filled { .. } => format!(
-                "City Wall filled: volume {:.1} m3  Del undo fill  Esc deselect",
+                "{title} filled: volume {:.1} m3  Del undo fill  Esc deselect",
                 self.volume()
             ),
         }
     }
 
     fn banner(&self) -> String {
-        "BUILD MODE · CITY WALL — Esc/B exit".to_string()
+        format!(
+            "BUILD MODE · {} — Esc/B exit",
+            self.variant.title().to_uppercase()
+        )
     }
 
     fn hints(&self) -> Vec<(&'static str, String)> {
@@ -596,7 +657,7 @@ impl BuildPlan for WallPlan {
             return None;
         }
         Some(StagedBuildingInputs {
-            kind: "wall".to_string(),
+            kind: self.variant.id().to_string(),
             stage,
             curve: route
                 .iter()
@@ -611,11 +672,12 @@ impl BuildPlan for WallPlan {
             foundations: Vec::new(),
             decorations: Vec::<DecorationInput>::new(),
             fill_progress,
+            ridge_length: 0.0,
         })
     }
 
     fn restore_staged(&mut self, data: &StagedBuildingInputs) -> bool {
-        if data.kind != "wall" || data.curve.len() < 2 {
+        if data.kind != self.variant.id() || data.curve.len() < 2 {
             return false;
         }
         let route: Vec<CurvePoint> = data
@@ -629,12 +691,12 @@ impl BuildPlan for WallPlan {
         let thickness = if data.thickness > 0.0 {
             data.thickness
         } else {
-            DEFAULT_THICKNESS
+            self.variant.default_thickness()
         };
         let height = if data.height > 0.0 {
             data.height
         } else {
-            DEFAULT_HEIGHT
+            self.variant.default_height()
         };
         self.stage = match data.stage {
             0 => WallStage::Curve {

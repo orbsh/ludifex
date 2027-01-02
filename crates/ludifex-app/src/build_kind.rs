@@ -176,6 +176,7 @@ pub(crate) struct PointerCtx<'a> {
     pub map: Option<&'a HeightMap>,
     pub ground_at: &'a dyn Fn(Vec2) -> Option<[f32; 2]>,
     pub plane_at: &'a dyn Fn(Vec2, f32) -> Option<[f32; 2]>,
+    pub accum_x: f32,
     pub accum_y: f32,
     pub accum_wheel: f32,
 }
@@ -238,6 +239,9 @@ pub(crate) struct StagedBuildingInputs {
     /// How much material has been filled (0..=1).
     #[serde(default)]
     pub fill_progress: f32,
+    /// Tent/roof ridge length along the base length axis (0 = point apex).
+    #[serde(default)]
+    pub ridge_length: f32,
 }
 
 /// One build instance, stage-typed inside its implementation.

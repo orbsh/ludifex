@@ -14,7 +14,7 @@ use crate::build_kind::{
 };
 
 const FOUNDATION_HALF: f32 = 2.0;
-const HOUSE_SHELL: f32 = 0.3;
+const ENCLOSURE_SHELL: f32 = 0.3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum FoundationShape {
@@ -55,7 +55,7 @@ pub(crate) enum FoundationDrag {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum HouseStage {
+pub(crate) enum EnclosureStage {
     /// Stage 0: foundations drawn/edited as thin ground outlines.
     Outline {
         foundations: Vec<Foundation>,
@@ -86,14 +86,14 @@ pub(crate) enum HouseStage {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct HousePlan {
-    pub stage: HouseStage,
+pub(crate) struct EnclosurePlan {
+    pub stage: EnclosureStage,
 }
 
-impl HousePlan {
+impl EnclosurePlan {
     pub(crate) fn new() -> Self {
         Self {
-            stage: HouseStage::Outline {
+            stage: EnclosureStage::Outline {
                 foundations: Vec::new(),
                 selected_foundation: None,
                 shape: FoundationShape::Square,
@@ -106,40 +106,40 @@ impl HousePlan {
 
     pub(crate) fn foundations(&self) -> &[Foundation] {
         match &self.stage {
-            HouseStage::Outline { foundations, .. }
-            | HouseStage::Frame { foundations, .. }
-            | HouseStage::Hollow { foundations, .. }
-            | HouseStage::Hollowed { foundations, .. } => foundations,
+            EnclosureStage::Outline { foundations, .. }
+            | EnclosureStage::Frame { foundations, .. }
+            | EnclosureStage::Hollow { foundations, .. }
+            | EnclosureStage::Hollowed { foundations, .. } => foundations,
         }
     }
 
     fn height(&self) -> Option<f32> {
         match &self.stage {
-            HouseStage::Outline { .. } => None,
-            HouseStage::Frame { height, .. }
-            | HouseStage::Hollow { height, .. }
-            | HouseStage::Hollowed { height, .. } => Some(*height),
+            EnclosureStage::Outline { .. } => None,
+            EnclosureStage::Frame { height, .. }
+            | EnclosureStage::Hollow { height, .. }
+            | EnclosureStage::Hollowed { height, .. } => Some(*height),
         }
     }
 
     pub(crate) fn foundations_mut(&mut self) -> Option<(&mut Vec<Foundation>, &mut Option<usize>)> {
         match &mut self.stage {
-            HouseStage::Outline {
+            EnclosureStage::Outline {
                 foundations,
                 selected_foundation,
                 ..
             }
-            | HouseStage::Frame {
+            | EnclosureStage::Frame {
                 foundations,
                 selected_foundation,
                 ..
             }
-            | HouseStage::Hollow {
+            | EnclosureStage::Hollow {
                 foundations,
                 selected_foundation,
                 ..
             }
-            | HouseStage::Hollowed {
+            | EnclosureStage::Hollowed {
                 foundations,
                 selected_foundation,
                 ..
@@ -158,7 +158,7 @@ impl HousePlan {
 
     #[cfg(test)]
     pub(crate) fn add_foundation(&mut self, point: [f32; 2]) -> Option<usize> {
-        if let HouseStage::Outline {
+        if let EnclosureStage::Outline {
             foundations,
             selected_foundation,
             shape,
@@ -181,7 +181,7 @@ impl HousePlan {
     }
 
     pub(crate) fn subdivide_foundation(&mut self) -> bool {
-        let HouseStage::Outline {
+        let EnclosureStage::Outline {
             foundations,
             selected_foundation,
             ..
@@ -232,7 +232,7 @@ impl HousePlan {
 
     #[cfg(test)]
     pub(crate) fn step_height(&mut self, y_steps: i32) -> bool {
-        let HouseStage::Frame { height, .. } = &mut self.stage else {
+        let EnclosureStage::Frame { height, .. } = &mut self.stage else {
             return false;
         };
         if y_steps == 0 {
@@ -268,36 +268,36 @@ impl HousePlan {
     }
 }
 
-pub(crate) struct HouseKind;
+pub(crate) struct EnclosureKind;
 
-impl BuildKind for HouseKind {
+impl BuildKind for EnclosureKind {
     fn id(&self) -> &'static str {
-        "house"
+        "enclosure"
     }
     fn label(&self) -> &'static str {
-        "House"
+        "Enclosure"
     }
     fn create_plan(&self) -> Box<dyn BuildPlan> {
-        Box::new(HousePlan::new())
+        Box::new(EnclosurePlan::new())
     }
 }
 
-impl BuildPlan for HousePlan {
+impl BuildPlan for EnclosurePlan {
     fn kind_id(&self) -> &'static str {
-        "house"
+        "enclosure"
     }
 
     fn stage(&self) -> u8 {
         match self.stage {
-            HouseStage::Outline { .. } => 0,
-            HouseStage::Frame { .. } => 1,
-            HouseStage::Hollow { .. } => 2,
-            HouseStage::Hollowed { .. } => 3,
+            EnclosureStage::Outline { .. } => 0,
+            EnclosureStage::Frame { .. } => 1,
+            EnclosureStage::Hollow { .. } => 2,
+            EnclosureStage::Hollowed { .. } => 3,
         }
     }
 
     fn confirm(&mut self) -> bool {
-        let placeholder = HouseStage::Outline {
+        let placeholder = EnclosureStage::Outline {
             foundations: Vec::new(),
             selected_foundation: None,
             shape: FoundationShape::Square,
@@ -306,14 +306,14 @@ impl BuildPlan for HousePlan {
             ground_y: 0.0,
         };
         match std::mem::replace(&mut self.stage, placeholder) {
-            HouseStage::Outline {
+            EnclosureStage::Outline {
                 foundations,
                 selected_foundation,
                 shape,
                 ..
             } => {
                 if foundations.is_empty() {
-                    self.stage = HouseStage::Outline {
+                    self.stage = EnclosureStage::Outline {
                         foundations,
                         selected_foundation,
                         shape,
@@ -323,7 +323,7 @@ impl BuildPlan for HousePlan {
                     };
                     false
                 } else {
-                    self.stage = HouseStage::Frame {
+                    self.stage = EnclosureStage::Frame {
                         foundations,
                         selected_foundation,
                         height: DEFAULT_HEIGHT,
@@ -331,36 +331,36 @@ impl BuildPlan for HousePlan {
                     true
                 }
             }
-            HouseStage::Frame {
+            EnclosureStage::Frame {
                 foundations,
                 selected_foundation,
                 height,
             } => {
-                self.stage = HouseStage::Hollow {
+                self.stage = EnclosureStage::Hollow {
                     foundations,
                     selected_foundation,
                     height,
                 };
                 true
             }
-            HouseStage::Hollow {
+            EnclosureStage::Hollow {
                 foundations,
                 selected_foundation,
                 height,
             } => {
-                self.stage = HouseStage::Hollowed {
+                self.stage = EnclosureStage::Hollowed {
                     foundations,
                     selected_foundation,
                     height,
                 };
                 true
             }
-            HouseStage::Hollowed {
+            EnclosureStage::Hollowed {
                 foundations,
                 selected_foundation,
                 height,
             } => {
-                self.stage = HouseStage::Hollowed {
+                self.stage = EnclosureStage::Hollowed {
                     foundations,
                     selected_foundation,
                     height,
@@ -371,7 +371,7 @@ impl BuildPlan for HousePlan {
     }
 
     fn delete_latest(&mut self) -> DeleteOutcome {
-        let placeholder = HouseStage::Outline {
+        let placeholder = EnclosureStage::Outline {
             foundations: Vec::new(),
             selected_foundation: None,
             shape: FoundationShape::Square,
@@ -380,34 +380,34 @@ impl BuildPlan for HousePlan {
             ground_y: 0.0,
         };
         match std::mem::replace(&mut self.stage, placeholder) {
-            HouseStage::Hollowed {
+            EnclosureStage::Hollowed {
                 foundations,
                 selected_foundation,
                 height,
             } => {
-                self.stage = HouseStage::Hollow {
+                self.stage = EnclosureStage::Hollow {
                     foundations,
                     selected_foundation,
                     height,
                 };
             }
-            HouseStage::Hollow {
+            EnclosureStage::Hollow {
                 foundations,
                 selected_foundation,
                 height: _,
             } => {
-                self.stage = HouseStage::Frame {
+                self.stage = EnclosureStage::Frame {
                     foundations,
                     selected_foundation,
                     height: DEFAULT_HEIGHT,
                 };
             }
-            HouseStage::Frame {
+            EnclosureStage::Frame {
                 foundations: _,
                 selected_foundation: _,
                 height: _,
             } => {
-                self.stage = HouseStage::Outline {
+                self.stage = EnclosureStage::Outline {
                     foundations: Vec::new(),
                     selected_foundation: None,
                     shape: FoundationShape::Square,
@@ -416,7 +416,7 @@ impl BuildPlan for HousePlan {
                     ground_y: 0.0,
                 };
             }
-            HouseStage::Outline {
+            EnclosureStage::Outline {
                 mut foundations,
                 selected_foundation,
                 shape,
@@ -431,7 +431,7 @@ impl BuildPlan for HousePlan {
                 } else {
                     foundations.pop();
                 }
-                self.stage = HouseStage::Outline {
+                self.stage = EnclosureStage::Outline {
                     foundations,
                     selected_foundation: None,
                     shape,
@@ -447,7 +447,7 @@ impl BuildPlan for HousePlan {
     fn key(&mut self, key: BuildKey) -> bool {
         match key {
             BuildKey::Digit1 | BuildKey::Digit2 | BuildKey::Digit3 | BuildKey::Cycle => {
-                if let HouseStage::Outline { shape, .. } = &mut self.stage {
+                if let EnclosureStage::Outline { shape, .. } = &mut self.stage {
                     let next = match key {
                         BuildKey::Digit1 => FoundationShape::Square,
                         BuildKey::Digit2 => FoundationShape::Circle,
@@ -478,7 +478,7 @@ impl BuildPlan for HousePlan {
             return;
         };
         let center = self.foundations()[index].center;
-        if let HouseStage::Outline {
+        if let EnclosureStage::Outline {
             selected_foundation,
             drag,
             grab_offset,
@@ -492,7 +492,7 @@ impl BuildPlan for HousePlan {
     }
 
     fn handle_press(&mut self, handle: &str, ctx: &mut PointerCtx<'_>) {
-        let HouseStage::Outline {
+        let EnclosureStage::Outline {
             selected_foundation,
             drag,
             grab_offset,
@@ -530,7 +530,7 @@ impl BuildPlan for HousePlan {
     fn pointer(&mut self, ctx: &mut PointerCtx<'_>) -> bool {
         let mut changed = false;
         match &mut self.stage {
-            HouseStage::Outline {
+            EnclosureStage::Outline {
                 foundations,
                 selected_foundation,
                 shape,
@@ -632,7 +632,7 @@ impl BuildPlan for HousePlan {
                     }
                 }
             }
-            HouseStage::Frame { height, .. } => {
+            EnclosureStage::Frame { height, .. } => {
                 ctx.accum_y -= ctx.mdy;
                 let sy = (ctx.accum_y / STEP_PIXELS).trunc() as i32;
                 if sy != 0 {
@@ -644,13 +644,13 @@ impl BuildPlan for HousePlan {
                     ctx.accum_y -= sy as f32 * STEP_PIXELS;
                 }
             }
-            HouseStage::Hollow { .. } | HouseStage::Hollowed { .. } => {}
+            EnclosureStage::Hollow { .. } | EnclosureStage::Hollowed { .. } => {}
         }
         changed
     }
 
     fn wire(&self, out: &mut LineSegments, map: &HeightMap) {
-        build_house_wire(out, self, map);
+        build_enclosure_wire(out, self, map);
     }
 
     fn obstacles(&self, out: &mut BuiltObstacles, map: &HeightMap) {
@@ -679,7 +679,7 @@ impl BuildPlan for HousePlan {
     }
 
     fn handles(&self, map: &HeightMap) -> Vec<BuildHandleSpec> {
-        let HouseStage::Outline {
+        let EnclosureStage::Outline {
             foundations,
             selected_foundation,
             ..
@@ -716,24 +716,24 @@ impl BuildPlan for HousePlan {
 
     fn prompt(&self) -> String {
         match &self.stage {
-            HouseStage::Outline { .. } => "House stage 1 foundation: click ground to place outline (1 square 2 circle 3 polygon)  drag handles move/squash/rotate  I subdivide  X delete partition  Enter finish  Esc deselect".to_string(),
-            HouseStage::Frame { height, .. } => format!(
-                "House stage 2 frame: move mouse up/down height {}  Enter confirm frame  Del undo  Esc deselect",
+            EnclosureStage::Outline { .. } => "Enclosure stage 1 foundation: click ground to place outline (1 square 2 circle 3 polygon)  drag handles move/squash/rotate  I subdivide  X delete partition  Enter finish  Esc deselect".to_string(),
+            EnclosureStage::Frame { height, .. } => format!(
+                "Enclosure stage 2 frame: move mouse up/down height {}  Enter confirm frame  Del undo  Esc deselect",
                 format_length(*height)
             ),
-            HouseStage::Hollow { .. } => "House stage 3 hollow: Enter hollow interior  Del undo stage  Esc deselect".to_string(),
-            HouseStage::Hollowed { .. } => "House hollow frame done  Del undo stage  Esc deselect".to_string(),
+            EnclosureStage::Hollow { .. } => "Enclosure stage 3 hollow: Enter hollow interior  Del undo stage  Esc deselect".to_string(),
+            EnclosureStage::Hollowed { .. } => "Enclosure hollow frame done  Del undo stage  Esc deselect".to_string(),
         }
     }
 
     fn banner(&self) -> String {
-        "BUILD MODE · HOUSE — Esc/B exit".to_string()
+        "BUILD MODE · ENCLOSURE — Esc/B exit".to_string()
     }
 
     fn hints(&self) -> Vec<(&'static str, String)> {
         let mut hints = Vec::new();
         match &self.stage {
-            HouseStage::Outline { .. } => {
+            EnclosureStage::Outline { .. } => {
                 hints.push(("1", "Square".to_string()));
                 hints.push(("2", "Circle".to_string()));
                 hints.push(("3", "Polygon".to_string()));
@@ -742,16 +742,16 @@ impl BuildPlan for HousePlan {
                 hints.push(("X", "Delete partition".to_string()));
                 hints.push(("Enter", "Finish foundation".to_string()));
             }
-            HouseStage::Frame { height, .. } => {
+            EnclosureStage::Frame { height, .. } => {
                 hints.push(("Mouse ↕", format!("Height {}", format_length(*height))));
                 hints.push(("Enter", "Confirm frame".to_string()));
                 hints.push(("Del", "Undo stage".to_string()));
             }
-            HouseStage::Hollow { .. } => {
+            EnclosureStage::Hollow { .. } => {
                 hints.push(("Enter", "Hollow interior".to_string()));
                 hints.push(("Del", "Undo stage".to_string()));
             }
-            HouseStage::Hollowed { .. } => {
+            EnclosureStage::Hollowed { .. } => {
                 hints.push(("Del", "Undo stage".to_string()));
             }
         }
@@ -760,30 +760,30 @@ impl BuildPlan for HousePlan {
 
     fn staged_data(&self) -> Option<StagedBuildingInputs> {
         let (foundations, height, stage) = match &self.stage {
-            HouseStage::Outline { foundations, .. } => {
+            EnclosureStage::Outline { foundations, .. } => {
                 if foundations.is_empty() {
                     return None;
                 }
                 (foundations, 0.0, 0)
             }
-            HouseStage::Frame {
+            EnclosureStage::Frame {
                 foundations,
                 height,
                 ..
             } => (foundations, *height, 1),
-            HouseStage::Hollow {
+            EnclosureStage::Hollow {
                 foundations,
                 height,
                 ..
             } => (foundations, *height, 2),
-            HouseStage::Hollowed {
+            EnclosureStage::Hollowed {
                 foundations,
                 height,
                 ..
             } => (foundations, *height, 3),
         };
         Some(StagedBuildingInputs {
-            kind: "house".to_string(),
+            kind: "enclosure".to_string(),
             stage,
             curve: Vec::new(),
             closed: false,
@@ -806,11 +806,12 @@ impl BuildPlan for HousePlan {
                 .collect(),
             decorations: Vec::<DecorationInput>::new(),
             fill_progress: if stage == 3 { 1.0 } else { 0.0 },
+            ridge_length: 0.0,
         })
     }
 
     fn restore_staged(&mut self, data: &StagedBuildingInputs) -> bool {
-        if data.kind != "house" || data.foundations.is_empty() {
+        if !matches!(data.kind.as_str(), "enclosure" | "house") || data.foundations.is_empty() {
             return false;
         }
         let foundations: Vec<Foundation> = data
@@ -834,7 +835,7 @@ impl BuildPlan for HousePlan {
             DEFAULT_HEIGHT
         };
         self.stage = match data.stage {
-            0 => HouseStage::Outline {
+            0 => EnclosureStage::Outline {
                 foundations,
                 selected_foundation: None,
                 shape: FoundationShape::Square,
@@ -842,17 +843,17 @@ impl BuildPlan for HousePlan {
                 grab_offset: [0.0; 2],
                 ground_y: 0.0,
             },
-            1 => HouseStage::Frame {
+            1 => EnclosureStage::Frame {
                 foundations,
                 selected_foundation: None,
                 height,
             },
-            2 => HouseStage::Hollow {
+            2 => EnclosureStage::Hollow {
                 foundations,
                 selected_foundation: None,
                 height,
             },
-            _ => HouseStage::Hollowed {
+            _ => EnclosureStage::Hollowed {
                 foundations,
                 selected_foundation: None,
                 height,
@@ -904,7 +905,7 @@ fn partition_segment(a: &Foundation, b: &Foundation) -> Option<(Vec2, Vec2)> {
     }
 }
 
-fn build_house_wire(mesh: &mut LineSegments, house: &HousePlan, map: &HeightMap) {
+fn build_enclosure_wire(mesh: &mut LineSegments, house: &EnclosurePlan, map: &HeightMap) {
     let stage = house.stage();
     let height = house.height().unwrap_or(DEFAULT_HEIGHT);
     for foundation in house.foundations() {
@@ -935,10 +936,10 @@ fn build_house_wire(mesh: &mut LineSegments, house: &HousePlan, map: &HeightMap)
             push_box_edge(mesh, pb, pt, WIRE_WIDTH);
         }
         if stage >= 3 {
-            let inner = inset_foundation(foundation, HOUSE_SHELL);
+            let inner = inset_foundation(foundation, ENCLOSURE_SHELL);
             let inner_outline = foundation_outline(&inner);
-            let inner_bottom = base + HOUSE_SHELL;
-            let inner_top = base + height - HOUSE_SHELL;
+            let inner_bottom = base + ENCLOSURE_SHELL;
+            let inner_top = base + height - ENCLOSURE_SHELL;
             if inner_top > inner_bottom && inner_outline.len() >= 3 {
                 for index in 0..inner_outline.len() {
                     let p = inner_outline[index];

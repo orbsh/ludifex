@@ -24,13 +24,14 @@ use ludifex_bevy::{
 use ludifex_world::{Command, HeightMap, SculptMode, apply};
 
 use crate::FollowCamera;
-use crate::build_house::HouseKind;
+use crate::build_enclosure::EnclosureKind;
 use crate::build_kind::{
     BuildKey, BuildPlan, BuildRegistry, BuiltObstacles, DeleteOutcome, HANDLE_HIT, PointerCtx,
     StagedBuildingInputs, push_ground_line,
 };
+use crate::build_roof::RoofKind;
 use crate::build_select::SelectKind;
-use crate::build_wall::WallKind;
+use crate::build_wall::{FenceKind, WallKind};
 use crate::lowpoly::FlatMesh;
 use crate::viewport_frame::{ViewportFrame, ray_from_screen, world_to_frame_screen};
 
@@ -362,8 +363,10 @@ impl BuildLineStyle {
 
 pub(crate) fn register_builtin_kinds(registry: &mut BuildRegistry) {
     let _ = registry.register(Box::new(WallKind));
-    let _ = registry.register(Box::new(HouseKind));
+    let _ = registry.register(Box::new(EnclosureKind));
     let _ = registry.register(Box::new(SelectKind));
+    let _ = registry.register(Box::new(FenceKind));
+    let _ = registry.register(Box::new(RoofKind));
 }
 
 pub struct LudifexBuildPlugin;
@@ -728,9 +731,12 @@ fn build_pointer(
         mdx += event.delta.x;
         mdy += event.delta.y;
     }
+    // Build thickness convention: positive = wheel up = thicker. The platform
+    // scroll delta is inverted here once so every thickness control (wall,
+    // fence, tent/roof) uses the same "wheel up thickens" sign.
     let mut wheel_scroll = 0.0f32;
     for event in wheel.read() {
-        wheel_scroll += match event.unit {
+        wheel_scroll -= match event.unit {
             MouseScrollUnit::Line => event.y,
             MouseScrollUnit::Pixel => event.y / 60.0,
         };
@@ -871,6 +877,7 @@ fn build_pointer(
                 map,
                 ground_at: &ground_at,
                 plane_at: &plane_at,
+                accum_x: drag.accum_x,
                 accum_y: drag.accum_y,
                 accum_wheel: drag.accum_wheel,
             };
@@ -932,6 +939,7 @@ fn build_pointer(
                 if state.plans[index].pointer(&mut ctx) {
                     state.touch();
                 }
+                drag.accum_x = ctx.accum_x;
                 drag.accum_y = ctx.accum_y;
                 drag.accum_wheel = ctx.accum_wheel;
             }
@@ -1233,8 +1241,8 @@ fn build_influence_ring(mesh: &mut LineSegments, selection: &TerrainEdit, map: &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build_house::{
-        Foundation, FoundationShape, HousePlan, HouseStage, foundations_adjacent,
+    use crate::build_enclosure::{
+        EnclosurePlan, EnclosureStage, Foundation, FoundationShape, foundations_adjacent,
         point_in_foundation,
     };
     use crate::build_kind::{
@@ -1278,21 +1286,21 @@ mod tests {
             .unwrap()
     }
 
-    fn house_plan(state: &BuildState) -> &HousePlan {
+    fn house_plan(state: &BuildState) -> &EnclosurePlan {
         state
             .selected_plan()
             .unwrap()
             .as_any()
-            .downcast_ref::<HousePlan>()
+            .downcast_ref::<EnclosurePlan>()
             .unwrap()
     }
 
-    fn house_plan_mut(state: &mut BuildState) -> &mut HousePlan {
+    fn house_plan_mut(state: &mut BuildState) -> &mut EnclosurePlan {
         state
             .selected_plan_mut()
             .unwrap()
             .as_any_mut()
-            .downcast_mut::<HousePlan>()
+            .downcast_mut::<EnclosurePlan>()
             .unwrap()
     }
 
@@ -1471,7 +1479,7 @@ mod tests {
 
     #[test]
     fn house_foundations_merge_on_adjacent_edges_and_partition_is_deletable() {
-        let mut state = choose_state("house");
+        let mut state = choose_state("enclosure");
         {
             let house = house_plan_mut(&mut state);
             assert_eq!(house.add_foundation([0.0, 0.0]), Some(0));
@@ -1492,7 +1500,7 @@ mod tests {
 
     #[test]
     fn interior_subdivision_splits_a_foundation_into_two_adjacent_rooms() {
-        let mut state = choose_state("house");
+        let mut state = choose_state("enclosure");
         let house = house_plan_mut(&mut state);
         house.add_foundation([0.0, 0.0]);
         assert!(house.subdivide_foundation());
@@ -1515,6 +1523,7 @@ mod tests {
                 thickness: DEFAULT_THICKNESS,
                 height: DEFAULT_HEIGHT,
             },
+            variant: crate::build_wall::WallVariant::Wall,
         };
         let volume = WallPlan {
             stage: WallStage::Volume {
@@ -1523,6 +1532,7 @@ mod tests {
                 thickness: DEFAULT_THICKNESS,
                 height: DEFAULT_HEIGHT,
             },
+            variant: crate::build_wall::WallVariant::Wall,
         };
         let curve = WallPlan {
             stage: WallStage::Curve {
@@ -1530,6 +1540,7 @@ mod tests {
                 closed: false,
                 grab_offset: None,
             },
+            variant: crate::build_wall::WallVariant::Wall,
         };
         let filled = WallPlan {
             stage: WallStage::Filled {
@@ -1538,6 +1549,7 @@ mod tests {
                 thickness: DEFAULT_THICKNESS,
                 height: DEFAULT_HEIGHT,
             },
+            variant: crate::build_wall::WallVariant::Wall,
         };
         let mut frame_stage = LineSegments::default();
         frame.wire(&mut frame_stage, &map);
@@ -1561,18 +1573,18 @@ mod tests {
 
     #[test]
     fn house_stages_confirm_and_height_steps_by_unit() {
-        let mut house = HousePlan::new();
+        let mut house = EnclosurePlan::new();
         let index = house.add_foundation([0.0, 0.0]).unwrap();
         assert_eq!(index, 0);
         assert!(house.confirm());
         assert_eq!(house.stage(), 1);
         assert!(house.step_height(2));
-        let HouseStage::Frame { height, .. } = &house.stage else {
+        let EnclosureStage::Frame { height, .. } = &house.stage else {
             panic!("expected frame stage");
         };
         assert!((*height - (DEFAULT_HEIGHT + 2.0 * UNIT_STEP)).abs() < 1e-5);
         assert!(house.step_height(-1000));
-        let HouseStage::Frame { height, .. } = &house.stage else {
+        let EnclosureStage::Frame { height, .. } = &house.stage else {
             panic!("expected frame stage");
         };
         assert!((*height - MIN_HEIGHT).abs() < 1e-5);
@@ -1584,7 +1596,7 @@ mod tests {
         assert_eq!(house.stage(), 2);
         assert_eq!(house.delete_latest(), DeleteOutcome::Changed);
         assert_eq!(house.stage(), 1);
-        let HouseStage::Frame { height, .. } = &house.stage else {
+        let EnclosureStage::Frame { height, .. } = &house.stage else {
             panic!("expected frame stage");
         };
         assert!((*height - DEFAULT_HEIGHT).abs() < 1e-5);
@@ -1678,22 +1690,26 @@ mod tests {
     #[test]
     fn registry_supports_dynamic_kinds_without_changing_core() {
         let mut registry = registry();
-        assert_eq!(registry.len(), 3);
+        assert_eq!(registry.len(), 5);
         assert_eq!(registry.id_at(1), Some("wall"));
-        assert_eq!(registry.id_at(2), Some("house"));
+        assert_eq!(registry.id_at(2), Some("enclosure"));
         assert_eq!(registry.id_at(3), Some("select"));
-        assert_eq!(registry.id_at(4), None);
+        assert_eq!(registry.id_at(4), Some("fence"));
+        assert_eq!(registry.id_at(5), Some("roof"));
+        assert_eq!(registry.id_at(6), None);
         registry.register(Box::new(PingKind)).unwrap();
         assert!(registry.register(Box::new(PingKind)).is_err());
-        assert_eq!(registry.len(), 4);
-        assert_eq!(registry.id_at(4), Some("ping"));
+        assert_eq!(registry.len(), 6);
+        assert_eq!(registry.id_at(6), Some("ping"));
         assert!(registry.get("ping").is_some());
-        assert_eq!(radial_prompt(&registry).matches("1 Wall").count(), 0);
-        assert!(radial_prompt(&registry).contains("4 Ping"));
+        assert!(radial_prompt(&registry).contains("1 Wall"));
+        assert!(radial_prompt(&registry).contains("4 Fence"));
+        assert!(radial_prompt(&registry).contains("5 Roof"));
+        assert!(radial_prompt(&registry).contains("6 Ping"));
 
         let mut state = BuildState::default();
         state.open_radial();
-        assert!(state.choose_kind_index(&registry, 4));
+        assert!(state.choose_kind_index(&registry, 6));
         assert_eq!(state.mode, BuildMode::Kind);
         assert_eq!(state.active_kind, Some("ping"));
         assert!(!state.active_ground_pointer);
@@ -1765,8 +1781,8 @@ mod tests {
 
         let mut house = BuildState::default();
         house.open_radial();
-        assert!(house.choose_kind(&registry, "house"));
-        house_plan_mut(&mut house).stage = HouseStage::Hollowed {
+        assert!(house.choose_kind(&registry, "enclosure"));
+        house_plan_mut(&mut house).stage = EnclosureStage::Hollowed {
             foundations: vec![Foundation {
                 shape: FoundationShape::Polygon,
                 center: [6.0, 7.0],
@@ -1779,7 +1795,7 @@ mod tests {
         };
         let house_data = house.staged_plans();
         assert_eq!(house_data.len(), 1);
-        assert_eq!(house_data[0].kind, "house");
+        assert_eq!(house_data[0].kind, "enclosure");
         assert_eq!(house_data[0].stage, 3);
         assert_eq!(house_data[0].foundations.len(), 1);
         assert_eq!(house_data[0].foundations[0].shape, "polygon");

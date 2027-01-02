@@ -2083,7 +2083,7 @@ fn jump_long_jump_and_air_jump() {
 }
 
 #[test]
-fn walls_block_from_both_sides_and_can_be_climbed() {
+fn buildings_block_but_are_not_climbable_and_trees_climb() {
     let mut obstacles = LudifexObstacles::default();
     obstacles.built_segments.push(CollisionSegment {
         a: [-5.0, 0.0],
@@ -2102,9 +2102,10 @@ fn walls_block_from_both_sides_and_can_be_climbed() {
         (from_positive[1] - 0.395).abs() < 1e-2,
         "blocked on the other side too: {from_positive:?}"
     );
+    assert_eq!(obstacles.climbable_top(0.0, 0.0, 0.0, 0.32, 1.7), None);
 
-    // Hold forward into a 2 m wall: climb it and stand on top.
-    let (mut app, player) = movement_app();
+    // Built walls/houses block but must never engage climbing.
+    let (mut app, _player) = movement_app();
     app.world_mut()
         .resource_mut::<LudifexObstacles>()
         .built_segments
@@ -2115,30 +2116,54 @@ fn walls_block_from_both_sides_and_can_be_climbed() {
             bottom: 10.0,
             top: 12.0,
         });
+    for _ in 0..50 {
+        tick(&mut app, 0.05, |input| input.move_axis = [0.0, 0.0, 1.0]);
+        assert_ne!(action(&app), MoveAction::Climb, "walls are not climbable");
+    }
+    let loco = app.world().resource::<PlayerLocomotion>();
+    assert!(
+        (loco.feet_y - 10.0).abs() < 0.2,
+        "stays on the ground: {}",
+        loco.feet_y
+    );
+
+    // Tree trunk / canopy (static box + canopy platform) engages climbing and
+    // tops out on the canopy floor.
+    let (mut app, _player) = movement_app();
+    {
+        let mut obstacles = app.world_mut().resource_mut::<LudifexObstacles>();
+        obstacles.static_boxes.push(CollisionBox {
+            center: [64.0, 60.0],
+            half: [0.15, 0.15],
+            rotation: 0.0,
+            bottom: 10.0,
+            top: 14.0,
+        });
+        obstacles.canopy_platforms.push(CanopyPlatform {
+            center: [64.0, 60.0],
+            half: [0.7, 0.7],
+            top: 14.0,
+            thickness: 0.15,
+        });
+    }
     let mut saw_climb = false;
     let mut topped_out = false;
-    for _ in 0..80 {
+    for _ in 0..120 {
         tick(&mut app, 0.05, |input| input.move_axis = [0.0, 0.0, 1.0]);
         if action(&app) == MoveAction::Climb {
             saw_climb = true;
         }
         let loco = app.world().resource::<PlayerLocomotion>();
-        if saw_climb && loco.grounded && loco.feet_y > 11.9 {
+        if saw_climb && loco.grounded && loco.feet_y > 13.9 {
             topped_out = true;
             break;
         }
     }
-    assert!(saw_climb, "walking into a wall engages climbing");
-    assert!(topped_out, "climb reaches the wall top");
+    assert!(saw_climb, "walking into a tree trunk engages climbing");
+    assert!(topped_out, "climb reaches the canopy floor");
     let loco = app.world().resource::<PlayerLocomotion>();
-    assert!(
-        (loco.feet_y - 12.0).abs() < 0.25,
-        "climb finishes standing on the wall top: feet {}",
-        loco.feet_y
-    );
+    assert!((loco.feet_y - 14.0).abs() < 0.25, "feet {}", loco.feet_y);
     assert!(loco.grounded);
-    let pos = player_pos(&app, player);
-    assert!(pos.z < 60.5, "moved onto the wall top: z {}", pos.z);
 }
 
 #[test]
