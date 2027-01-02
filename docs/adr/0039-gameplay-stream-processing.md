@@ -16,6 +16,13 @@ Gameplay interactions grow combinatorially: mixed Embodied/Observer modes (ADR-0
 6. **Determinism and inspection.** Operators are deterministic functions of (state, events, tick); an event trace makes behaviour computable from the model. Tests default to golden event-trace scenarios (feed ticks of events, assert outputs/state) rather than bespoke harnesses.
 7. **Performance stance.** Batching per tick, typed lanes and a static operator graph (dispatch per batch, not per event; no per-event heap allocation or `dyn Any`) keep the cost bounded; a roughly 1–2x gameplay-layer cost against direct calls is accepted because hand-written duplicated logic is not actually faster. Numbers are captured later.
 8. **Extension.** Modules/content packs can register operators and streams (module trait/pack contract); cross-process logic extensions bridge through command envelopes/stream frames later.
+9. **ECS integration is a one-way bridge in four stages, not two sources of truth.**
+   - ECS is sensors plus physics and presentation. Fixed-tick source systems collect raw input and world observations (collision overlaps, ground contact, area enter/leave, teleport arrival, hazards) and push keyed events stamped with tick T into the stream inbox.
+   - The stream runtime runs once per fixed tick between the sources and the kernel Apply stage; it consumes the tick-T inbox, evaluates operators/windows/timers in deterministic order and updates keyed state.
+   - Sinks drain outputs: world mutations become command envelopes through the existing command bus (Emit -> Apply -> Publish); gameplay-state projections are written into ECS mirror components/resources; one-shot reactions become Bevy messages for VFX/SFX/UI.
+   - Keys are stable gameplay ids (character id / world / area), not Bevy `Entity`; keyed state survives entity respawn and chunk unload, and the ECS entity carries a mirror key component.
+   - Gameplay state has one owner (stream keyed state or an operator's state machine); ECS mirror components are read-only projections written only by bridge systems; ECS systems never write gameplay fields directly.
+   - Tick order per fixed tick: sources gather -> stream tick -> command bus Apply -> projection/presentation sinks. Events emitted during tick T may flow to downstream operators in the same tick in topological order; feedback goes to tick T+1 (no unbounded same-tick cascade). Gameplay systems migrate from `Update` to the fixed tick; camera smoothing, animation, rendering and UI stay in `Update` reading mirrors with interpolation.
 
 ## Why not
 
@@ -28,5 +35,6 @@ Gameplay interactions grow combinatorially: mixed Embodied/Observer modes (ADR-0
 
 - New stream runtime module driven by the fixed tick; input normalization migrates there; existing ad-hoc timers (dash/side/slide/buffer, action state) migrate incrementally.
 - Pilot slices: (1) input -> action events, (2) a fighting/combat vertical slice as operators/windows, (3) spells and element interactions.
+- ECS bridge systems: fixed-tick event sources, the stream-tick system, command sinks (via the existing command bus) and mirror-component projections; gameplay systems currently in `Update` (`read_keyboard_mouse`, `drive_player`, `drive_actions`, timers) move to the fixed tick while frame-local systems stay in `Update`.
 - Tests become event-trace scenarios in addition to existing unit tests.
 - Numbers to capture: gameplay-layer cost per tick vs direct calls, per-event allocations, operator count per combat scenario.
