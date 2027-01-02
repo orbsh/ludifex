@@ -842,8 +842,10 @@ pub struct LudifexCamera {
     pub eye_height: f32,
     /// Third-person distance behind the head (Embodied) / free follow distance.
     pub view_distance: f32,
-    /// Top-down camera height above the focus point (metres).
-    pub topdown_height: f32,
+    /// Top-down orbit radius (camera-to-focus distance) in metres. Height
+    /// above the focus and horizontal back-off are derived from the pitch,
+    /// so changing pitch rotates around the focus without moving closer.
+    pub topdown_distance: f32,
     /// Top-down pitch angle below the horizon in radians (default 45°).
     pub topdown_pitch: f32,
     /// Top-down orbit yaw around the focus in radians (Alt+mouse rotate).
@@ -867,7 +869,7 @@ impl Default for LudifexCamera {
             control: ControlMode::Embodied,
             eye_height: 1.7,
             view_distance: 4.5,
-            topdown_height: 24.0,
+            topdown_distance: DEFAULT_TOPDOWN_DISTANCE,
             topdown_pitch: std::f32::consts::FRAC_PI_4,
             topdown_yaw: 0.0,
             topdown_focus: [0.0, 0.0],
@@ -880,18 +882,32 @@ impl Default for LudifexCamera {
 
 pub const MIN_VIEW_DISTANCE: f32 = 0.0;
 pub const MAX_VIEW_DISTANCE: f32 = 24.0;
-/// Top-down camera height limits (metres above the focus point).
-pub const MIN_TOPDOWN_HEIGHT: f32 = 4.0;
-pub const MAX_TOPDOWN_HEIGHT: f32 = 80.0;
-/// Top-down pitch limits (radians below the horizon).
-pub const MIN_TOPDOWN_PITCH: f32 = 20.0 * std::f32::consts::PI / 180.0;
+/// Top-down orbit radius limits (camera-to-focus distance, metres).
+/// The nearest view is twice the old closest distance (old 4 m height at 45°
+/// pitch = 4√2 m) and the farthest is half the old farthest (old 80 m height
+/// = 80√2 m), so the near view shows the hero at half the old size and the
+/// far view at twice the old size.
+pub const MIN_TOPDOWN_DISTANCE: f32 = 8.0 * std::f32::consts::SQRT_2;
+pub const MAX_TOPDOWN_DISTANCE: f32 = 40.0 * std::f32::consts::SQRT_2;
+/// Default orbit radius: the old 24 m height at the default 45° pitch.
+pub const DEFAULT_TOPDOWN_DISTANCE: f32 = 24.0 * std::f32::consts::SQRT_2;
+/// Top-down pitch limits (radians below the horizon). The minimum is 45° so
+/// the Observer view never drops near the ground plane like Embodied.
+pub const MIN_TOPDOWN_PITCH: f32 = 45.0 * std::f32::consts::PI / 180.0;
 pub const MAX_TOPDOWN_PITCH: f32 = 85.0 * std::f32::consts::PI / 180.0;
 const TOPDOWN_ZOOM_STEP: f32 = 2.0;
 
+impl LudifexCamera {
+    /// Top-down camera height above the focus at the current pitch.
+    pub fn topdown_height(&self) -> f32 {
+        self.topdown_distance * self.topdown_pitch.sin()
+    }
+}
+
 /// Wheel zoom: positive scroll zooms in. Only the top-down rig binds the
-/// wheel to camera height; the wheel is the leg action input (ADR-0032), so
-/// the Embodied/first-person/free rigs do not zoom with it. Returns whether the
-/// value changed.
+/// wheel to the orbit distance; the wheel is the leg action input (ADR-0032),
+/// so the Embodied/first-person/free rigs do not zoom with it. Returns
+/// whether the value changed.
 pub fn apply_zoom(camera: &mut LudifexCamera, scroll: f32) -> bool {
     if !scroll.is_finite() || scroll == 0.0 {
         return false;
@@ -899,12 +915,12 @@ pub fn apply_zoom(camera: &mut LudifexCamera, scroll: f32) -> bool {
     match camera.rig {
         CameraRig::FirstPerson | CameraRig::ThirdPerson | CameraRig::Free => false,
         CameraRig::TopDown => {
-            let next = (camera.topdown_height - scroll * TOPDOWN_ZOOM_STEP)
-                .clamp(MIN_TOPDOWN_HEIGHT, MAX_TOPDOWN_HEIGHT);
-            if (next - camera.topdown_height).abs() < 1e-4 {
+            let next = (camera.topdown_distance - scroll * TOPDOWN_ZOOM_STEP)
+                .clamp(MIN_TOPDOWN_DISTANCE, MAX_TOPDOWN_DISTANCE);
+            if (next - camera.topdown_distance).abs() < 1e-4 {
                 return false;
             }
-            camera.topdown_height = next;
+            camera.topdown_distance = next;
             true
         }
     }
@@ -912,7 +928,8 @@ pub fn apply_zoom(camera: &mut LudifexCamera, scroll: f32) -> bool {
 
 /// Top-down orbit rotation from an Alt+mouse motion delta (winit +right/+down).
 /// Only the top-down rig rotates; horizontal motion orbits the yaw, vertical
-/// motion adjusts pitch within its limits. Returns whether anything changed.
+/// motion adjusts pitch within its limits. The orbit radius is unchanged, so
+/// the camera stays at the same distance from the focus.
 pub fn apply_topdown_rotate(camera: &mut LudifexCamera, delta: Vec2) -> bool {
     if camera.rig != CameraRig::TopDown || delta == Vec2::ZERO {
         return false;
@@ -1671,7 +1688,7 @@ fn drive_topdown_camera(
         }
         if direction.length_squared() > 0.0 {
             let direction = direction.normalize();
-            let speed = (camera.topdown_height * 0.9).max(8.0);
+            let speed = (camera.topdown_height() * 0.9).max(8.0);
             camera.topdown_focus[0] += direction.x * speed * dt;
             camera.topdown_focus[1] += direction.y * speed * dt;
         }

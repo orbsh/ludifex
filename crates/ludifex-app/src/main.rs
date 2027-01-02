@@ -2322,10 +2322,11 @@ fn sync_character_rig(rig: CharacterRig) {
                 } else {
                     map.height_at(focus_x, focus_z)
                 };
-                let height = camera_cfg.topdown_height;
+                let distance = camera_cfg.topdown_distance;
                 let pitch = camera_cfg.topdown_pitch;
                 let yaw = camera_cfg.topdown_yaw;
-                let back = height / pitch.tan().max(0.05);
+                let height = distance * pitch.sin();
+                let back = distance * pitch.cos();
                 camera_transform.translation = Vec3::new(
                     focus_x + yaw.sin() * back,
                     ground + height,
@@ -5857,11 +5858,12 @@ mod tests {
             &Visibility::Hidden
         );
 
-        // Top-down locked (Observer): 45° pitch, height 24, focus on the hero.
+        // Top-down locked (Observer): 45° pitch, orbit distance 24√2, focus on
+        // the hero.
         {
             let mut camera_cfg = app.world_mut().resource_mut::<LudifexCamera>();
             camera_cfg.rig = CameraRig::TopDown;
-            camera_cfg.topdown_height = 24.0;
+            camera_cfg.topdown_distance = ludifex_bevy::DEFAULT_TOPDOWN_DISTANCE;
             camera_cfg.topdown_pitch = std::f32::consts::FRAC_PI_4;
             camera_cfg.topdown_follow = true;
         }
@@ -5881,6 +5883,33 @@ mod tests {
             app.world().get::<Visibility>(actor).unwrap(),
             &Visibility::Inherited
         );
+
+        // Raising the top-down pitch orbits around the focus at the same
+        // distance instead of moving closer to the hero.
+        {
+            let mut camera_cfg = app.world_mut().resource_mut::<LudifexCamera>();
+            camera_cfg.topdown_pitch = ludifex_bevy::MAX_TOPDOWN_PITCH;
+        }
+        app.update();
+        let camera_transform = *app.world().get::<Transform>(camera).unwrap();
+        let focus = Vec3::new(20.0, 10.0, 30.0);
+        assert!(
+            ((camera_transform.translation - focus).length()
+                - ludifex_bevy::DEFAULT_TOPDOWN_DISTANCE)
+                .abs()
+                < 1e-2,
+            "orbit distance stays constant when pitch rises: {:?}",
+            camera_transform.translation
+        );
+        assert!(
+            camera_transform.translation.y > 34.0,
+            "higher pitch raises the camera: {:?}",
+            camera_transform.translation
+        );
+        app.world_mut()
+            .resource_mut::<LudifexCamera>()
+            .topdown_pitch = std::f32::consts::FRAC_PI_4;
+        app.update();
 
         // Top-down free focus (Command): player moves, focus stays on the panned point.
         {

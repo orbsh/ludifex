@@ -339,12 +339,13 @@ fn camera_topdown_and_distance_commands_are_configurable() {
     }
     run!("camera distance 7.5");
     assert!((camera.view_distance - 7.5).abs() < 1e-4);
-    run!("camera height 30");
-    assert!((camera.topdown_height - 30.0).abs() < 1e-4);
+    run!("camera orbit 30");
+    assert!((camera.topdown_distance - 30.0).abs() < 1e-4);
     run!("camera pitch 60");
     assert!((camera.topdown_pitch.to_degrees() - 60.0).abs() < 1e-2);
     run!("camera pitch 5");
     assert!((camera.topdown_pitch - ludifex_bevy::MIN_TOPDOWN_PITCH).abs() < 1e-4);
+    assert!((camera.topdown_pitch.to_degrees() - 45.0).abs() < 1e-3);
     let summary = run!("camera");
     assert!(summary.contains("camera rig"), "{summary}");
     assert!(!summary.contains("viewport_lock"), "{summary}");
@@ -497,7 +498,7 @@ fn console_mode_build_aux_and_assets_rules() {
 }
 
 #[test]
-fn wheel_zoom_only_moves_the_topdown_height() {
+fn wheel_zoom_only_moves_the_topdown_distance() {
     use bevy::math::Vec2;
     let mut camera = LudifexCamera::default();
     assert_eq!(camera.rig, CameraRig::ThirdPerson);
@@ -510,28 +511,37 @@ fn wheel_zoom_only_moves_the_topdown_height() {
     camera.rig = CameraRig::Free;
     assert!(!apply_zoom(&mut camera, 1.0));
     camera.rig = CameraRig::TopDown;
-    let height = camera.topdown_height;
+    let distance = camera.topdown_distance;
     assert!(apply_zoom(&mut camera, 1.0));
-    assert!(camera.topdown_height < height);
+    assert!(camera.topdown_distance < distance);
     assert!(apply_zoom(&mut camera, 100.0));
-    assert_eq!(camera.topdown_height, ludifex_bevy::MIN_TOPDOWN_HEIGHT);
+    assert_eq!(camera.topdown_distance, ludifex_bevy::MIN_TOPDOWN_DISTANCE);
     assert!(apply_zoom(&mut camera, -100.0));
-    assert_eq!(camera.topdown_height, ludifex_bevy::MAX_TOPDOWN_HEIGHT);
+    assert_eq!(camera.topdown_distance, ludifex_bevy::MAX_TOPDOWN_DISTANCE);
 
     // Alt+mouse rotates only the top-down rig: horizontal motion orbits yaw,
-    // vertical motion adjusts pitch within limits.
+    // vertical motion adjusts pitch within limits (45–85°); the orbit
+    // distance stays the same so the camera never moves closer.
     camera.topdown_yaw = 0.0;
     camera.topdown_pitch = std::f32::consts::FRAC_PI_4;
+    let rotated_distance = camera.topdown_distance;
     assert!(apply_topdown_rotate(&mut camera, Vec2::new(100.0, 0.0)));
     assert!(camera.topdown_yaw < 0.0);
     assert_eq!(camera.topdown_pitch, std::f32::consts::FRAC_PI_4);
+    assert_eq!(camera.topdown_distance, rotated_distance);
     assert!(apply_topdown_rotate(&mut camera, Vec2::new(0.0, 100_000.0)));
     assert_eq!(camera.topdown_pitch, ludifex_bevy::MAX_TOPDOWN_PITCH);
+    assert_eq!(camera.topdown_distance, rotated_distance);
     assert!(apply_topdown_rotate(
         &mut camera,
         Vec2::new(0.0, -100_000.0)
     ));
     assert_eq!(camera.topdown_pitch, ludifex_bevy::MIN_TOPDOWN_PITCH);
+    assert!(
+        (camera.topdown_pitch.to_degrees() - 45.0).abs() < 1e-3,
+        "top-down pitch never drops below 45 degrees"
+    );
+    assert_eq!(camera.topdown_distance, rotated_distance);
     camera.rig = CameraRig::ThirdPerson;
     let yaw = camera.topdown_yaw;
     assert!(!apply_topdown_rotate(&mut camera, Vec2::new(10.0, 10.0)));

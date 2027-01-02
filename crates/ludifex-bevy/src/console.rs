@@ -206,7 +206,7 @@ pub struct ConsoleContext<'a> {
     pub modes: &'a mut LudifexModes,
 }
 
-const HELP_TEXT: &str = "commands: help | mark [name] | mark list | mark remove <name> | teleport <name|history-index|array <id|name>> | tp history | array add|list|remove|teleport | airdrop <x> <z> | building add|list|remove | sniper reveal [deg] | mode [embodied|observer|command|god|assets|build|lock on|off|default <m>|disable <m>|enable <m>|aux <melee|aim|build>|aux clear] | cursor auto|arrow|shoot|grab | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select character <id>... | select all | select clear | inspect | camera mode roam|fly | camera eye <h> | camera distance <d> | camera height <h> | camera pitch <deg> | camera invert_y on|off | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
+const HELP_TEXT: &str = "commands: help | mark [name] | mark list | mark remove <name> | teleport <name|history-index|array <id|name>> | tp history | array add|list|remove|teleport | airdrop <x> <z> | building add|list|remove | sniper reveal [deg] | mode [embodied|observer|command|god|assets|build|lock on|off|default <m>|disable <m>|enable <m>|aux <melee|aim|build>|aux clear] | cursor auto|arrow|shoot|grab | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select character <id>... | select all | select clear | inspect | camera mode roam|fly | camera eye <h> | camera distance <d> | camera orbit <d> | camera pitch <deg> | camera invert_y on|off | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
 
 /// Executes one command line, logs the echo and reply to the console and
 /// returns the reply. Empty lines do nothing.
@@ -724,13 +724,13 @@ fn command_camera(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
             ctx.camera.invert_y = value;
             format!("camera invert_y = {value}")
         }
-        Some("height") => {
+        Some("orbit") | Some("topdown") => {
             let Some(value) = parse_f32(args.get(1)) else {
-                return "usage: camera height <h>".to_string();
+                return "usage: camera orbit <d>".to_string();
             };
-            ctx.camera.topdown_height =
-                value.clamp(crate::MIN_TOPDOWN_HEIGHT, crate::MAX_TOPDOWN_HEIGHT);
-            format!("camera topdown height = {}", ctx.camera.topdown_height)
+            ctx.camera.topdown_distance =
+                value.clamp(crate::MIN_TOPDOWN_DISTANCE, crate::MAX_TOPDOWN_DISTANCE);
+            format!("camera topdown distance = {}", ctx.camera.topdown_distance)
         }
         Some("pitch") | Some("tilt") => {
             let Some(value) = parse_f32(args.get(1)) else {
@@ -745,13 +745,13 @@ fn command_camera(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
             )
         }
         _ => format!(
-            "camera rig {:?} mode {:?} control {:?} eye {:?} distance {} topdown height {} pitch {:.1} deg focus ({:.1}, {:.1}) follow {} selection_locked {}",
+            "camera rig {:?} mode {:?} control {:?} eye {:?} distance {} topdown orbit {} pitch {:.1} deg focus ({:.1}, {:.1}) follow {} selection_locked {}",
             ctx.camera.rig,
             ctx.camera.mode,
             ctx.camera.control,
             ctx.camera.eye_height,
             ctx.camera.view_distance,
-            ctx.camera.topdown_height,
+            ctx.camera.topdown_distance,
             ctx.camera.topdown_pitch.to_degrees(),
             ctx.camera.topdown_focus[0],
             ctx.camera.topdown_focus[1],

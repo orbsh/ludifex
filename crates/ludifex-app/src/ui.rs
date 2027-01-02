@@ -972,7 +972,7 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
     spawn_tab_heading(
         parent,
         "Camera",
-        "Cameras are per mode: Embodied behind-above head (ranged weapon Aim pulls forward), Observer top-down with adjustable height and pitch; V toggles the Observer viewport lock (unlocked = Command).",
+        "Cameras are per mode: Embodied behind-above head (ranged weapon Aim pulls forward), Observer top-down with adjustable distance and pitch (45–85°); V toggles the Observer viewport lock (unlocked = Command).",
     );
     parent
         .spawn(Node {
@@ -1010,12 +1010,12 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
             );
             spawn_config_row(
                 body,
-                "top-down height",
-                format!("{:.1}", camera.topdown_height),
+                "top-down distance",
+                format!("{:.1}", camera.topdown_distance),
                 &[
-                    ("Low", "camera height 16"),
-                    ("Default", "camera height 24"),
-                    ("High", "camera height 40"),
+                    ("Near", "camera orbit 16"),
+                    ("Default", "camera orbit 34"),
+                    ("Far", "camera orbit 48"),
                 ],
             );
             spawn_config_row(
@@ -1023,9 +1023,9 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
                 "top-down pitch",
                 format!("{:.0}°", camera.topdown_pitch.to_degrees()),
                 &[
-                    ("30°", "camera pitch 30"),
                     ("45°", "camera pitch 45"),
                     ("60°", "camera pitch 60"),
+                    ("75°", "camera pitch 75"),
                 ],
             );
             spawn_config_row(

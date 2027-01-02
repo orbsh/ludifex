@@ -12,7 +12,7 @@ How the player sees and moves through the world: the two play modes, their camer
 - [x] Terminology: the two play modes are Embodied (代入, internal alias ARPG) and Observer (旁观, internal alias MOBA); the ranged-weapon state is Aim (瞄准), the unlocked top-down state is Command (指挥), the build sub-mode is Build (建造) — docs may use ARPG/MOBA/RTS as explanatory aliases (ADR-0038).
 - [x] Embodied/Observer plus editor modes God/Assets live in `LudifexModes`, each owning its camera/control preset (ADR-0038).
 - [x] Embodied (ARPG) merges FPS and RPG: third-person camera 4.5 m behind and 0.55 m above the head at level view, pulled in along the head ray to clear terrain + 0.35 m when looking up, with the Aim (瞄准) state pulling it forward to first-person-like framing (ADR-0038).
-- [x] Observer (MOBA) is 45° top-down with a manual viewport lock (`V`, `mode lock on|off`): locked follows the hero, unlocked is Command (指挥, `mode rts`) with free pan, selection and box-select; wheel height and right-drag pitch (ADR-0038).
+- [x] Observer (MOBA) is 45° top-down with a manual viewport lock (`V`, `mode lock on|off`): locked follows the hero, unlocked is Command (指挥, `mode rts`) with free pan, selection and box-select; Alt+wheel orbit distance zoom and Alt+mouse orbit (pitch clamped 45–85°, orbit distance constant when pitch changes; ADR-0038).
 - [x] Tab switches Embodied <-> Observer (the only main-mode switch key), Esc exits the active auxiliary mode (Build/Aim); old FPS/RTS modes, lock axes and the top-centre lock HUD are removed (ADR-0038).
 - [x] Click-to-move walks the protagonist to clicked targets/ground and Command selection/box orders walk the selection; direct input cancels the order (ADR-0038).
 - [x] Fix: switching modes no longer interrupts a walking order — click-move orders survive the Observer -> Embodied switch and keep walking to arrival; only WASD/jump/attack cancels (mouse look does not, since the cursor-grab change emits synthetic motion) (ADR-0038).
@@ -76,7 +76,7 @@ How keyboard, mouse and wheel reach the game: bindings, capture, hotkeys and cur
 - [x] Keyboard/mouse player input and voxel picking (WASD, mouse look, jump/crouch, LMB/RMB tools) (Phase 14).
 - [x] Input capture (`LudifexInputCapture`) blocks world input while console/help overlays are open (ADR-0010).
 - [x] Mode hotkeys and pointer handling: Tab Embodied <-> Observer, Esc exits auxiliary mode, V Observer lock, per-mode cursor shapes (ADR-0038).
-- [x] Wheel as a first-class two-direction input feeding the action system and Observer camera height (ADR-0032, ADR-0038).
+- [x] Wheel as a first-class two-direction input feeding the action system and Observer camera zoom (ADR-0032, ADR-0038).
 - [x] Per-mode virtual-keyboard HUD lists only the valid keys with keycaps (ADR-0024, revised by ADR-0038).
 - [ ] Complete the leg-action wheel wiring in Embodied beyond the first slice (ADR-0032).
 
