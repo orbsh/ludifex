@@ -1709,6 +1709,52 @@ fn pointer_observations_flow_through_stream_bridge_into_selection_and_move_order
 }
 
 #[test]
+fn move_order_operator_finishes_on_arrival_through_the_bridge() {
+    let (mut app, player) = movement_app();
+    app.insert_resource(ButtonInput::<KeyCode>::default());
+    app.world_mut()
+        .resource_mut::<ludifex_bevy::LudifexCharacters>()
+        .characters
+        .push(ludifex_bevy::CharacterInfo {
+            id: 0,
+            name: "hero".to_string(),
+            protagonist: true,
+            can_fly: false,
+        });
+    app.world_mut()
+        .resource_mut::<ludifex_bevy::LudifexModes>()
+        .set_main(ludifex_bevy::MainMode::Observer)
+        .unwrap();
+    app.update();
+    app.world_mut()
+        .resource_mut::<ludifex_bevy::stream::RawInputQueue>()
+        .0
+        .push_back(ludifex_bevy::vocabulary::RawInput::Pointer(
+            ludifex_bevy::vocabulary::PointerObservation::Click {
+                target: None,
+                ground: Some([67.0, 64.0]),
+                additive: false,
+            },
+        ));
+    app.world_mut().run_schedule(FixedUpdate);
+    app.update();
+    assert_eq!(
+        app.world().resource::<ludifex_bevy::ClickMoveTarget>().0,
+        Some([67.0, 64.0])
+    );
+    app.world_mut()
+        .get_mut::<Transform>(player)
+        .unwrap()
+        .translation = Vec3::new(67.0, 11.7, 64.0);
+    app.world_mut().run_schedule(FixedUpdate);
+    app.update();
+    assert_eq!(
+        app.world().resource::<ludifex_bevy::ClickMoveTarget>().0,
+        None
+    );
+}
+
+#[test]
 fn click_move_order_walks_the_protagonist_under_rts_control() {
     let (mut app, player) = movement_app();
     app.world_mut()

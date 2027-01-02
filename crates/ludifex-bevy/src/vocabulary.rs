@@ -108,6 +108,8 @@ pub struct StreamEvent {
 pub enum MoveId {
     FlyingKick,
     SpinKick,
+    /// Click-to-move order walking the protagonist toward a ground point.
+    WalkOrder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -170,4 +172,9 @@ pub enum StreamOutput {
     Command(Command),
     /// Semantic move/stat events for mirrors, UI and state management.
     Domain(DomainEvent),
+    /// Move-order mirror for the protagonist (None clears the order).
+    MoveOrder {
+        key: StreamKey,
+        point: Option<[f32; 2]>,
+    },
 }

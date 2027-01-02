@@ -23,8 +23,8 @@ use crate::action::{
 };
 use crate::{
     CameraRig, CharacterMoveOrders, ClickMoveTarget, ControlMode, LudifexCamera, LudifexCharacters,
-    LudifexConsole, LudifexInputCapture, LudifexInputMap, LudifexStats, MoveAction, PlayerInput,
-    PlayerLocomotion,
+    LudifexConsole, LudifexInputCapture, LudifexInputMap, LudifexPlayer, LudifexStats, MoveAction,
+    PlayerInput, PlayerLocomotion,
 };
 
 use crate::vocabulary::{
@@ -54,6 +54,8 @@ pub struct StreamEnv {
     pub selection_locked: bool,
     pub selected: Vec<u32>,
     pub protagonist: Option<u32>,
+    /// Protagonist world position snapshot (for move-order arrival checks).
+    pub protagonist_position: Option<[f32; 3]>,
 }
 
 impl Default for StreamEnv {
@@ -76,6 +78,7 @@ impl Default for StreamEnv {
             selection_locked: false,
             selected: Vec::new(),
             protagonist: None,
+            protagonist_position: None,
         }
     }
 }
@@ -541,6 +544,108 @@ impl Operator for PointerBindingOperator {
     }
 }
 
+/// Click-to-move order state for the protagonist (`drive_player` side):
+/// `MoveTo` commands set the point, direct Embodied input or arrival clears
+/// it, and `WalkOrder` move events plus a `MoveOrder` mirror are emitted.
+#[derive(Default)]
+pub struct ClickMoveOperator {
+    order: KeyedState<Option<[f32; 2]>>,
+}
+
+impl Operator for ClickMoveOperator {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn run(&mut self, ctx: &mut OperatorContext<'_>) {
+        let env = ctx.env;
+        let Some(protagonist) = env.protagonist else {
+            return;
+        };
+        let key = StreamKey::World;
+        let position = env.protagonist_position;
+        let mut direct_move = false;
+        let mut direct_jump = false;
+        let mut direct_attack = false;
+        let mut new_order: Option<[f32; 2]> = None;
+        for event in ctx.events {
+            match &event.payload {
+                StreamPayload::Command(Command::MoveTo {
+                    key: StreamKey::Character(id),
+                    point,
+                }) if *id == protagonist => {
+                    new_order = Some(*point);
+                }
+                StreamPayload::Command(Command::MoveIntent { axis }) => {
+                    if env.control != ControlMode::Command
+                        && axis.iter().any(|axis| axis.abs() > 1e-3)
+                    {
+                        direct_move = true;
+                    }
+                }
+                StreamPayload::Command(Command::Jump { pressed: true, .. })
+                    if env.control != ControlMode::Command =>
+                {
+                    direct_jump = true;
+                }
+                StreamPayload::Command(Command::Attack) if env.control != ControlMode::Command => {
+                    direct_attack = true;
+                }
+                _ => {}
+            }
+        }
+        let state = self.order.get_mut(key);
+        let mut domain: Vec<DomainEvent> = Vec::new();
+        let mut changed = false;
+        if let Some(point) = new_order {
+            let was_active = state.is_some();
+            *state = Some(point);
+            changed = true;
+            if !was_active {
+                domain.push(DomainEvent::MoveStarted {
+                    key,
+                    move_id: MoveId::WalkOrder,
+                });
+            }
+        }
+        if state.is_some() {
+            let arrived = position.is_some_and(|position| {
+                let point = state.unwrap();
+                let dx = point[0] - position[0];
+                let dz = point[1] - position[2];
+                (dx * dx + dz * dz).sqrt() < 0.25
+            });
+            let cancelled = env.control != ControlMode::Command
+                && (direct_move || direct_jump || direct_attack);
+            if arrived || cancelled {
+                *state = None;
+                changed = true;
+                domain.push(DomainEvent::MoveEnded {
+                    key,
+                    move_id: MoveId::WalkOrder,
+                    reason: if arrived {
+                        MoveEndReason::Finished
+                    } else {
+                        MoveEndReason::Interrupted
+                    },
+                });
+            }
+        }
+        if changed {
+            ctx.outputs
+                .push(StreamOutput::MoveOrder { key, point: *state });
+        }
+        for event in domain {
+            ctx.same_tick.push(StreamEvent {
+                tick: ctx.tick,
+                key,
+                payload: StreamPayload::Domain(event.clone()),
+            });
+            ctx.outputs.push(StreamOutput::Domain(event));
+        }
+    }
+}
+
 /// Projects semantic action events into the per-tick `InputProjection` sink.
 #[derive(Default)]
 pub struct InputProjectionOperator;
@@ -803,6 +908,7 @@ impl Default for LudifexStream {
             runtime: StreamRuntime::new()
                 .with_operator(Box::new(InputNormalizationOperator::default()))
                 .with_operator(Box::new(PointerBindingOperator))
+                .with_operator(Box::new(ClickMoveOperator::default()))
                 .with_operator(Box::new(InputProjectionOperator))
                 .with_operator(Box::new(CombatActionOperator::default()))
                 .with_operator(Box::new(StatsOperator::default())),
@@ -866,6 +972,7 @@ pub fn stream_tick(
     locomotion: Option<Res<PlayerLocomotion>>,
     characters: Option<Res<LudifexCharacters>>,
     console: Option<Res<LudifexConsole>>,
+    players: Query<&Transform, With<LudifexPlayer>>,
     mut queue: ResMut<RawInputQueue>,
     mut stream: ResMut<LudifexStream>,
     mut outbox: ResMut<StreamOutbox>,
@@ -912,6 +1019,10 @@ pub fn stream_tick(
         protagonist: characters
             .as_ref()
             .and_then(|characters| characters.protagonist()),
+        protagonist_position: players
+            .iter()
+            .next()
+            .map(|transform| transform.translation.to_array()),
     };
     let raw: Vec<RawInput> = queue.0.drain(..).collect();
     let tick_id = tick.map_or(0, |tick| tick.next().0);
@@ -998,6 +1109,19 @@ pub fn stream_bridge(
                 }
             }
             StreamOutput::Command(_) => {}
+            StreamOutput::MoveOrder { key, point } => {
+                let StreamKey::Character(id) = key else {
+                    if let Some(click_move) = click_move.as_mut() {
+                        click_move.0 = point;
+                    }
+                    continue;
+                };
+                if Some(id) == characters.as_ref().and_then(|c| c.protagonist())
+                    && let Some(click_move) = click_move.as_mut()
+                {
+                    click_move.0 = point;
+                }
+            }
             StreamOutput::Domain(event) => {
                 if let DomainEvent::StatChanged {
                     stat: StatId::Rage,
@@ -1328,12 +1452,90 @@ mod tests {
         }));
     }
 
+    #[test]
+    fn click_move_operator_owns_order_events_and_mirror() {
+        let mut runtime = LudifexStream::default().runtime;
+        let mut env = StreamEnv {
+            control: ControlMode::Command,
+            selection_locked: true,
+            protagonist: Some(0),
+            protagonist_position: Some([0.0, 0.0, 0.0]),
+            ..Default::default()
+        };
+        let out = runtime.tick(
+            1,
+            &env,
+            vec![RawInput::Pointer(PointerObservation::Click {
+                target: None,
+                ground: Some([10.0, 0.0]),
+                additive: false,
+            })],
+        );
+        assert!(domain_outputs(&out).contains(&DomainEvent::MoveStarted {
+            key: StreamKey::World,
+            move_id: MoveId::WalkOrder,
+        }));
+        assert!(out.iter().any(|output| matches!(
+            output,
+            StreamOutput::MoveOrder {
+                point: Some([10.0, 0.0]),
+                ..
+            }
+        )));
+
+        // Still walking: no state change, no mirror churn on the next tick.
+        let out = runtime.tick(2, &env, vec![]);
+        assert!(!out.iter().any(|output| matches!(
+            output,
+            StreamOutput::MoveOrder { .. } | StreamOutput::Domain(_)
+        )));
+
+        // Arrival finishes the order and clears the mirror.
+        env.protagonist_position = Some([9.9, 0.0, 0.0]);
+        let out = runtime.tick(3, &env, vec![]);
+        assert!(domain_outputs(&out).contains(&DomainEvent::MoveEnded {
+            key: StreamKey::World,
+            move_id: MoveId::WalkOrder,
+            reason: MoveEndReason::Finished,
+        }));
+        assert!(
+            out.iter()
+                .any(|output| matches!(output, StreamOutput::MoveOrder { point: None, .. }))
+        );
+
+        // Direct Embodied movement interrupts an active order.
+        env.protagonist_position = Some([0.0, 0.0, 0.0]);
+        runtime.tick(
+            4,
+            &env,
+            vec![RawInput::Pointer(PointerObservation::Click {
+                target: None,
+                ground: Some([10.0, 0.0]),
+                additive: false,
+            })],
+        );
+        env.control = ControlMode::Embodied;
+        let out = runtime.tick(5, &env, vec![RawInput::KeyDown(KeyCode::KeyW)]);
+        assert!(domain_outputs(&out).contains(&DomainEvent::MoveEnded {
+            key: StreamKey::World,
+            move_id: MoveId::WalkOrder,
+            reason: MoveEndReason::Interrupted,
+        }));
+        assert!(
+            out.iter()
+                .any(|output| matches!(output, StreamOutput::MoveOrder { point: None, .. }))
+        );
+    }
+
     fn action_mirror(outputs: &[StreamOutput]) -> LudifexAction {
         outputs
             .iter()
             .find_map(|output| match output {
                 StreamOutput::Action(action) => Some(action.clone()),
-                StreamOutput::Input(_) | StreamOutput::Command(_) | StreamOutput::Domain(_) => None,
+                StreamOutput::Input(_)
+                | StreamOutput::Command(_)
+                | StreamOutput::Domain(_)
+                | StreamOutput::MoveOrder { .. } => None,
             })
             .expect("no action mirror output")
     }
