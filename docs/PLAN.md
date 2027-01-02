@@ -37,7 +37,8 @@ Gameplay event-stream platform: input, character events and environment events f
 - [x] Locomotion migration: `drive_player` removed from ECS; `LocomotionOperator` owns position/yaw/pitch, action buffer, timers (dash/side/slide/jump buffer/crawl/climb), click-move order and gravity/landing state on the fixed tick, calling engine physics through the `PhysicsWorld` trait (`BevyPhysics` adapter); emits `LocomotionMirror` to Transform/PlayerLocomotion/ChunkVisibility, `MoveStarted`/`MoveEnded` for Dash/SideStep/Slide/Crawl/Air/Climb/WalkOrder, and the stats operator emits `StatChanged` (rage pilot) (ADR-0039).
 - [ ] Spells and elements migration (ADR-0036, ADR-0038) on top of the action pilot (ADR-0039).
 - [ ] Extension registration: modules/content packs register operators and streams; cross-process logic extensions bridge via command envelopes/stream frames (ADR-0039).
-- [ ] Performance and verification: batching, static operator graph, typed buffers; golden event-trace tests and per-tick cost measurements (ADR-0039).
+- [x] Golden event-trace tests (`crates/ludifex-bevy/tests/stream.rs`): deterministic runtime harness with physics stub, pointer selection/move-order traces, locked observer click, combat + locomotion move/stat trace and reset semantics (ADR-0039).
+- [ ] Performance and verification: batching, static operator graph, typed buffers; per-tick cost measurements (ADR-0039).
 
 ## 3. Actions (spells, melee)
 

@@ -37,7 +37,8 @@
 - [x] 移动迁移：`drive_player` 已从 ECS 删除；`LocomotionOperator` 在固定 tick 上拥有位置/朝向、动作缓冲、计时器（冲刺/侧步/滑铲/跳跃缓冲/爬行/攀爬）、点击移动指令与重力落地状态，经 `PhysicsWorld` trait（`BevyPhysics` 适配）查询引擎物理；产出 `LocomotionMirror` 写回 Transform/PlayerLocomotion/ChunkVisibility，发出 `MoveStarted`/`MoveEnded`（Dash/SideStep/Slide/Crawl/Air/Climb/WalkOrder），数值算子发出 `StatChanged`（怒气试点）（ADR-0039）。
 - [ ] 法术与元素迁移：在动作试点之上迁移法术（ADR-0036、ADR-0038）（ADR-0039）。
 - [ ] 扩展注册：模块/内容包注册算子与流；跨进程逻辑扩展经命令信封/流帧桥接（ADR-0039）。
-- [ ] 性能与验证：批处理、静态算子图、类型化缓冲；事件轨迹基准测试与每 tick 开销测量（ADR-0039）。
+- [x] 事件轨迹黄金测试（`crates/ludifex-bevy/tests/stream.rs`）：确定性运行时测试夹具 + 物理桩；指针选择/移动指令轨迹、锁定旁观点击、格斗+移动招式/数值轨迹、重置语义（ADR-0039）。
+- [ ] 性能与验证：批处理、静态算子图、类型化缓冲；每 tick 开销测量（ADR-0039）。
 
 ## 3. 动作（法术、格斗）
 
