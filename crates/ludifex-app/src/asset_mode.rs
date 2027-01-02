@@ -64,17 +64,6 @@ impl Default for AssetCatalog {
         let mut entries = vec![
             AssetEntry {
                 category: AssetCategory::Characters,
-                label: "Hero 26.8k".to_string(),
-                kind: AssetKind::Scene {
-                    path: "wooden-mannequin/stylized-mannequin-rigged.glb".to_string(),
-                    scale: 1.0,
-                    radius: 0.34,
-                    height: 1.75,
-                    nameplate_height: 2.05,
-                },
-            },
-            AssetEntry {
-                category: AssetCategory::Characters,
                 label: "Hero 2.7k".to_string(),
                 kind: AssetKind::Scene {
                     path: "wooden-mannequin/stylized-mannequin-rigged-light.glb".to_string(),
@@ -751,7 +740,7 @@ mod tests {
             .iter()
             .filter(|entry| entry.category == AssetCategory::Extensions)
             .count();
-        assert_eq!(characters, 4);
+        assert_eq!(characters, 3);
         assert_eq!(animals, LOW_POLY_ANIMALS.len());
         assert!(extensions >= 4);
         assert!(catalog.entries.iter().all(|entry| match &entry.kind {

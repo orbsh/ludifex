@@ -1,7 +1,7 @@
 use ludifex_bevy::{
-    CharacterInfo, ConsoleContext, ControlMode, HelpTab, LockKind, LudifexCamera,
+    CameraMode, CameraRig, CharacterInfo, ConsoleContext, ControlMode, HelpTab, LudifexCamera,
     LudifexCharacters, LudifexConsole, LudifexModes, LudifexPointerMode, LudifexRenderSettings,
-    SculptTool, Selection, apply_zoom, execute_console_line, set_character_lock, toggle_lock,
+    MainMode, SculptTool, Selection, apply_zoom, execute_console_line, set_flight_mode,
 };
 use ludifex_world::{HeightMap, World, chunk_from_coords};
 
@@ -244,58 +244,46 @@ fn sculpt_command_from_console_edits_heightfield_and_journals() {
 }
 
 #[test]
-fn rpg_fixes_the_protagonist_and_rts_selects_any_subset() {
-    let characters = LudifexCharacters {
-        characters: vec![
-            CharacterInfo {
-                id: 0,
-                name: "Hero".to_string(),
-                protagonist: true,
-                can_fly: true,
-            },
-            CharacterInfo {
-                id: 1,
-                name: "Mira".to_string(),
-                protagonist: false,
-                can_fly: false,
-            },
-            CharacterInfo {
-                id: 2,
-                name: "Bran".to_string(),
-                protagonist: false,
-                can_fly: false,
-            },
-        ],
-    };
+fn arpg_locks_selection_and_moba_lock_frees_it() {
+    let characters = rules_characters();
     let mut world = World::new();
     let mut camera = LudifexCamera::default();
     let mut tool = SculptTool::default();
     let mut render = LudifexRenderSettings::default();
     let mut console = LudifexConsole::default();
+    let mut pointer = LudifexPointerMode::default();
+    let mut modes = LudifexModes::default();
     macro_rules! run {
-        ($line:expr) => {
-            run_with(
-                &mut world,
-                &mut camera,
-                &mut tool,
-                &mut render,
-                &characters,
-                &mut console,
-                $line,
-            )
-        };
+        ($line:expr) => {{
+            let mut ctx = ConsoleContext {
+                world: &mut world,
+                camera: &mut camera,
+                tool: &mut tool,
+                render: &mut render,
+                characters: &characters,
+                console: &mut console,
+                pointer: &mut pointer,
+                modes: &mut modes,
+            };
+            execute_console_line(&mut ctx, $line)
+        }};
     }
     assert_eq!(camera.control, ControlMode::Rpg);
-    assert!(camera.viewport_lock);
+    assert!(camera.selection_locked);
     let reply = run!("select character 1 2");
-    assert!(reply.contains("rpg fixes"), "{reply}");
+    assert!(reply.contains("locks selection to protagonist 0"), "{reply}");
     assert_eq!(console.selected_characters, vec![0]);
     let reply = run!("inspect");
     assert!(reply.contains("protagonist 0 (Hero)"), "{reply}");
 
-    let reply = run!("mode rts");
-    assert!(reply.contains("mode = rts"), "{reply}");
-    assert!(!camera.viewport_lock);
+    // MOBA defaults to the locked viewport; `mode lock off` frees it (RTS controls).
+    let reply = run!("mode moba");
+    assert!(reply.contains("mode = moba"), "{reply}");
+    assert_eq!(camera.rig, CameraRig::TopDown);
+    assert!(camera.topdown_follow && camera.selection_locked);
+    let reply = run!("mode lock off");
+    assert!(reply.contains("viewport lock = off"), "{reply}");
+    assert!(!camera.selection_locked && !camera.topdown_follow);
     let reply = run!("select character 2 1 2");
     assert!(reply.contains("selected characters"), "{reply}");
     assert_eq!(console.selected_characters, vec![2, 1]);
@@ -309,14 +297,23 @@ fn rpg_fixes_the_protagonist_and_rts_selects_any_subset() {
     assert!(reply.contains("does not exist"), "{reply}");
     run!("select clear");
     assert!(console.selected_characters.is_empty());
-    let reply = run!("mode rpg");
-    assert!(reply.contains("mode = rpg"), "{reply}");
-    assert!(camera.viewport_lock);
+
+    // Lock again: selection snaps back to the protagonist.
+    let reply = run!("mode lock on");
+    assert!(reply.contains("viewport lock = on"), "{reply}");
+    assert!(camera.selection_locked);
+    assert_eq!(console.selected_characters, vec![0]);
+    assert_eq!(camera.rig, CameraRig::TopDown);
+
+    let reply = run!("mode arpg");
+    assert!(reply.contains("mode = arpg"), "{reply}");
+    assert!(camera.selection_locked);
+    assert_eq!(camera.rig, CameraRig::ThirdPerson);
     assert_eq!(console.selected_characters, vec![0]);
 }
 
 #[test]
-fn viewport_lock_and_view_lock_are_configurable() {
+fn camera_topdown_and_distance_commands_are_configurable() {
     let mut world = World::new();
     let mut camera = LudifexCamera::default();
     let mut tool = SculptTool::default();
@@ -336,16 +333,17 @@ fn viewport_lock_and_view_lock_are_configurable() {
             )
         };
     }
-    run!("camera viewport_lock off");
-    assert!(!camera.viewport_lock);
-    run!("camera view_lock on");
-    assert!(camera.view_lock);
-    run!("camera lock yaw 45");
-    assert!((camera.locked_yaw.to_degrees() - 45.0).abs() < 1e-3);
-    run!("camera lock pitch -30");
-    assert!((camera.locked_pitch.to_degrees() + 30.0).abs() < 1e-3);
     run!("camera distance 7.5");
     assert!((camera.view_distance - 7.5).abs() < 1e-4);
+    run!("camera height 30");
+    assert!((camera.topdown_height - 30.0).abs() < 1e-4);
+    run!("camera pitch 60");
+    assert!((camera.topdown_pitch.to_degrees() - 60.0).abs() < 1e-2);
+    run!("camera pitch 5");
+    assert!((camera.topdown_pitch - ludifex_bevy::MIN_TOPDOWN_PITCH).abs() < 1e-4);
+    let summary = run!("camera");
+    assert!(summary.contains("camera rig"), "{summary}");
+    assert!(!summary.contains("viewport_lock"), "{summary}");
 }
 
 fn rules_characters() -> LudifexCharacters {
@@ -374,70 +372,37 @@ fn rules_characters() -> LudifexCharacters {
 }
 
 #[test]
-fn lock_toggles_follow_god_rts_and_unit_flight_rules() {
+fn flight_rules_follow_selection_and_mode() {
     let characters = rules_characters();
     let mut camera = LudifexCamera::default();
-    let mut console = LudifexConsole {
-        selected_characters: vec![1, 2],
-        ..Default::default()
-    };
+    let mut console = LudifexConsole::default();
 
-    // RPG: character lock toggles; enabling it snaps selection to protagonist.
-    assert!(toggle_lock(LockKind::Character, &mut camera, &characters, &mut console).is_ok());
-    assert!(!camera.character_lock);
-    assert!(toggle_lock(LockKind::Character, &mut camera, &characters, &mut console).is_ok());
-    assert!(camera.character_lock);
-    assert_eq!(console.selected_characters, vec![0]);
+    // Selection locked (default RPG): an empty selection falls back to the
+    // protagonist, who can fly.
+    assert!(set_flight_mode(&mut camera, &characters, &console, CameraMode::Fly).is_ok());
+    assert_eq!(camera.mode, CameraMode::Fly);
+    assert!(set_flight_mode(&mut camera, &characters, &console, CameraMode::Roam).is_ok());
 
-    assert!(toggle_lock(LockKind::View, &mut camera, &characters, &mut console).is_ok());
-    assert!(camera.view_lock);
-    assert!(toggle_lock(LockKind::Viewport, &mut camera, &characters, &mut console).is_ok());
-    assert!(!camera.viewport_lock);
-
-    // RPG flight follows the protagonist's ability (Hero can fly).
-    assert!(toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console).is_ok());
-    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Fly);
-    assert!(toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console).is_ok());
-    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Roam);
-
-    // Unlocked RPG selection: ground-only Mira cannot toggle flight.
-    camera.character_lock = false;
+    // RTS with free selection: ground-only Mira cannot fly.
+    camera.control = ControlMode::Rts;
+    camera.selection_locked = false;
     console.selected_characters = vec![1];
-    let refused = toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console)
+    let refused = set_flight_mode(&mut camera, &characters, &console, CameraMode::Fly)
         .expect_err("ground-only unit cannot fly");
     assert!(refused.contains("cannot fly"), "{refused}");
-    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Roam);
-
-    // RTS: character-lock toggles are refused; flight uses selected units.
-    camera.control = ControlMode::Rts;
-    camera.character_lock = false;
-    let refused = toggle_lock(LockKind::Character, &mut camera, &characters, &mut console)
-        .expect_err("rts refuses character lock");
-    assert!(refused.contains("rts does not allow"), "{refused}");
-    assert!(set_character_lock(&mut camera, &characters, &mut console, true).is_err());
-    assert!(!camera.character_lock);
-    let refused = toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console)
-        .expect_err("Mira is ground-only");
-    assert!(refused.contains("cannot fly"), "{refused}");
+    assert_eq!(camera.mode, CameraMode::Roam);
     console.selected_characters = vec![0];
-    assert!(toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console).is_ok());
-    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Fly);
-    assert!(toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console).is_ok());
-    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Roam);
+    assert!(set_flight_mode(&mut camera, &characters, &console, CameraMode::Fly).is_ok());
+    assert!(set_flight_mode(&mut camera, &characters, &console, CameraMode::Roam).is_ok());
 
-    // God: everything toggles regardless of selection/ability.
+    // God mode ignores unit abilities.
     camera.control = ControlMode::God;
     console.selected_characters = vec![1];
-    assert!(toggle_lock(LockKind::Character, &mut camera, &characters, &mut console).is_ok());
-    assert!(camera.character_lock);
-    assert_eq!(console.selected_characters, vec![0]);
-    console.selected_characters = vec![1];
-    assert!(toggle_lock(LockKind::Flight, &mut camera, &characters, &mut console).is_ok());
-    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Fly);
+    assert!(set_flight_mode(&mut camera, &characters, &console, CameraMode::Fly).is_ok());
 }
 
 #[test]
-fn console_mode_god_and_lock_commands_follow_rules() {
+fn console_mode_build_aux_and_assets_rules() {
     let mut world = World::new();
     let mut camera = LudifexCamera::default();
     let mut tool = SculptTool::default();
@@ -461,30 +426,54 @@ fn console_mode_god_and_lock_commands_follow_rules() {
             execute_console_line(&mut ctx, $line)
         }};
     }
-    assert!(run!("camera character_lock off").contains("character_lock"));
-    assert!(!camera.character_lock);
-    assert!(run!("select character 2 1").contains("selected characters"));
-    assert_eq!(console.selected_characters, vec![2, 1]);
-    assert!(run!("camera character_lock on").contains("character_lock"));
-    assert_eq!(console.selected_characters, vec![0]);
+    assert!(run!("select character 2 1").contains("locks selection"));
+
+    // MOBA unlocked via `mode rts` alias: free selection and camera.
     let reply = run!("mode rts");
-    assert!(reply.contains("mode = rts"), "{reply}");
-    assert!(!camera.character_lock);
-    let reply = run!("camera character_lock on");
-    assert!(reply.contains("rts does not allow"), "{reply}");
+    assert!(reply.contains("mode = moba"), "{reply}");
+    assert_eq!(modes.main, MainMode::Moba);
+    assert!(!modes.moba_lock);
+    assert!(!camera.selection_locked && !camera.topdown_follow);
+    assert_eq!(camera.control, ControlMode::Rts);
     assert!(run!("select character 1").contains("selected characters"));
     let reply = run!("camera flight fly");
     assert!(reply.contains("cannot fly"), "{reply}");
-    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Roam);
-    assert!(run!("select character 0").contains("selected characters"));
+    assert_eq!(camera.mode, CameraMode::Roam);
+    run!("select character 0");
     assert!(run!("camera flight fly").contains("camera mode = fly"));
-    assert_eq!(camera.mode, ludifex_bevy::CameraMode::Fly);
-    let reply = run!("mode shoot");
-    assert!(reply.contains("mode = shoot"), "{reply}");
-    assert!((camera.view_distance - 0.0).abs() < 1e-4);
-    assert!(camera.character_lock && camera.viewport_lock);
-    run!("mode default shoot");
-    let reply = run!("mode disable shoot");
+    assert_eq!(camera.mode, CameraMode::Fly);
+
+    // ARPG: third-person rig; the ranged auxiliary pulls the camera forward.
+    let reply = run!("mode arpg");
+    assert!(reply.contains("mode = arpg"), "{reply}");
+    assert_eq!(camera.rig, CameraRig::ThirdPerson);
+    assert!(camera.selection_locked);
+    let reply = run!("mode aux fps");
+    assert!(reply.contains("loaded"), "{reply}");
+    assert_eq!(camera.rig, CameraRig::FirstPerson);
+    assert_eq!(modes.camera_rig(), CameraRig::FirstPerson);
+    let reply = run!("mode aux fps");
+    assert!(reply.contains("unloaded"), "{reply}");
+    assert_eq!(camera.rig, CameraRig::ThirdPerson);
+
+    // Build is the MOBA auxiliary mode; `mode build` is shorthand.
+    let reply = run!("mode build");
+    assert!(reply.contains("mode = moba + aux build"), "{reply}");
+    assert_eq!(modes.main, MainMode::Moba);
+    assert!(modes.has_aux(ludifex_bevy::AuxMode::Build));
+    assert_eq!(camera.rig, CameraRig::TopDown);
+    let reply = run!("mode aux build");
+    assert!(reply.contains("unloaded"), "{reply}");
+    let reply = run!("mode aux melee");
+    assert!(reply.contains("no auxiliary mode"), "{reply}");
+
+    run!("mode lock off");
+    assert!(!modes.moba_lock);
+    run!("mode lock on");
+    assert!(modes.moba_lock);
+
+    run!("mode default arpg");
+    let reply = run!("mode disable arpg");
     assert!(reply.contains("default mode"), "{reply}");
     run!("mode disable moba");
     let reply = run!("mode moba");
@@ -492,36 +481,35 @@ fn console_mode_god_and_lock_commands_follow_rules() {
     run!("mode enable moba");
     let reply = run!("mode moba");
     assert!(reply.contains("mode = moba"), "{reply}");
-    assert_eq!(camera.control, ControlMode::Rts);
-    let reply = run!("mode aux melee");
-    assert!(reply.contains("no auxiliary mode"), "{reply}");
-    run!("mode rpg");
-    let reply = run!("mode aux shoot");
-    assert!(reply.contains("loaded"), "{reply}");
-    assert!(modes.has_aux(ludifex_bevy::AuxMode::Shoot));
-    let reply = run!("mode aux shoot");
-    assert!(reply.contains("unloaded"), "{reply}");
-    run!("mode rpg");
+
+    run!("mode arpg");
     let reply = run!("mode assets");
     assert!(reply.contains("only available in god mode"), "{reply}");
     run!("mode god");
     let reply = run!("mode assets");
     assert!(reply.contains("mode = assets"), "{reply}");
-    assert!(camera.view_lock && camera.viewport_lock && !camera.character_lock);
+    assert_eq!(camera.rig, CameraRig::Free);
+    assert_eq!(camera.control, ControlMode::God);
 }
 
 #[test]
-fn wheel_zoom_respects_view_lock_and_clamps_distance() {
+fn wheel_zoom_only_moves_the_topdown_height() {
     let mut camera = LudifexCamera::default();
+    assert_eq!(camera.rig, CameraRig::ThirdPerson);
     let initial = camera.view_distance;
-    camera.view_lock = true;
+    // The wheel is the leg action input; ARPG does not zoom with it.
     assert!(!apply_zoom(&mut camera, 1.0));
     assert_eq!(camera.view_distance, initial);
-    camera.view_lock = false;
+    camera.rig = CameraRig::FirstPerson;
+    assert!(!apply_zoom(&mut camera, 1.0));
+    camera.rig = CameraRig::Free;
+    assert!(!apply_zoom(&mut camera, 1.0));
+    camera.rig = CameraRig::TopDown;
+    let height = camera.topdown_height;
     assert!(apply_zoom(&mut camera, 1.0));
-    assert!(camera.view_distance < initial);
+    assert!(camera.topdown_height < height);
     assert!(apply_zoom(&mut camera, 100.0));
-    assert_eq!(camera.view_distance, ludifex_bevy::MIN_VIEW_DISTANCE);
+    assert_eq!(camera.topdown_height, ludifex_bevy::MIN_TOPDOWN_HEIGHT);
     assert!(apply_zoom(&mut camera, -100.0));
-    assert_eq!(camera.view_distance, ludifex_bevy::MAX_VIEW_DISTANCE);
+    assert_eq!(camera.topdown_height, ludifex_bevy::MAX_TOPDOWN_HEIGHT);
 }

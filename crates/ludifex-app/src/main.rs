@@ -18,7 +18,6 @@ mod cursor;
 mod grass;
 mod hud_keys;
 mod humanoid;
-mod lock_hud;
 mod lowpoly;
 mod mannequin;
 mod nameplate;
@@ -44,10 +43,10 @@ use bevy::render::view::Msaa;
 use bevy::window::WindowPlugin;
 use build_kind::{CurvePointInput, StagedBuildingInputs};
 use ludifex_bevy::{
-    ActionState, CanopyPlatform, CharacterInfo, ChunkVisibility, CollisionBox, CollisionCylinder,
-    CollisionRing, LudifexAction, LudifexCharacters, LudifexConsole, LudifexModes,
-    LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld, MainMode, MoveAction,
-    PlayerLocomotion, StreamedTerrainChunk, StreamingFocus, TerrainStreaming,
+    ActionState, CameraRig, CanopyPlatform, CharacterInfo, ChunkVisibility, CollisionBox,
+    CollisionCylinder, CollisionRing, LudifexAction, LudifexCharacters, LudifexConsole,
+    LudifexModes, LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexWorld, MainMode,
+    MoveAction, PlayerLocomotion, StreamedTerrainChunk, StreamingFocus, TerrainStreaming,
 };
 use ludifex_kernel::MeshBackend;
 use ludifex_logic::{ChildSpec, ProcessLogicHost};
@@ -94,8 +93,6 @@ struct CharacterRingVisual {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
 pub(crate) enum CharacterModel {
-    /// Downloaded CC0 rigged wooden mannequin GLB (protagonist during dev).
-    MannequinGlb,
     /// Algorithm-generated symmetric ordinary human.
     Humanoid,
     /// Algorithm-generated symmetric wooden artist's mannequin (comparison).
@@ -526,7 +523,6 @@ fn main() {
             asset_mode::LudifexAssetModePlugin,
             canopy::LudifexCanopyPlugin,
             tree_lifecycle::LudifexTreeLifecyclePlugin,
-            lock_hud::LudifexLockHudPlugin,
             viewport_frame::LudifexViewportFramePlugin,
             cursor::LudifexCursorPlugin,
             nameplate::LudifexNameplatePlugin,
@@ -540,6 +536,7 @@ fn main() {
             Update,
             (
                 apply_season_ground,
+                seed_topdown_focus,
                 drive_subspace,
                 drive_buildings,
                 drive_fog,
@@ -745,7 +742,6 @@ fn setup_scene(
     };
     let doe_pos = (center_x - 2.6, center_z + 2.2);
     let buck_pos = (center_x + 2.0, center_z + 3.2);
-    let hero_27k_pos = (center_x - 4.5, center_z - 1.5);
     let hero_1k_pos = (center_x + 4.5, center_z - 1.5);
     let mut spawn_list = vec![
         CharacterSpawn {
@@ -756,22 +752,6 @@ fn setup_scene(
             position: [spawn_x, map.height_at(spawn_x, spawn_z), spawn_z],
             yaw: 0.0,
             can_fly: true,
-            scale: 1.0,
-            scene: None,
-            asset_path: None,
-        },
-        CharacterSpawn {
-            id: 8,
-            name: "Hero 27k (original)".to_string(),
-            protagonist: false,
-            model: CharacterModel::MannequinGlb,
-            position: [
-                hero_27k_pos.0,
-                map.height_at(hero_27k_pos.0, hero_27k_pos.1),
-                hero_27k_pos.1,
-            ],
-            yaw: face_center(hero_27k_pos.0, hero_27k_pos.1),
-            can_fly: false,
             scale: 1.0,
             scene: None,
             asset_path: None,
@@ -977,7 +957,6 @@ fn setup_scene(
         &mut commands,
         &mut meshes,
         &mut materials,
-        &mannequin_assets,
         hero_light_scene.clone(),
         hero_1k_scene.clone(),
         std::slice::from_ref(&hero_spawn),
@@ -1048,7 +1027,7 @@ fn sync_character_rings(
     mut commands: Commands,
 ) {
     let mut segments = Vec::new();
-    let hide = camera_cfg.view_distance < 0.05 || console.selected_characters.is_empty();
+    let hide = camera_cfg.rig == CameraRig::FirstPerson || console.selected_characters.is_empty();
     if !hide
         && let Some(map) = world.0.heightmap()
         && let Some((transform, projection, target)) = cameras.iter().next()
@@ -1886,7 +1865,6 @@ fn spawn_characters(
     commands: &mut Commands,
     meshes: &mut Assets<BevyMesh>,
     materials: &mut Assets<StandardMaterial>,
-    mannequin_assets: &mannequin::MannequinAssets,
     hero_light_scene: Handle<WorldAsset>,
     hero_1k_scene: Handle<WorldAsset>,
     spawns: &[CharacterSpawn],
@@ -1895,7 +1873,6 @@ fn spawn_characters(
     let mut spawned_entities = Vec::with_capacity(spawns.len());
     for spawn in spawns {
         let generated_parts = match spawn.model {
-            CharacterModel::MannequinGlb => Vec::new(),
             CharacterModel::Humanoid => register_parts(
                 meshes,
                 materials,
@@ -1959,9 +1936,6 @@ fn spawn_characters(
             });
         }
         actor_command.with_children(|parent| match spawn.model {
-            CharacterModel::MannequinGlb => {
-                mannequin::spawn_mannequin(parent, mannequin_assets);
-            }
             CharacterModel::HeroLightMannequin => {
                 mannequin::spawn_static_scene(parent, hero_light_scene.clone(), 1.0, 0.0);
             }
@@ -2022,7 +1996,27 @@ struct CharacterRig<'w, 's> {
     >,
 }
 
+/// When a mode switch enters the free top-down camera (RTS), start the pan
+/// focus at the protagonist's current position.
+fn seed_topdown_focus(
+    modes: Res<LudifexModes>,
+    mut camera: ResMut<ludifex_bevy::LudifexCamera>,
+    players: Query<&Transform, With<LudifexPlayer>>,
+) {
+    if !modes.is_changed() {
+        return;
+    }
+    let preset = modes.preset();
+    if preset.rig == CameraRig::TopDown
+        && !preset.topdown_follow
+        && let Some(transform) = players.iter().next()
+    {
+        camera.topdown_focus = [transform.translation.x, transform.translation.z];
+    }
+}
+
 fn sync_character_rig(rig: CharacterRig) {
+    const RPG_CAMERA_RISE: f32 = 0.55;
     let CharacterRig {
         camera_cfg,
         console,
@@ -2039,25 +2033,56 @@ fn sync_character_rig(rig: CharacterRig) {
     let Some((player_transform, player)) = players.iter().next() else {
         return;
     };
-    let forward = player_transform.rotation * Vec3::NEG_Z;
-    for mut camera_transform in &mut cameras {
-        camera_transform.translation =
-            player_transform.translation - forward * camera_cfg.view_distance;
-        camera_transform.rotation = player_transform.rotation;
-    }
     let Some(map) = world.0.heightmap() else {
         return;
     };
-    if camera_cfg.viewport_lock {
-        let x = player_transform.translation.x;
-        let z = player_transform.translation.z;
-        let feet_y = locomotion
-            .as_ref()
-            .map(|locomotion| locomotion.feet_y)
-            .unwrap_or_else(|| map.height_at(x, z));
-        anchor.0 = Vec3::new(x, feet_y, z);
+    let head = player_transform.translation;
+    let forward = player_transform.rotation * Vec3::NEG_Z;
+    let x = head.x;
+    let z = head.z;
+    let feet_y = locomotion
+        .as_ref()
+        .map(|locomotion| locomotion.feet_y)
+        .unwrap_or_else(|| map.height_at(x, z));
+    anchor.0 = Vec3::new(x, feet_y, z);
+    for mut camera_transform in &mut cameras {
+        match camera_cfg.rig {
+            CameraRig::FirstPerson => {
+                // Camera fixed at the protagonist's head.
+                camera_transform.translation = head;
+                camera_transform.rotation = player_transform.rotation;
+            }
+            CameraRig::ThirdPerson => {
+                // Behind and above the head, following the protagonist's view.
+                camera_transform.translation =
+                    head - forward * camera_cfg.view_distance + Vec3::Y * RPG_CAMERA_RISE;
+                camera_transform.rotation = player_transform.rotation;
+            }
+            CameraRig::TopDown => {
+                let (focus_x, focus_z) = if camera_cfg.topdown_follow {
+                    (x, z)
+                } else {
+                    (camera_cfg.topdown_focus[0], camera_cfg.topdown_focus[1])
+                };
+                let ground = if camera_cfg.topdown_follow {
+                    feet_y
+                } else {
+                    map.height_at(focus_x, focus_z)
+                };
+                let height = camera_cfg.topdown_height;
+                let pitch = camera_cfg.topdown_pitch;
+                let back = height / pitch.tan().max(0.05);
+                camera_transform.translation = Vec3::new(focus_x, ground + height, focus_z + back);
+                camera_transform.rotation = Quat::from_euler(EulerRot::YXZ, 0.0, -pitch, 0.0);
+            }
+            CameraRig::Free => {
+                camera_transform.translation =
+                    head - forward * camera_cfg.view_distance;
+                camera_transform.rotation = player_transform.rotation;
+            }
+        }
     }
-    let first_person = camera_cfg.view_distance < 0.05;
+    let first_person = camera_cfg.rig == CameraRig::FirstPerson;
     let teleport_hidden = teleport
         .as_ref()
         .is_some_and(|state| state.hides_protagonist());
@@ -2204,7 +2229,6 @@ fn setup_arena_scene(
         commands,
         meshes,
         materials,
-        &mannequin_assets,
         hero_light_scene,
         hero_1k_scene,
         &spawn_list,
@@ -3644,7 +3668,6 @@ fn spawn_arena_target(
     commands: &mut Commands,
     meshes: &mut Assets<BevyMesh>,
     materials: &mut Assets<StandardMaterial>,
-    mannequin_assets: &mannequin::MannequinAssets,
     marker: Option<SceneLayer>,
 ) -> Option<Entity> {
     let spawn = CharacterSpawn {
@@ -3663,7 +3686,6 @@ fn spawn_arena_target(
         commands,
         meshes,
         materials,
-        mannequin_assets,
         Handle::default(),
         Handle::default(),
         std::slice::from_ref(&spawn),
@@ -3707,7 +3729,6 @@ struct SubspaceResources<'w, 's> {
     action: ResMut<'w, LudifexAction>,
     meshes: ResMut<'w, Assets<BevyMesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
-    mannequin_assets: Res<'w, mannequin::MannequinAssets>,
     terrain_streaming: ResMut<'w, TerrainStreaming>,
     storage: Res<'w, SceneStorage>,
     dev_seed: Res<'w, DevSeed>,
@@ -3737,7 +3758,6 @@ fn drive_subspace(
         mut action,
         mut meshes,
         mut materials,
-        mannequin_assets,
         mut terrain_streaming,
         storage,
         dev_seed,
@@ -3854,7 +3874,6 @@ fn drive_subspace(
                         &mut commands,
                         &mut meshes,
                         &mut materials,
-                        &mannequin_assets,
                         Some(SceneLayer::Characters),
                     );
                     characters.characters = vec![
@@ -4392,7 +4411,6 @@ struct WorldStreamResources<'w, 's> {
     canopy_materials: Res<'w, canopy::CanopyMaterials>,
     season: Res<'w, canopy::CanopySeason>,
     weather: Res<'w, canopy::Weather>,
-    mannequin_assets: Res<'w, mannequin::MannequinAssets>,
     asset_server: Res<'w, AssetServer>,
     meshes: ResMut<'w, Assets<BevyMesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
@@ -4952,7 +4970,6 @@ fn stream_world_content(
                         &mut commands,
                         &mut ctx.meshes,
                         &mut ctx.materials,
-                        &ctx.mannequin_assets,
                         spec.hero_light_scene.clone(),
                         spec.hero_1k_scene.clone(),
                         &chunk_spawns,
@@ -5366,7 +5383,7 @@ mod tests {
     }
 
     #[test]
-    fn rig_locks_camera_to_protagonist_and_switches_to_free_viewport() {
+    fn camera_rigs_follow_mode_and_protagonist() {
         let mut app = App::new();
         app.init_resource::<LudifexCamera>()
             .init_resource::<LudifexConsole>()
@@ -5386,7 +5403,7 @@ mod tests {
             .spawn((
                 Transform::from_xyz(20.0, 11.7, 30.0),
                 LudifexPlayer {
-                    yaw: 0.5,
+                    yaw: 0.0,
                     pitch: 0.0,
                     speed: 8.0,
                 },
@@ -5409,33 +5426,83 @@ mod tests {
             .spawn((SelectionRing { id: 0 }, Visibility::Hidden))
             .id();
         app.update();
-        let player_transform = app.world().get::<Transform>(player).unwrap();
+        // Third person (RPG): behind-above the head, following the view.
+        let player_transform = *app.world().get::<Transform>(player).unwrap();
         let forward = player_transform.rotation * Vec3::NEG_Z;
-        let camera_transform = app.world().get::<Transform>(camera).unwrap();
+        let camera_transform = *app.world().get::<Transform>(camera).unwrap();
+        let expected_third =
+            player_transform.translation - forward * 4.5 + Vec3::Y * 0.55;
         assert!(
-            (camera_transform.translation - (player_transform.translation - forward * 4.5))
-                .length()
-                < 1e-3
+            (camera_transform.translation - expected_third).length() < 1e-3,
+            "{:?}",
+            camera_transform.translation
         );
-        let actor_transform = app.world().get::<Transform>(actor).unwrap();
+        assert!(
+            (camera_transform.rotation * Vec3::NEG_Z - forward).length() < 1e-4
+        );
+        let actor_transform = *app.world().get::<Transform>(actor).unwrap();
         assert!((actor_transform.translation - Vec3::new(20.0, 10.0, 30.0)).length() < 1e-3);
         assert_eq!(
             app.world().get::<Visibility>(ring).unwrap(),
             &Visibility::Inherited
         );
 
-        app.world_mut()
-            .resource_mut::<LudifexCamera>()
-            .viewport_lock = false;
+        // First person (FPS): camera fixed at the protagonist's head; hero hidden.
+        app.world_mut().resource_mut::<LudifexCamera>().rig = CameraRig::FirstPerson;
+        app.update();
+        let camera_transform = *app.world().get::<Transform>(camera).unwrap();
+        assert!(
+            (camera_transform.translation - player_transform.translation).length() < 1e-3
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(actor).unwrap(),
+            &Visibility::Hidden
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(ring).unwrap(),
+            &Visibility::Hidden
+        );
+
+        // Top-down locked (MOBA): 45° pitch, height 24, focus on the hero.
+        {
+            let mut camera_cfg = app.world_mut().resource_mut::<LudifexCamera>();
+            camera_cfg.rig = CameraRig::TopDown;
+            camera_cfg.topdown_height = 24.0;
+            camera_cfg.topdown_pitch = std::f32::consts::FRAC_PI_4;
+            camera_cfg.topdown_follow = true;
+        }
+        app.update();
+        let camera_transform = *app.world().get::<Transform>(camera).unwrap();
+        assert!(
+            (camera_transform.translation - Vec3::new(20.0, 34.0, 54.0)).length() < 1e-3,
+            "{:?}",
+            camera_transform.translation
+        );
+        let look = camera_transform.rotation * Vec3::NEG_Z;
+        assert!((look.y + std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4, "{look:?}");
+        assert_eq!(
+            app.world().get::<Visibility>(actor).unwrap(),
+            &Visibility::Inherited
+        );
+
+        // Top-down free focus (RTS): player moves, focus stays on the panned point.
+        {
+            let mut camera_cfg = app.world_mut().resource_mut::<LudifexCamera>();
+            camera_cfg.topdown_follow = false;
+            camera_cfg.topdown_focus = [40.0, 60.0];
+        }
         app.world_mut()
             .get_mut::<Transform>(player)
             .unwrap()
-            .translation = Vec3::new(40.0, 11.7, 60.0);
+            .translation = Vec3::new(50.0, 11.7, 70.0);
         app.update();
-        let actor_transform = app.world().get::<Transform>(actor).unwrap();
+        let camera_transform = *app.world().get::<Transform>(camera).unwrap();
         assert!(
-            (actor_transform.translation - Vec3::new(20.0, 10.0, 30.0)).length() < 1e-3,
-            "free viewport leaves the protagonist in place"
+            (camera_transform.translation - Vec3::new(40.0, 34.0, 84.0)).length() < 1e-3,
+            "{:?}",
+            camera_transform.translation
         );
+        let actor_transform = *app.world().get::<Transform>(actor).unwrap();
+        assert!((actor_transform.translation - Vec3::new(50.0, 10.0, 70.0)).length() < 1e-3);
     }
 }

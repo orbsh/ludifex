@@ -592,6 +592,17 @@ Commit: `feat(assets): god-only asset management mode with amiibo drop cursor`.
 Gate: `nu scripts/gate.nu` all green.
 Commit: `feat(canopy): interactive one-way tree canopy plank platforms`.
 
+## Phase 35 — ARPG/MOBA mode consolidation, cameras and click-move — landed 2027-01-02
+
+- [x] 35.1 Remove the 27k mannequin: delete `CharacterModel::MannequinGlb`, its comparison spawn, the "Hero 26.8k" asset entry and `assets/wooden-mannequin/stylized-mannequin-rigged.glb`; the 2.7k light GLB is the protagonist and walk-clip source.
+- [x] 35.2 Drop the old lock axes: remove `viewport_lock` / `view_lock` / `character_lock` camera fields, `LockKind`/`toggle_lock`, `lock_hud.rs` and the top-centre lock UI; viewport frame is always full-window (no drag/resize/rotate handles).
+- [x] 35.3 Main modes become `Arpg | Moba | God | Assets`: ARPG merges FPS+RPG (camera behind-above head; ranged auxiliary style moves it forward toward first person); MOBA has a manual viewport lock (`moba_lock`, `mode lock on|off`, hotkey `V`); `mode rts` = MOBA unlocked; Tab switches ARPG <-> MOBA; Esc returns to the default mode.
+- [x] 35.4 Cameras per rig: ARPG third-person behind-above the head following the protagonist's view; MOBA 45° top-down with adjustable height (wheel in MOBA only) and pitch (right-drag); wheel is the leg action input in ARPG. Built-in world streaming center follows the top-down focus when unlocked.
+- [x] 35.5 Click-to-move: MOBA locked clicks a target/ground for the protagonist; MOBA unlocked (RTS controls) selects characters / drags a selection box (Shift adds) and clicks ground to walk the selection there (`ClickMoveTarget` + `CharacterMoveOrders`).
+- [x] 35.6 Build becomes the MOBA auxiliary mode (`AuxMode::Build`, `mode build` shorthand, B in MOBA only; Ctrl+B terrain edit; Esc exits). Brush tools no longer run in top-down modes.
+- [x] 35.7 Gate green (`cargo test -p ludifex-bevy -p ludifex-app`: 58 + 9 + 8 + 36 tests); MOBA arena smoke screenshot shows the 45° top-down view, mode banner and key hints without the old lock HUD.
+- [ ] 35.8 Spell aiming interaction modes (projectile/crosshair, ground direction wave, designated area) and combat teleport skill rules — design ruling in ADR-0038; implementation pending on the spell/skill system.
+
 ## Next directions (recorded 2026-12-30)
 
 - Operation modes — priority now: deepen shooting mode, then per-mode flow.

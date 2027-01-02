@@ -9,9 +9,9 @@ Three gameplay/data requirements are recorded before implementation: camp charac
 ## Decision
 
 1. **Character model tiers (camp)**:
-   - Default playable character uses the 2.7k hero model (`wooden-mannequin/stylized-mannequin-rigged-light.glb`, `HeroLightMannequin`, 2,674 triangles). The 26.8k/27k original (`wooden-mannequin/stylized-mannequin-rigged.glb`, `MannequinGlb`) is kept and never deleted; it is shown as the "original" comparison character.
-   - Add a 1k tier (`wooden-mannequin/stylized-mannequin-rigged-1k.glb`, `Hero1kMannequin`, target ~1,000 triangles) as a third comparison character.
-   - Characters are placed back in the camp clearing: the default 2.7k protagonist at the camp spawn, the 27k original and 1k comparison nearby inside the camp (not scattered outside the fence). Existing deer/animal characters stay as before. (Implemented: `Hero1kMannequin` + `stylized-mannequin-rigged-1k.glb` 1,002 tris; protagonist default 2.7k; 27k original and 1k comparison spawned in camp; arena protagonist also 2.7k.)
+   - Default playable character uses the 2.7k hero model (`wooden-mannequin/stylized-mannequin-rigged-light.glb`, `HeroLightMannequin`, 2,674 triangles). The 26.8k/27k original was removed at user request (2027-01-02): its asset file, `MannequinGlb` variant and comparison character are deleted; only the 2.7k and 1k tiers remain.
+   - Add a 1k tier (`wooden-mannequin/stylized-mannequin-rigged-1k.glb`, `Hero1kMannequin`, target ~1,000 triangles) as a comparison tier.
+   - Characters are placed back in the camp clearing: the default 2.7k protagonist at the camp spawn and the 1k comparison nearby inside the camp (not scattered outside the fence). Existing deer/animal characters stay as before. (Implemented: `Hero1kMannequin` + `stylized-mannequin-rigged-1k.glb` 1,002 tris; protagonist default 2.7k; 1k comparison spawned in camp; arena protagonist also 2.7k.)
 2. **Position markers and teleport**:
    - Personal markers are scene-local user data: console commands `mark [name]` records the player's current ground position, `mark list` lists markers, `mark remove <id>` removes one, `teleport <id|name>` / `tp <id|name>` teleports to it; markers persist in the scene snapshot (`SceneSnapshot.markers`).
    - Separately, players may build **teleport arrays** (传送阵) — special buildings visible to all users. Personal markers and built teleport arrays are unrelated mechanisms; which one exists depends on the game mode/play (no coupling in data or availability). In god mode there is no such restriction. Implemented as special buildings (`BuildingPlacement` with `stages.kind = "teleport_array"`, a saved name, pad-plus-posts geometry): `array add [name]`, `array list`, `array remove <id>`, `array teleport <id|name>` (alias `teleport array ...`). They live in the shared world building list (`SceneSnapshot.buildings`), separate from personal `SceneSnapshot.markers`; God mode places/uses them without extra limits.
@@ -33,7 +33,7 @@ Three gameplay/data requirements are recorded before implementation: camp charac
 
 ## Consequences
 
-- Default character rendering uses the 2.7k tier; 27k and 1k remain in camp for side-by-side comparison.
+- Default character rendering uses the 2.7k tier; the 1k comparison remains in camp. The 27k tier is gone.
 - Marker teleport reuses `StreamingFocus` and waits for `StreamedTerrainChunk`; teleport VFX is transient and not saved.
 - Building records become user-input records per stage; derived meshes, parts and colliders are rebuilt on load and not persisted.
 - The 2 km map (1024 cells / ~16k chunks) performance fixes: terrain candidate chunks are scanned only around the streaming focus instead of every map chunk each frame; heightmap dirty collider rebuilds are limited to visible chunks and heightmap dirty marks are discarded because streamed terrain supplies colliders; vegetation scatters deterministically per chunk on demand (stable cell-index tree ids in `TreeCollisions`, `BTreeMap`) instead of pre-scattering and scanning the whole map; vegetation chunk generation runs progressively across frames under the adaptive time budget; grass platforms are maintained per loaded chunk. A test asserts chunk scatter is exactly the global scatter partitioned by chunk.

@@ -881,134 +881,105 @@ impl LudifexObstacles {
     }
 }
 
-/// Configurable camera rig: movement mode, framing anchor, view lock and the
-/// RPG/RTS control scheme.
+/// Camera framing owned by the active game mode:
+/// - `FirstPerson`: camera sits at the protagonist's head and looks along the
+///   protagonist's view direction (the hero is hidden).
+/// - `ThirdPerson`: camera sits behind and above the head and follows the
+///   protagonist's view direction.
+/// - `TopDown`: isometric-style top-down view pitched 45° by default; camera
+///   height and pitch angle are adjustable, and the focus is either locked to
+///   the protagonist (MOBA) or freely pannable (RTS).
+/// - `Free`: editor observer camera (God/Assets); follows the logical focus
+///   with right-drag look and right-drag/left-drag cursor actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraRig {
+    FirstPerson,
+    ThirdPerson,
+    TopDown,
+    Free,
+}
+
+/// Per-mode camera settings. The active mode preset owns `rig`, `control`,
+/// `topdown_follow` and `selection_locked`; the remaining fields are the
+/// per-mode adjustable parameters (wheel / right-drag / console commands).
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct LudifexCamera {
+    pub rig: CameraRig,
+    /// Free-camera movement mode (God/Assets): ground roaming or free flight.
     pub mode: CameraMode,
+    pub control: ControlMode,
     pub eye_height: f32,
-    /// Camera viewport/framing is anchored to the protagonist (true) or the
-    /// camera focus moves independently of characters (false).
-    pub viewport_lock: bool,
-    /// Selection is fixed to the protagonist (RPG default); RTS ignores this
-    /// lock and God mode may toggle it.
-    pub character_lock: bool,
-    /// Camera orientation is pinned to `locked_yaw`/`locked_pitch`; mouse look
-    /// is ignored while true.
-    pub view_lock: bool,
-    pub locked_yaw: f32,
-    pub locked_pitch: f32,
-    /// Third-person distance from the focus/character; 0 = first person.
+    /// Third-person distance behind the head (RPG) / free follow distance.
     pub view_distance: f32,
+    /// Top-down camera height above the focus point (metres).
+    pub topdown_height: f32,
+    /// Top-down pitch angle below the horizon in radians (default 45°).
+    pub topdown_pitch: f32,
+    /// RTS pan focus (x, z); ignored while `topdown_follow` is on (MOBA).
+    pub topdown_focus: [f32; 2],
+    /// Top-down focus is locked to the protagonist (MOBA).
+    pub topdown_follow: bool,
+    /// Selection is fixed to the protagonist (all modes except RTS).
+    pub selection_locked: bool,
     /// Y-axis inversion (flight/cannon style): mouse down looks down.
     /// Off (default) is the natural look: mouse up looks up.
     pub invert_y: bool,
-    pub control: ControlMode,
 }
 
 impl Default for LudifexCamera {
     fn default() -> Self {
         Self {
+            rig: CameraRig::ThirdPerson,
             mode: CameraMode::Roam,
-            eye_height: 1.7,
-            viewport_lock: true,
-            character_lock: true,
-            view_lock: false,
-            locked_yaw: 0.0,
-            locked_pitch: -0.35,
-            view_distance: 4.5,
-            invert_y: false,
             control: ControlMode::Rpg,
+            eye_height: 1.7,
+            view_distance: 4.5,
+            topdown_height: 24.0,
+            topdown_pitch: std::f32::consts::FRAC_PI_4,
+            topdown_focus: [0.0, 0.0],
+            topdown_follow: true,
+            selection_locked: true,
+            invert_y: false,
         }
     }
 }
 
 pub const MIN_VIEW_DISTANCE: f32 = 0.0;
 pub const MAX_VIEW_DISTANCE: f32 = 24.0;
-const ZOOM_STEP: f32 = 0.9;
+/// Top-down camera height limits (metres above the focus point).
+pub const MIN_TOPDOWN_HEIGHT: f32 = 4.0;
+pub const MAX_TOPDOWN_HEIGHT: f32 = 80.0;
+/// Top-down pitch limits (radians below the horizon).
+pub const MIN_TOPDOWN_PITCH: f32 = 20.0 * std::f32::consts::PI / 180.0;
+pub const MAX_TOPDOWN_PITCH: f32 = 85.0 * std::f32::consts::PI / 180.0;
+const TOPDOWN_ZOOM_STEP: f32 = 2.0;
 
-/// Wheel zoom: positive scroll zooms in (reduces view distance); ignored while
-/// the view angle is locked (`view_lock`). Returns whether the distance changed.
+/// Wheel zoom: positive scroll zooms in. Only the top-down rig binds the
+/// wheel to camera height; the wheel is the leg action input (ADR-0032), so
+/// the ARPG/first-person/free rigs do not zoom with it. Returns whether the
+/// value changed.
 pub fn apply_zoom(camera: &mut LudifexCamera, scroll: f32) -> bool {
-    if camera.view_lock || !scroll.is_finite() || scroll == 0.0 {
+    if !scroll.is_finite() || scroll == 0.0 {
         return false;
     }
-    let next =
-        (camera.view_distance - scroll * ZOOM_STEP).clamp(MIN_VIEW_DISTANCE, MAX_VIEW_DISTANCE);
-    if (next - camera.view_distance).abs() < 1e-4 {
-        return false;
-    }
-    camera.view_distance = next;
-    true
-}
-
-/// The four lock/flight states toggled by F with modifiers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LockKind {
-    View,
-    Viewport,
-    Character,
-    Flight,
-}
-
-/// Toggle one lock via the F hotkey family, applying game-mode rules.
-///
-/// God mode: every lock toggles freely. Game modes:
-/// - RTS refuses character-lock toggles (multi-select stays free).
-/// - RPG allows character lock to toggle (configurable single-protagonist).
-/// - Flight/ground switching requires every selected unit to have `can_fly`
-///   (or the locked protagonist when selection is empty); returning to ground
-///   is always allowed. View/viewport locks toggle freely.
-pub fn toggle_lock(
-    kind: LockKind,
-    camera: &mut LudifexCamera,
-    characters: &LudifexCharacters,
-    console: &mut LudifexConsole,
-) -> Result<String, String> {
-    match kind {
-        LockKind::View => {
-            camera.view_lock = !camera.view_lock;
-            Ok(format!("view_lock = {}", camera.view_lock))
-        }
-        LockKind::Viewport => {
-            camera.viewport_lock = !camera.viewport_lock;
-            Ok(format!("viewport_lock = {}", camera.viewport_lock))
-        }
-        LockKind::Character => {
-            if camera.control == ControlMode::Rts {
-                return Err("rts does not allow toggling character lock".to_string());
+    match camera.rig {
+        CameraRig::FirstPerson | CameraRig::ThirdPerson | CameraRig::Free => false,
+        CameraRig::TopDown => {
+            let next = (camera.topdown_height - scroll * TOPDOWN_ZOOM_STEP)
+                .clamp(MIN_TOPDOWN_HEIGHT, MAX_TOPDOWN_HEIGHT);
+            if (next - camera.topdown_height).abs() < 1e-4 {
+                return false;
             }
-            let value = !camera.character_lock;
-            set_character_lock(camera, characters, console, value)?;
-            Ok(format!("character_lock = {}", camera.character_lock))
-        }
-        LockKind::Flight => {
-            let target = match camera.mode {
-                CameraMode::Roam => CameraMode::Fly,
-                CameraMode::Fly => CameraMode::Roam,
-            };
-            set_flight_mode(camera, characters, console, target)?;
-            Ok(format!("flight mode = {:?}", camera.mode))
+            camera.topdown_height = next;
+            true
         }
     }
 }
 
-pub fn set_character_lock(
-    camera: &mut LudifexCamera,
-    characters: &LudifexCharacters,
-    console: &mut LudifexConsole,
-    value: bool,
-) -> Result<(), String> {
-    if camera.control == ControlMode::Rts && value != camera.character_lock {
-        return Err("rts does not allow toggling character lock".to_string());
-    }
-    camera.character_lock = value;
-    if value {
-        let protagonist = characters.protagonist().unwrap_or(0);
-        console.selected_characters = vec![protagonist];
-    }
-    Ok(())
-}
+/// Click-to-move order for the protagonist (RTS/MOBA left click on the
+/// ground or on a target). Consumed and cleared by `drive_player` on arrival.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct ClickMoveTarget(pub Option<[f32; 2]>);
 
 pub fn set_flight_mode(
     camera: &mut LudifexCamera,
@@ -1017,7 +988,7 @@ pub fn set_flight_mode(
     target: CameraMode,
 ) -> Result<(), String> {
     if camera.control != ControlMode::God && target == CameraMode::Fly {
-        let selected: Vec<u32> = if console.selected_characters.is_empty() && camera.character_lock
+        let selected: Vec<u32> = if console.selected_characters.is_empty() && camera.selection_locked
         {
             characters.protagonist().into_iter().collect()
         } else {
@@ -1251,6 +1222,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<LudifexAction>()
             .init_resource::<LudifexInputMap>()
             .init_resource::<LudifexCamera>()
+            .init_resource::<ClickMoveTarget>()
             .init_resource::<LudifexObstacles>()
             .init_resource::<LudifexCharacters>()
             .init_resource::<SculptTool>()
@@ -1279,6 +1251,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
                     apply_mode_preset,
                     read_keyboard_mouse,
                     read_mouse_wheel,
+                    drive_topdown_camera,
                     select_sculpt_mode,
                     drive_player,
                     action::drive_actions,
@@ -1628,7 +1601,7 @@ fn generate_terrain_around_view(
     generator.ensure_around(&mut world.0, origin_chunk, streaming.load_radius_chunks);
 }
 
-/// Reads wheel input into camera zoom (`view_lock` forbids zoom).
+/// Reads wheel input into the leg action (and top-down camera height).
 fn read_mouse_wheel(
     mut wheel: MessageReader<MouseWheel>,
     capture: Option<Res<LudifexInputCapture>>,
@@ -1734,11 +1707,33 @@ fn read_keyboard_mouse(
             *value /= length;
         }
     }
-    let free_viewport = camera.as_ref().is_some_and(|camera| !camera.viewport_lock);
-    let rotate = !free_viewport
-        || buttons
+    let rig = camera.as_ref().map(|camera| camera.rig);
+    let rts_control = camera
+        .as_ref()
+        .is_some_and(|camera| camera.control == ControlMode::Rts);
+    if rts_control {
+        // RTS/MOBA: WASD pans the top-down camera (or is unused), never the
+        // protagonist — the hero walks only on click orders.
+        axis = [0.0; 3];
+        jump_pressed = false;
+        jump_held = false;
+        crouch_pressed = false;
+        crouch_held = false;
+        forward_pressed = false;
+        left_pressed = false;
+        right_pressed = false;
+        attack_pressed = false;
+    }
+    // Camera look: first/third person use direct mouse look; the free editor
+    // camera looks while the right button is held; the top-down rig never
+    // looks (right-drag adjusts its pitch in `drive_topdown_camera`).
+    let rotate = match rig {
+        Some(CameraRig::FirstPerson) | Some(CameraRig::ThirdPerson) | None => true,
+        Some(CameraRig::TopDown) => false,
+        Some(CameraRig::Free) => buttons
             .as_ref()
-            .is_some_and(|buttons| buttons.pressed(MouseButton::Right));
+            .is_some_and(|buttons| buttons.pressed(MouseButton::Right)),
+    };
     let invert_y = camera.as_ref().is_some_and(|camera| camera.invert_y);
     let mut look = [0.0f32; 2];
     if rotate {
@@ -1762,6 +1757,62 @@ fn read_keyboard_mouse(
     input.attack_pressed = attack_pressed;
 }
 
+/// Top-down camera controls (RTS/MOBA): wheel height is handled by
+/// `read_mouse_wheel`/`apply_zoom`; WASD pans the RTS focus and right-drag
+/// adjusts the pitch angle in both top-down modes.
+fn drive_topdown_camera(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    mut motion: MessageReader<MouseMotion>,
+    capture: Option<Res<LudifexInputCapture>>,
+    time: Option<Res<Time>>,
+    mut camera: ResMut<LudifexCamera>,
+) {
+    let motions: Vec<MouseMotion> = motion.read().copied().collect();
+    if capture.is_some_and(|capture| capture.0) || camera.rig != CameraRig::TopDown {
+        return;
+    }
+    let dt = time
+        .map(|time| time.delta_secs())
+        .unwrap_or(0.016)
+        .clamp(0.0, 0.1);
+    if !camera.topdown_follow
+        && let Some(keys) = keys.as_ref()
+    {
+        let mut direction = Vec2::ZERO;
+        if keys.pressed(KeyCode::KeyW) {
+            direction.y -= 1.0;
+        }
+        if keys.pressed(KeyCode::KeyS) {
+            direction.y += 1.0;
+        }
+        if keys.pressed(KeyCode::KeyA) {
+            direction.x -= 1.0;
+        }
+        if keys.pressed(KeyCode::KeyD) {
+            direction.x += 1.0;
+        }
+        if direction.length_squared() > 0.0 {
+            let direction = direction.normalize();
+            let speed = (camera.topdown_height * 0.9).max(8.0);
+            camera.topdown_focus[0] += direction.x * speed * dt;
+            camera.topdown_focus[1] += direction.y * speed * dt;
+        }
+    }
+    if buttons
+        .as_ref()
+        .is_some_and(|buttons| buttons.pressed(MouseButton::Right))
+    {
+        let sensitivity = 0.004;
+        let mut delta = 0.0;
+        for motion in motions {
+            delta += motion.delta.y;
+        }
+        camera.topdown_pitch =
+            (camera.topdown_pitch + delta * sensitivity).clamp(MIN_TOPDOWN_PITCH, MAX_TOPDOWN_PITCH);
+    }
+}
+
 /// Left click digs the picked voxel, right click places a voxel on the face
 /// next to the picked voxel. The ray starts at the player transform.
 fn apply_voxel_picking(
@@ -1775,7 +1826,9 @@ fn apply_voxel_picking(
     if capture.is_some_and(|capture| capture.0) {
         return;
     }
-    if camera.is_some_and(|camera| !camera.viewport_lock) {
+    // RTS/MOBA and the editor cursor modes reserve the primary mouse button
+    // for selection, click-to-move or UI; voxel tools stay off there.
+    if camera.is_some_and(|camera| camera.control != ControlMode::Rpg) {
         return;
     }
     let Some(buttons) = buttons else {
@@ -1850,6 +1903,7 @@ fn drive_player(
     world: Res<LudifexWorld>,
     obstacles: Res<LudifexObstacles>,
     mut locomotion: ResMut<PlayerLocomotion>,
+    mut click_move: Option<ResMut<ClickMoveTarget>>,
     mut players: Query<(&mut Transform, &mut LudifexPlayer)>,
     mut view: ResMut<ChunkVisibility>,
 ) {
@@ -1857,10 +1911,7 @@ fn drive_player(
         .map_or(input.delta_seconds, |time| time.delta_secs())
         .max(0.0);
     for (mut transform, mut player) in &mut players {
-        if camera.view_lock {
-            player.yaw = camera.locked_yaw;
-            player.pitch = camera.locked_pitch;
-        } else {
+        if camera.control != ControlMode::Rts {
             player.yaw += input.look_delta[0];
             player.pitch = (player.pitch + input.look_delta[1]).clamp(-MAX_PITCH, MAX_PITCH);
         }
@@ -2080,8 +2131,40 @@ fn drive_player(
             } else {
                 raw
             };
+            // RTS/MOBA click-to-move: walk toward the ordered point, facing it.
+            let click_dir = if camera.control == ControlMode::Rts {
+                match click_move.as_deref().and_then(|order| order.0) {
+                    Some(target) => {
+                        let dx = target[0] - transform.translation.x;
+                        let dz = target[1] - transform.translation.z;
+                        let dist = (dx * dx + dz * dz).sqrt();
+                        if dist < 0.25 {
+                            if let Some(order) = click_move.as_deref_mut() {
+                                order.0 = None;
+                            }
+                            None
+                        } else {
+                            let dir = Vec2::new(dx / dist, dz / dist);
+                            player.yaw = (-dir.x).atan2(-dir.y);
+                            transform.rotation = Quat::from_euler(
+                                EulerRot::YXZ,
+                                player.yaw,
+                                player.pitch,
+                                0.0,
+                            );
+                            Some(dir)
+                        }
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            };
             let body_height = PlayerLocomotion::body_height_for(locomotion.action);
-            let mut horizontal_velocity = match locomotion.action {
+            let mut horizontal_velocity = if let Some(dir) = click_dir {
+                dir * player.speed
+            } else {
+                match locomotion.action {
                 MoveAction::Dash => forward * player.speed * DASH_MULT,
                 MoveAction::SideStep => right * locomotion.side_sign * player.speed * SIDE_MULT,
                 MoveAction::Slide => {
@@ -2104,6 +2187,7 @@ fn drive_player(
                 }
                 MoveAction::Climb => move_dir * player.speed * 0.15,
                 MoveAction::Walk => move_dir * player.speed,
+                }
             };
             if !horizontal_velocity.is_finite() {
                 horizontal_velocity = Vec2::ZERO;
@@ -2227,11 +2311,19 @@ fn drive_player(
             let world_direction = transform.rotation * local;
             transform.translation += world_direction * player.speed * dt;
         }
-        view.origin = Some([
-            transform.translation.x as f64,
-            transform.translation.y as f64,
-            transform.translation.z as f64,
-        ]);
+        if camera.rig == CameraRig::TopDown && !camera.topdown_follow {
+            view.origin = Some([
+                camera.topdown_focus[0] as f64,
+                transform.translation.y as f64,
+                camera.topdown_focus[1] as f64,
+            ]);
+        } else {
+            view.origin = Some([
+                transform.translation.x as f64,
+                transform.translation.y as f64,
+                transform.translation.z as f64,
+            ]);
+        }
     }
 }
 
@@ -2281,12 +2373,12 @@ fn apply_sculpt_picking(
     let Some(buttons) = buttons else {
         return;
     };
-    // In RTS and in the unlocked (free) viewport the mouse drives selection,
-    // panning and view rotation; terrain picking brushes stay off (console
-    // `sculpt` still edits terrain). Locked viewport keeps LMB/RMB brushes.
+    // In RTS/MOBA (and the top-down rig) the mouse drives selection, panning
+    // and click orders; terrain picking brushes stay off (console `sculpt`
+    // still edits terrain). Direct-control modes keep LMB/RMB brushes.
     if camera
         .as_ref()
-        .is_some_and(|camera| camera.control == ControlMode::Rts || !camera.viewport_lock)
+        .is_some_and(|camera| camera.control == ControlMode::Rts || camera.rig == CameraRig::TopDown)
     {
         return;
     }

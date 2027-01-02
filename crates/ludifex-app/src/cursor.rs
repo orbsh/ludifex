@@ -11,13 +11,11 @@ use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use bevy::window::PrimaryWindow;
 use ludifex_bevy::{
-    AuxMode, ControlMode, LudifexCamera, LudifexConsole, LudifexModes, LudifexPointerMode,
-    MainMode, PointerMode,
+    AuxMode, LudifexConsole, LudifexModes, LudifexPointerMode, MainMode, PointerMode,
 };
 
 use crate::build::{BuildMode, BuildState};
 use crate::screen_lines::highlight_color;
-use crate::ui::CursorPreference;
 
 const LINE_THICKNESS: f32 = 1.8;
 /// Self-drawn pointer image (`assets/ui/cursor-ss.png`): the Grab3D reference
@@ -77,8 +75,6 @@ fn spawn_pointer_image(mut commands: Commands, asset_server: Res<AssetServer>) {
 fn choose_shape(
     mode: PointerMode,
     build: &BuildState,
-    camera: &LudifexCamera,
-    preference: &CursorPreference,
     console: &LudifexConsole,
     modes: &LudifexModes,
 ) -> PointerShape {
@@ -86,46 +82,30 @@ fn choose_shape(
         // UI text entry and help keep the system cursor.
         return PointerShape::None;
     }
-    if modes.main == MainMode::Shoot {
-        return PointerShape::Crosshair;
-    }
-    if matches!(modes.main, MainMode::God | MainMode::Assets) {
-        return PointerShape::Arrow;
-    }
-    if modes.main == MainMode::Rpg && modes.has_aux(AuxMode::Shoot) {
-        return PointerShape::Crosshair;
+    // Build is the MOBA auxiliary mode: terrain tools and ground tools draw
+    // their own ground-projected cross in the 3D line layer; other build
+    // stages use the arrow pointer.
+    match build.mode {
+        BuildMode::Terrain => return PointerShape::None,
+        BuildMode::Kind if build.active_ground_pointer => return PointerShape::None,
+        BuildMode::Kind | BuildMode::Radial => return PointerShape::Arrow,
+        BuildMode::Idle => {}
     }
     match mode {
         PointerMode::Arrow => PointerShape::Arrow,
         PointerMode::Shoot => PointerShape::Crosshair,
         PointerMode::Grab => PointerShape::GrabRing,
         PointerMode::Auto => match modes.main {
-            MainMode::Rts | MainMode::Moba => PointerShape::Arrow,
-            MainMode::Build => match build.mode {
-                BuildMode::Terrain => PointerShape::None,
-                BuildMode::Kind if build.active_ground_pointer => {
-                    // Ground tools draw their own ground-projected cross in 3D.
+            MainMode::Arpg => {
+                if modes.has_aux(AuxMode::Fps) {
+                    // Ranged weapon style: crosshair aiming.
+                    PointerShape::Crosshair
+                } else {
+                    // Direct third-person control uses the captured pointer.
                     PointerShape::None
                 }
-                BuildMode::Kind | BuildMode::Radial | BuildMode::Idle => PointerShape::Arrow,
-            },
-            MainMode::Rpg | MainMode::Shoot | MainMode::God | MainMode::Assets => {
-                match build.mode {
-                    BuildMode::Terrain => PointerShape::None,
-                    BuildMode::Kind if build.active_ground_pointer => PointerShape::None,
-                    BuildMode::Kind | BuildMode::Radial => PointerShape::Arrow,
-                    BuildMode::Idle => {
-                        if camera.control == ControlMode::Rts
-                            || !camera.viewport_lock
-                            || !preference.locked
-                        {
-                            PointerShape::Arrow
-                        } else {
-                            PointerShape::None
-                        }
-                    }
-                }
             }
+            MainMode::Moba | MainMode::God | MainMode::Assets => PointerShape::Arrow,
         },
     }
 }
@@ -197,8 +177,6 @@ fn draw_custom_pointer(
     mut commands: Commands,
     pointer_mode: Res<LudifexPointerMode>,
     build: Res<BuildState>,
-    camera: Res<LudifexCamera>,
-    preference: Res<CursorPreference>,
     console: Res<LudifexConsole>,
     modes: Res<LudifexModes>,
     time: Option<Res<Time>>,
@@ -218,14 +196,7 @@ fn draw_custom_pointer(
         (With<PointerImageNode>, Without<PointerLineNode>),
     >,
 ) {
-    let shape = choose_shape(
-        pointer_mode.0,
-        &build,
-        &camera,
-        &preference,
-        &console,
-        &modes,
-    );
+    let shape = choose_shape(pointer_mode.0, &build, &console, &modes);
     let Some(window) = windows.iter().next() else {
         return;
     };

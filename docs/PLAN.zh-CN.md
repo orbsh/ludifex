@@ -586,6 +586,17 @@ Commit: `feat(assets): god-only asset management mode with amiibo drop cursor`�
 Gate: `nu scripts/gate.nu` 全绿。
 Commit: `feat(canopy): interactive one-way tree canopy plank platforms`。
 
+## Phase 35 —— ARPG/MOBA 模式合并、相机与点击移动 — 已落地 2027-01-02
+
+- [x] 35.1 移除 27k 人偶：删除 `CharacterModel::MannequinGlb`、其对比生成、资产条目 “Hero 26.8k” 与 `assets/wooden-mannequin/stylized-mannequin-rigged.glb`；2.7k light GLB 是主角及行走动画来源。
+- [x] 35.2 去掉旧的锁定轴：删除 `viewport_lock` / `view_lock` / `character_lock` 相机字段、`LockKind`/`toggle_lock`、`lock_hud.rs` 与上部中心锁定 UI；视口框恒为全窗口（无拖拽/缩放/旋转手柄）。
+- [x] 35.3 主模式变为 `Arpg | Moba | God | Assets`：ARPG 合并 FPS+RPG（相机在头部后上方；远程武器辅助风格把相机前移接近第一人称）；MOBA 视口锁手动开关（`moba_lock`，`mode lock on|off`，热键 `V`）；`mode rts` = MOBA 解锁；Tab 在 ARPG <-> MOBA 间切换；Esc 回默认模式。
+- [x] 35.4 按 rig 的相机：ARPG 头部后上方跟随主角视线；MOBA 45° 俯视，可调高度（仅 MOBA 用滚轮）与俯仰（右键拖动）；ARPG 中滚轮是腿部动作输入。世界流式加载中心在解锁时跟随俯视焦点。
+- [x] 35.5 点击移动：MOBA 锁定点击目标/地面前往；MOBA 解锁（RTS 控制）点选角色 / 框选（Shift 追加）、点地面让选中角色走过去（`ClickMoveTarget` + `CharacterMoveOrders`）。
+- [x] 35.6 建造变为 MOBA 辅助模式（`AuxMode::Build`，`mode build` 简写，仅 MOBA 可按 B；Ctrl+B 地形编辑；Esc 退出）。俯视模式下不再触发笔刷。
+- [x] 35.7 门禁绿（`cargo test -p ludifex-bevy -p ludifex-app`：58 + 9 + 8 + 36）；MOBA 擂台 smoke 截图显示 45° 俯视、模式横幅与按键提示，无旧锁定 HUD。
+- [ ] 35.8 法术瞄准交互模式（弹道/准星、地面方向波、指定区域）与战斗传送技能规则 —— 设计裁决见 ADR-0038；实现待法术/技能系统。
+
 ## 后续方向（2026-12-30 记录）
 
 - 操作模式——现阶段优先：先深化射击模式，再补各模式流程。

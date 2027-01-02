@@ -177,64 +177,71 @@ fn hint_model(
     } else {
         None
     };
-    let tab = ("Tab", "Next mode".to_string());
+    let tab = ("Tab", "Switch ARPG / MOBA".to_string());
     match modes.main {
-        MainMode::Build => {
-            const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
-            match build.mode {
-                BuildMode::Idle | BuildMode::Radial => {
-                    for (index, kind) in registry.ordered().enumerate().take(DIGITS.len()) {
-                        hints.push((DIGITS[index], kind.label().to_string()));
-                    }
-                }
-                BuildMode::Kind => {
-                    let plan_hints = build.selected_hints();
-                    if plan_hints.is_empty() {
-                        hints.push(("Click", "Start / resume".to_string()));
-                    } else {
-                        hints.extend(plan_hints);
-                    }
-                }
-                BuildMode::Terrain => {
-                    hints.push(("Click", "Pick terrain vertex".to_string()));
-                    hints.push(("Drag ↔", "Influence radius".to_string()));
-                    hints.push(("Drag ↕", "Height".to_string()));
-                }
-            }
-            hints.push(tab);
-        }
-        MainMode::Shoot => {
-            hints.push(("WASD", "Move".to_string()));
-            hints.push(("Mouse", "Aim".to_string()));
-            hints.push(("Space", "Jump".to_string()));
-            hints.push(("Shift", "Crouch".to_string()));
-            hints.push(("B", "Build mode".to_string()));
-            hints.push(("?", "Help".to_string()));
-            hints.push((":", "Console".to_string()));
-            hints.push(tab);
-        }
-        MainMode::Rpg => {
+        MainMode::Arpg => {
             hints.push(("WASD", "Move".to_string()));
             hints.push(("Mouse", "Look".to_string()));
             hints.push(("Space", "Jump".to_string()));
             hints.push(("Shift", "Crouch".to_string()));
-            hints.push(("B", "Build mode".to_string()));
+            if modes.has_aux(ludifex_bevy::AuxMode::Fps) {
+                hints.push(("LMB", "Aim".to_string()));
+            }
             hints.push(("?", "Help".to_string()));
             hints.push((":", "Console".to_string()));
             hints.push(tab);
         }
-        MainMode::Rts | MainMode::Moba => {
-            hints.push(("LMB", "Select unit".to_string()));
-            hints.push(("Shift+LMB", "Add selection".to_string()));
-            hints.push(("Drag", "Box select".to_string()));
-            hints.push(("B", "Build mode".to_string()));
-            hints.push(("?", "Help".to_string()));
-            hints.push((":", "Console".to_string()));
-            hints.push(tab);
+        MainMode::Moba => {
+            if modes.has_aux(ludifex_bevy::AuxMode::Build) {
+                const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+                match build.mode {
+                    BuildMode::Idle | BuildMode::Radial => {
+                        for (index, kind) in registry.ordered().enumerate().take(DIGITS.len()) {
+                            hints.push((DIGITS[index], kind.label().to_string()));
+                        }
+                    }
+                    BuildMode::Kind => {
+                        let plan_hints = build.selected_hints();
+                        if plan_hints.is_empty() {
+                            hints.push(("Click", "Start / resume".to_string()));
+                        } else {
+                            hints.extend(plan_hints);
+                        }
+                    }
+                    BuildMode::Terrain => {
+                        hints.push(("Click", "Pick terrain vertex".to_string()));
+                        hints.push(("Drag ↔", "Influence radius".to_string()));
+                        hints.push(("Drag ↕", "Height".to_string()));
+                    }
+                }
+                hints.push(("B", "Exit build".to_string()));
+                hints.push(tab);
+            } else if modes.moba_lock {
+                hints.push(("LMB", "Walk to target".to_string()));
+                hints.push(("Wheel", "Height".to_string()));
+                hints.push(("Right-drag", "Pitch".to_string()));
+                hints.push(("B", "Build mode".to_string()));
+                hints.push(("V", "Unlock view".to_string()));
+                hints.push(("?", "Help".to_string()));
+                hints.push((":", "Console".to_string()));
+                hints.push(tab);
+            } else {
+                hints.push(("LMB", "Select unit / walk there".to_string()));
+                hints.push(("Shift+LMB", "Add selection".to_string()));
+                hints.push(("Drag", "Box select".to_string()));
+                hints.push(("WASD", "Pan camera".to_string()));
+                hints.push(("Wheel", "Height".to_string()));
+                hints.push(("Right-drag", "Pitch".to_string()));
+                hints.push(("B", "Build mode".to_string()));
+                hints.push(("V", "Lock view".to_string()));
+                hints.push(("?", "Help".to_string()));
+                hints.push((":", "Console".to_string()));
+                hints.push(tab);
+            }
         }
         MainMode::God => {
             hints.push(("WASD", "Fly".to_string()));
-            hints.push(("Mouse", "Look".to_string()));
+            hints.push(("Right-drag", "Look".to_string()));
             hints.push(("LMB", "Click UI / focus".to_string()));
             hints.push(("?", "Help".to_string()));
             hints.push((":", "Console".to_string()));
@@ -262,7 +269,10 @@ mod tests {
     #[test]
     fn build_radial_lists_only_category_keys() {
         let mut modes = LudifexModes::default();
-        modes.set_main(MainMode::Build).unwrap();
+        modes.set_main(MainMode::Moba).unwrap();
+        modes
+            .set_aux(ludifex_bevy::AuxMode::Build, true)
+            .unwrap();
         let build = BuildState {
             mode: BuildMode::Radial,
             ..Default::default()
@@ -271,17 +281,17 @@ mod tests {
         crate::build::register_builtin_kinds(&mut registry);
         let (_, hints) = hint_model(&modes, &build, &registry);
         let keys: Vec<&str> = hints.iter().map(|(key, _)| *key).collect();
-        assert_eq!(keys, vec!["1", "2", "3", "Tab", "Esc"]);
+        assert_eq!(keys, vec!["1", "2", "3", "B", "Tab", "Esc"]);
     }
 
     #[test]
     fn rpg_header_names_aux_modes() {
         let mut modes = LudifexModes::default();
-        modes.set_aux(AuxMode::Shoot, true).unwrap();
+        modes.set_aux(AuxMode::Fps, true).unwrap();
         let build = BuildState::default();
         let mut registry = BuildRegistry::default();
         crate::build::register_builtin_kinds(&mut registry);
         let (header, _) = hint_model(&modes, &build, &registry);
-        assert!(header.contains("aux SHOOT"));
+        assert!(header.contains("aux FPS"));
     }
 }

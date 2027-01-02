@@ -16,7 +16,7 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 use bevy::window::{CursorGrabMode, CursorOptions};
 use ludifex_bevy::{
-    ConsoleContext, ControlMode, HelpTab, LudifexCamera, LudifexCharacters, LudifexConsole,
+    CameraRig, ConsoleContext, HelpTab, LudifexCamera, LudifexCharacters, LudifexConsole,
     LudifexInputCapture, LudifexModes, LudifexPointerMode, LudifexRenderSettings, LudifexWorld,
     MainMode, SculptTool, execute_console_line,
 };
@@ -33,18 +33,11 @@ struct ConsoleInputText;
 #[derive(Component)]
 struct ConsoleOutputText;
 
-/// The user's cursor preference when no overlay owns the pointer.
-#[derive(Resource)]
-pub(crate) struct CursorPreference {
-    pub(crate) locked: bool,
-}
-
 pub struct LudifexUiPlugin;
 
 impl Plugin for LudifexUiPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(CursorPreference { locked: true })
-            .add_systems(Startup, spawn_console_ui)
+        app.add_systems(Startup, spawn_console_ui)
             .add_systems(
                 PreUpdate,
                 (handle_ui_keys.after(InputSystems), sync_input_capture).chain(),
@@ -78,29 +71,22 @@ fn sync_input_capture(
 fn sync_cursor(
     console: Res<LudifexConsole>,
     camera_cfg: Res<ludifex_bevy::LudifexCamera>,
-    modes: Res<LudifexModes>,
     build: Res<BuildState>,
-    preference: Res<CursorPreference>,
     mut cursor: Single<&mut CursorOptions>,
 ) {
+    let free_pointer = build.mode != BuildMode::Idle
+        || matches!(camera_cfg.rig, CameraRig::TopDown | CameraRig::Free);
     if console.help_open || console.open {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
-    } else if build.mode != BuildMode::Idle
-        || camera_cfg.control == ControlMode::Rts
-        || !camera_cfg.viewport_lock
-        || modes.main == MainMode::God
-        || modes.main == MainMode::Assets
-    {
-        // Gameplay/build/selection modes draw their own custom pointer, so
+    } else if free_pointer {
+        // Top-down, editor and build modes draw their own custom pointer, so
         // the system cursor stays hidden while the pointer can still move.
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = false;
-    } else if preference.locked {
-        cursor.grab_mode = CursorGrabMode::Locked;
-        cursor.visible = false;
     } else {
-        cursor.grab_mode = CursorGrabMode::None;
+        // First-person / third-person direct control capture the pointer.
+        cursor.grab_mode = CursorGrabMode::Locked;
         cursor.visible = false;
     }
 }
@@ -253,19 +239,23 @@ fn handle_ui_keys(
                 console.revision = console.revision.wrapping_add(1);
             }
         } else if event.key_code == KeyCode::Tab {
-            let all = MainMode::ALL;
-            let start = all
-                .iter()
-                .position(|candidate| *candidate == modes.main)
-                .unwrap_or(0);
-            for step in 1..=all.len() {
-                let candidate = all[(start + step) % all.len()];
-                if modes.is_enabled(candidate) && modes.set_main(candidate).is_ok() {
-                    console.log(format!("mode = {}", candidate.id()));
-                    console.revision = console.revision.wrapping_add(1);
-                    break;
-                }
+            // Fast switch between the two play modes (ARPG <-> MOBA).
+            let target = if modes.main == MainMode::Arpg {
+                MainMode::Moba
+            } else {
+                MainMode::Arpg
+            };
+            if modes.is_enabled(target) && modes.set_main(target).is_ok() {
+                console.log(format!("mode = {}", target.id()));
+                console.revision = console.revision.wrapping_add(1);
             }
+        } else if event.key_code == KeyCode::KeyV && modes.main == MainMode::Moba {
+            let locked = modes.toggle_moba_lock();
+            console.log(format!(
+                "moba viewport lock = {}",
+                if locked { "on" } else { "off" }
+            ));
+            console.revision = console.revision.wrapping_add(1);
         }
     }
 }
@@ -354,7 +344,6 @@ const KEY_HEIGHT: f32 = 38.0;
 const KEY_GAP: f32 = 4.0;
 
 const MOVE: Color = Color::srgb(0.20, 0.37, 0.66);
-const CAMERA: Color = Color::srgb(0.64, 0.45, 0.16);
 const SCULPT: Color = Color::srgb(0.20, 0.48, 0.28);
 const BUILD: Color = Color::srgb(0.52, 0.42, 0.16);
 const COMMAND: Color = Color::srgb(0.13, 0.48, 0.52);
@@ -426,7 +415,7 @@ fn keyboard_rows() -> Vec<Vec<KeyDef>> {
             key("A", MOVE, "left"),
             key("S", MOVE, "back"),
             key("D", MOVE, "right"),
-            key("F", CAMERA, "locks"),
+            key("F", NEUTRAL, ""),
             key("G", NEUTRAL, ""),
             key("H", NEUTRAL, ""),
             key("J", NEUTRAL, ""),
@@ -872,7 +861,7 @@ fn spawn_keys_tab(parent: &mut ChildSpawnerCommands) {
                 });
             }
             body.spawn((
-                Text::new("F view · Alt+F viewport · Ctrl+F character · Ctrl+Shift+F flight/ground · wheel zoom (blocked by view lock)\nWASD walk (double-tap W dash, hold = run; double-tap A/D side-step) · Space jump (running jump = long jump, one air jump) · Shift crouch (double-tap = crawl; crouch while running = slide) · hold W into a wall to climb\nWASD move · 1-4 sculpt · ? help · : command · Esc release cursor\nUnlocked viewport frame: drag border to move · corner handles scale · top knob rotates\nRPG: LMB sculpts terrain · RTS: click character / drag box (Shift adds) · God: all locks toggleable"),
+                Text::new("Two play modes: ARPG (camera behind-above the head; a ranged weapon pulls it forward to first person) and MOBA (45° top-down; V toggles the viewport lock: locked follows the hero, unlocked pans freely and selects any unit). Tab switches ARPG <-> MOBA\nWheel is the leg action (NOT camera zoom); MOBA: wheel = camera height, right-drag = pitch\nWASD walk (double-tap W dash, hold = run; double-tap A/D side-step) · Space jump (running jump = long jump, one air jump) · Shift crouch (double-tap = crawl; crouch while running = slide) · hold W into a wall to climb · 1-4 sculpt\nMOBA locked: LMB click target / ground to walk there · MOBA unlocked: click character / drag box (Shift adds), click ground to walk there · B (MOBA): build sub-mode · ? help · : command · Esc default mode"),
                 TextFont {
                     font_size: FontSize::Px(11.5),
                     ..default()
@@ -983,7 +972,7 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
     spawn_tab_heading(
         parent,
         "Camera",
-        "Locks are owned by the active operation mode; switch modes with 1-5 / `mode`. Wheel zoom (view lock blocks); unlocked viewport drags/scales/rotates.",
+        "Cameras are per mode: ARPG behind-above head (ranged weapon pulls forward), MOBA top-down with adjustable height and pitch; V toggles the MOBA viewport lock.",
     );
     parent
         .spawn(Node {
@@ -996,13 +985,11 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
             spawn_config_row(
                 body,
                 "control scheme",
-                format!("{:?}", camera.control),
+                format!("{:?} / {:?}", camera.control, camera.rig),
                 &[
-                    ("Shoot", "mode shoot"),
-                    ("RPG", "mode rpg"),
-                    ("RTS", "mode rts"),
-                    ("Build", "mode build"),
-                    ("MOBA", "mode moba"),
+                    ("ARPG", "mode arpg"),
+                    ("MOBA lock", "mode moba"),
+                    ("MOBA free", "mode rts"),
                 ],
             );
             spawn_config_row(
@@ -1013,27 +1000,32 @@ fn spawn_camera_tab(parent: &mut ChildSpawnerCommands, camera: &LudifexCamera) {
             );
             spawn_config_row(
                 body,
-                "locked yaw / pitch",
-                format!(
-                    "{:.0}° / {:.0}°",
-                    camera.locked_yaw.to_degrees(),
-                    camera.locked_pitch.to_degrees()
-                ),
+                "view distance (ARPG)",
+                format!("{:.1}", camera.view_distance),
                 &[
-                    ("-45°", "camera lock yaw -45"),
-                    ("45°", "camera lock yaw 45"),
-                    ("-30°", "camera lock pitch -30"),
-                    ("-55°", "camera lock pitch -55"),
+                    ("Near", "camera distance 3"),
+                    ("Default", "camera distance 4.5"),
+                    ("Far", "camera distance 8"),
                 ],
             );
             spawn_config_row(
                 body,
-                "view distance",
-                format!("{:.1}", camera.view_distance),
+                "top-down height",
+                format!("{:.1}", camera.topdown_height),
                 &[
-                    ("First", "camera distance 0"),
-                    ("Third", "camera distance 4.5"),
-                    ("Far", "camera distance 8"),
+                    ("Low", "camera height 16"),
+                    ("Default", "camera height 24"),
+                    ("High", "camera height 40"),
+                ],
+            );
+            spawn_config_row(
+                body,
+                "top-down pitch",
+                format!("{:.0}°", camera.topdown_pitch.to_degrees()),
+                &[
+                    ("30°", "camera pitch 30"),
+                    ("45°", "camera pitch 45"),
+                    ("60°", "camera pitch 60"),
                 ],
             );
             spawn_config_row(

@@ -9,9 +9,9 @@
 ## Decision
 
 1. **人物模型档位（营地）**：
-   - 默认可操作角色使用 2.7k 英雄模型（`wooden-mannequin/stylized-mannequin-rigged-light.glb`，`HeroLightMannequin`，2,674 三角形）。26.8k/27k 原版（`wooden-mannequin/stylized-mannequin-rigged.glb`，`MannequinGlb`）保留不删除，作为“原本”对比角色展示。
-   - 增加 1k 档（`wooden-mannequin/stylized-mannequin-rigged-1k.glb`，`Hero1kMannequin`，目标约 1,000 三角形）作为第三个对比角色。
-   - 人物放回营地：默认 2.7k 主角在营地出生点，27k 原版和 1k 对比在营地内附近（不在围栏外）；鹿/动物角色保持原样。（已实现：`Hero1kMannequin` + `stylized-mannequin-rigged-1k.glb` 1,002 三角形；主角默认 2.7k；27k 原版与 1k 对比生成在营地；擂台主角也改为 2.7k。）
+   - 默认可操作角色使用 2.7k 英雄模型（`wooden-mannequin/stylized-mannequin-rigged-light.glb`，`HeroLightMannequin`，2,674 三角形）。26.8k/27k 原版已按用户要求移除（2027-01-02）：资产文件、`MannequinGlb` 变体与对比角色均已删除；只剩 2.7k 与 1k 档位。
+   - 增加 1k 档（`wooden-mannequin/stylized-mannequin-rigged-1k.glb`，`Hero1kMannequin`，目标约 1,000 三角形）作为对比档位。
+   - 人物放回营地：默认 2.7k 主角在营地出生点，1k 对比在营地内附近（不在围栏外）；鹿/动物角色保持原样。（已实现：`Hero1kMannequin` + `stylized-mannequin-rigged-1k.glb` 1,002 三角形；主角默认 2.7k；1k 对比生成在营地；擂台主角也改为 2.7k。）
 2. **位置标记与传送**：
    - 个人标记属于场景本地用户数据：`mark [name]` 记录玩家当前地面位置，`mark list` 列出，`mark remove <id>` 删除，`teleport <id|name>` / `tp <id|name>` 传送；标记随快照写入 `SceneSnapshot.markers`。
    - 另外可以建造**传送阵**——作为所有用户都能看到的特殊建筑。个人标记与可建造传送阵是互不相干的两套机制，是否出现取决于游戏玩法/模式，在数据与可用性上没有耦合；上帝模式下没有这种限制。已实现为特殊建筑（`BuildingPlacement` 的 `stages.kind = "teleport_array"`，带名称，底座+立柱几何）：`array add [name]`、`array list`、`array remove <id>`、`array teleport <id|name>`（别名 `teleport array ...`）。传送阵存在共享世界建筑列表（`SceneSnapshot.buildings`），与个人 `SceneSnapshot.markers` 分开；上帝模式下放置/使用没有额外限制。
@@ -33,6 +33,6 @@
 
 ## Consequences
 
-- 默认角色渲染用 2.7k；27k 与 1k 留在营地做对比。
+- 默认角色渲染用 2.7k；1k 对比留在营地。27k 档位已删除。
 - 标记传送复用 `StreamingFocus` 并等待 `StreamedTerrainChunk`；传送特效是临时的，不持久化。
 - 建筑记录成为逐阶段的用户输入记录；派生网格、部件和碰撞体加载时重建，不持久化。

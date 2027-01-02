@@ -7,8 +7,8 @@ use ludifex_op::NodeId;
 use ludifex_world::{Command, SculptMode, TreeId, World, apply, chunk_coords, chunk_from_coords};
 
 use crate::{
-    AuxMode, CameraMode, ControlMode, LudifexCamera, LudifexCharacters, LudifexModes, MainMode,
-    SculptTool, set_character_lock, set_flight_mode,
+    AuxMode, CameraMode, LudifexCamera, LudifexCharacters, LudifexModes, MainMode, SculptTool,
+    set_flight_mode,
 };
 
 /// Tabs in the `?` help overlay; each config tab exposes commands as buttons.
@@ -206,7 +206,7 @@ pub struct ConsoleContext<'a> {
     pub modes: &'a mut LudifexModes,
 }
 
-const HELP_TEXT: &str = "commands: help | mark [name] | teleport <id|name> | array add|list|remove|teleport | airdrop <x> <z> | building add|list|remove | sniper reveal [deg] | mode [shoot|rpg|rts|build|moba|default <m>|disable <m>|enable <m>|aux <melee|shoot>|aux clear] | cursor auto|arrow|shoot|grab | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select character <id>... | select all | select clear | inspect | camera mode roam|fly | camera character_lock on|off | camera eye <h> | camera viewport_lock on|off | camera view_lock on|off | camera invert_y on|off | camera lock yaw <deg> | camera lock pitch <deg> | camera distance <d> | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
+const HELP_TEXT: &str = "commands: help | mark [name] | teleport <id|name> | array add|list|remove|teleport | airdrop <x> <z> | building add|list|remove | sniper reveal [deg] | mode [arpg|moba|rts|god|assets|build|lock on|off|default <m>|disable <m>|enable <m>|aux <melee|fps|build>|aux clear] | cursor auto|arrow|shoot|grab | select chunk <x> <z> | select tree <id> | select node <tree> <node> | select character <id>... | select all | select clear | inspect | camera mode roam|fly | camera eye <h> | camera distance <d> | camera height <h> | camera pitch <deg> | camera invert_y on|off | tool mode raise|lower|smooth|flatten | tool radius <r> | tool strength <s> | sculpt <mode> <x> <z> <radius> <strength> | sun <lux> | ambient <v> | fog <start> <end> | journal [n] | dirty | ui help [tab] | ui tab keys|camera|render|sculpt|extensions | ui close | ext | clear";
 
 /// Executes one command line, logs the echo and reply to the console and
 /// returns the reply. Empty lines do nothing.
@@ -303,14 +303,14 @@ fn dispatch(ctx: &mut ConsoleContext<'_>, line: &str) -> String {
 fn apply_preset_now(ctx: &mut ConsoleContext<'_>) {
     let preset = ctx.modes.preset();
     ctx.camera.control = preset.control;
+    ctx.camera.rig = ctx.modes.camera_rig();
     ctx.camera.mode = preset.camera_mode;
-    ctx.camera.viewport_lock = preset.viewport_lock;
-    ctx.camera.view_lock = preset.view_lock;
-    ctx.camera.character_lock = preset.character_lock;
+    ctx.camera.topdown_follow = preset.topdown_follow;
+    ctx.camera.selection_locked = preset.selection_locked;
     if let Some(distance) = preset.view_distance {
         ctx.camera.view_distance = distance;
     }
-    if ctx.camera.character_lock {
+    if ctx.camera.selection_locked {
         let protagonist = ctx.characters.protagonist().unwrap_or(0);
         ctx.console.selected_characters = vec![protagonist];
     }
@@ -342,7 +342,7 @@ fn command_mode(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
         }
         "disable" => {
             let Some(mode) = args.get(1).and_then(|name| MainMode::parse(name)) else {
-                return "usage: mode disable shoot|rpg|rts|build|moba".to_string();
+                return "usage: mode disable arpg|moba|god|assets".to_string();
             };
             match ctx.modes.disable(mode) {
                 Ok(()) => {
@@ -354,7 +354,7 @@ fn command_mode(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
         }
         "enable" => {
             let Some(mode) = args.get(1).and_then(|name| MainMode::parse(name)) else {
-                return "usage: mode enable shoot|rpg|rts|build|moba".to_string();
+                return "usage: mode enable arpg|moba|god|assets".to_string();
             };
             ctx.modes.enable(mode);
             format!("mode `{}` enabled", mode.id())
@@ -370,23 +370,86 @@ fn command_mode(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
             };
             if name == "clear" || name == "none" {
                 ctx.modes.clear_aux();
+                apply_preset_now(ctx);
                 return "aux modes cleared".to_string();
             }
             let Some(aux) = AuxMode::parse(name) else {
-                return "usage: aux melee|shoot|clear".to_string();
+                return "usage: mode aux melee|fps|build|clear".to_string();
             };
             match ctx.modes.toggle_aux(aux) {
-                Ok(loaded) => format!(
-                    "aux `{}` {}",
-                    aux.id(),
-                    if loaded { "loaded" } else { "unloaded" }
-                ),
+                Ok(loaded) => {
+                    apply_preset_now(ctx);
+                    format!(
+                        "aux `{}` {}",
+                        aux.id(),
+                        if loaded { "loaded" } else { "unloaded" }
+                    )
+                }
+                Err(error) => error,
+            }
+        }
+        "lock" => {
+            let Some(value) = args.get(1).copied() else {
+                return format!(
+                    "moba viewport lock = {} (usage: mode lock on|off)",
+                    if ctx.modes.moba_lock { "on" } else { "off" }
+                );
+            };
+            let locked = match value {
+                "on" => true,
+                "off" => false,
+                _ => return "usage: mode lock on|off".to_string(),
+            };
+            if ctx.modes.main != MainMode::Moba {
+                return format!(
+                    "mode lock applies to MOBA (current mode = {})",
+                    ctx.modes.main.id()
+                );
+            }
+            let changed = ctx.modes.set_moba_lock(locked);
+            apply_preset_now(ctx);
+            if changed {
+                format!(
+                    "moba viewport lock = {} ({})",
+                    if locked { "on" } else { "off" },
+                    if locked {
+                        "camera follows hero, selection locked"
+                    } else {
+                        "camera pans freely, selection free (RTS controls)"
+                    }
+                )
+            } else {
+                format!(
+                    "moba viewport lock = {} (unchanged)",
+                    if locked { "on" } else { "off" }
+                )
+            }
+        }
+        "rts" => {
+            if let Err(error) = ctx.modes.set_main(MainMode::Moba) {
+                return error;
+            }
+            ctx.modes.set_moba_lock(false);
+            apply_preset_now(ctx);
+            "mode = moba (viewport unlocked = RTS controls: free pan, multi-select)".to_string()
+        }
+        "build" => {
+            if ctx.modes.main != MainMode::Moba
+                && let Err(error) = ctx.modes.set_main(MainMode::Moba)
+            {
+                return error;
+            }
+            match ctx.modes.set_aux(AuxMode::Build, true) {
+                Ok(()) => {
+                    apply_preset_now(ctx);
+                    "mode = moba + aux build (build is a MOBA auxiliary mode; `mode aux build` unloads it)".to_string()
+                }
                 Err(error) => error,
             }
         }
         name => {
             let Some(mode) = MainMode::parse(name) else {
-                return "usage: mode shoot|rpg|rts|build|moba | mode default <mode> | mode disable|enable <mode> | mode aux <melee|shoot|clear>".to_string();
+                return "usage: mode arpg|moba|rts|god|assets|build | mode lock on|off | mode default <mode> | mode disable|enable <mode> | mode aux <melee|fps|build|clear>".to_string();
             };
             match ctx.modes.set_main(mode) {
                 Ok(()) => {
@@ -407,29 +470,25 @@ fn command_select(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
     match args.first().copied() {
         Some("clear") | Some("none") | None => {
             ctx.console.selected = None;
-            if ctx.camera.character_lock {
+            if ctx.camera.selection_locked {
                 let protagonist = ctx.characters.protagonist().unwrap_or(0);
                 ctx.console.selected_characters = vec![protagonist];
-                return if ctx.camera.control == ControlMode::Rpg {
-                    format!("rpg fixes one protagonist ({protagonist}); selection reset to it")
-                } else {
-                    format!(
-                        "character lock fixes protagonist ({protagonist}); selection reset to it"
-                    )
-                };
+                return format!(
+                    "mode {} locks selection to protagonist {protagonist} (switch to `mode rts` for multi-select)",
+                    ctx.modes.main.id()
+                );
             }
             ctx.console.selected_characters.clear();
             "selection cleared".to_string()
         }
         Some("all") => {
-            if ctx.camera.character_lock {
+            if ctx.camera.selection_locked {
                 let protagonist = ctx.characters.protagonist().unwrap_or(0);
                 ctx.console.selected_characters = vec![protagonist];
-                return if ctx.camera.control == ControlMode::Rpg {
-                    format!("rpg selects only protagonist {protagonist}")
-                } else {
-                    format!("character lock selects only protagonist {protagonist}")
-                };
+                return format!(
+                    "mode {} locks selection to protagonist {protagonist} (switch to `mode rts` for multi-select)",
+                    ctx.modes.main.id()
+                );
             }
             ctx.console.selected = None;
             ctx.console.selected_characters =
@@ -437,18 +496,13 @@ fn command_select(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
             format!("selected characters {:?}", ctx.console.selected_characters)
         }
         Some("character") | Some("characters") | Some("chars") | Some("char") => {
-            if ctx.camera.character_lock {
+            if ctx.camera.selection_locked {
                 let protagonist = ctx.characters.protagonist().unwrap_or(0);
                 ctx.console.selected_characters = vec![protagonist];
-                return if ctx.camera.control == ControlMode::Rpg {
-                    format!(
-                        "rpg fixes one protagonist ({protagonist}); switch with `mode rts` to multi-select"
-                    )
-                } else {
-                    format!(
-                        "character lock fixes protagonist ({protagonist}); unlock with `camera character_lock off`"
-                    )
-                };
+                return format!(
+                    "mode {} locks selection to protagonist {protagonist}; switch with `mode rts` to multi-select",
+                    ctx.modes.main.id()
+                );
             }
             let mut ids = Vec::new();
             for arg in &args[1..] {
@@ -519,7 +573,7 @@ fn command_inspect(ctx: &mut ConsoleContext<'_>) -> String {
     if let Some(selection) = ctx.console.selected {
         return inspect_selection(ctx, selection);
     }
-    if !ctx.console.selected_characters.is_empty() && !ctx.camera.character_lock {
+    if !ctx.console.selected_characters.is_empty() && !ctx.camera.selection_locked {
         let rows: Vec<String> = ctx
             .console
             .selected_characters
@@ -649,15 +703,6 @@ fn command_camera(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
                 _ => "usage: camera mode roam|fly".to_string(),
             }
         }
-        Some("character_lock") | Some("character") => {
-            let Some(value) = parse_on_off(args.get(1)) else {
-                return "usage: camera character_lock on|off".to_string();
-            };
-            match set_character_lock(ctx.camera, ctx.characters, ctx.console, value) {
-                Ok(()) => format!("camera character_lock = {value}"),
-                Err(error) => error,
-            }
-        }
         Some("eye") => {
             let Some(value) = parse_f32(args.get(1)) else {
                 return "usage: camera eye <height>".to_string();
@@ -679,43 +724,36 @@ fn command_camera(ctx: &mut ConsoleContext<'_>, args: &[&str]) -> String {
             ctx.camera.invert_y = value;
             format!("camera invert_y = {value}")
         }
-        Some("viewport_lock") | Some("viewport") => {
-            let Some(value) = parse_on_off(args.get(1)) else {
-                return "usage: camera viewport_lock on|off".to_string();
+        Some("height") => {
+            let Some(value) = parse_f32(args.get(1)) else {
+                return "usage: camera height <h>".to_string();
             };
-            ctx.camera.viewport_lock = value;
-            format!("camera viewport_lock = {value}")
+            ctx.camera.topdown_height =
+                value.clamp(crate::MIN_TOPDOWN_HEIGHT, crate::MAX_TOPDOWN_HEIGHT);
+            format!("camera topdown height = {}", ctx.camera.topdown_height)
         }
-        Some("view_lock") | Some("lock") => {
-            if args.get(1).copied() == Some("yaw") || args.get(1).copied() == Some("pitch") {
-                let Some(value) = parse_f32(args.get(2)) else {
-                    return "usage: camera lock yaw|pitch <degrees>".to_string();
-                };
-                let radians = value.to_radians();
-                if args.get(1).copied() == Some("yaw") {
-                    ctx.camera.locked_yaw = radians;
-                    return format!("camera locked yaw = {value} deg");
-                }
-                ctx.camera.locked_pitch = radians.clamp(-1.45, 1.45);
-                return format!("camera locked pitch = {value} deg");
-            }
-            let Some(value) = parse_on_off(args.get(1)) else {
-                return "usage: camera view_lock on|off".to_string();
+        Some("pitch") | Some("tilt") => {
+            let Some(value) = parse_f32(args.get(1)) else {
+                return "usage: camera pitch <degrees>".to_string();
             };
-            ctx.camera.view_lock = value;
-            format!("camera view_lock = {value}")
+            let radians =
+                (value.to_radians()).clamp(crate::MIN_TOPDOWN_PITCH, crate::MAX_TOPDOWN_PITCH);
+            ctx.camera.topdown_pitch = radians;
+            format!("camera topdown pitch = {:.1} deg below horizon", radians.to_degrees())
         }
         _ => format!(
-            "camera mode {:?} eye {:?} control {:?} viewport_lock {} view_lock {} character_lock {} distance {} lock angle ({}, {})",
+            "camera rig {:?} mode {:?} control {:?} eye {:?} distance {} topdown height {} pitch {:.1} deg focus ({:.1}, {:.1}) follow {} selection_locked {}",
+            ctx.camera.rig,
             ctx.camera.mode,
-            ctx.camera.eye_height,
             ctx.camera.control,
-            ctx.camera.viewport_lock,
-            ctx.camera.view_lock,
-            ctx.camera.character_lock,
+            ctx.camera.eye_height,
             ctx.camera.view_distance,
-            ctx.camera.locked_yaw.to_degrees(),
-            ctx.camera.locked_pitch.to_degrees()
+            ctx.camera.topdown_height,
+            ctx.camera.topdown_pitch.to_degrees(),
+            ctx.camera.topdown_focus[0],
+            ctx.camera.topdown_focus[1],
+            ctx.camera.topdown_follow,
+            ctx.camera.selection_locked
         ),
     }
 }

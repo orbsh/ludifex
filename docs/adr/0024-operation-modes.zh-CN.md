@@ -1,6 +1,6 @@
 # ADR-0024 —— 模态操作模式与虚拟键盘 HUD
 
-状态：Accepted 2026-12-30
+状态：由 [ADR-0038](0038-arpg-moba-modes-aiming-and-teleport.zh-CN.md) 取代（2027-01-02：模式表 Arpg/Moba/God/Assets、MOBA 手动锁、Tab 双模式切换、建造为 MOBA 辅助模式）
 
 ## 背景
 

@@ -1,11 +1,12 @@
 //! Wooden artist's mannequin characters loaded from a CC0 rigged glTF asset.
 //!
 //! Asset source: Grab3D "Wooden Mannequin" (rigged sibling, CC0 1.0) —
-//! `assets/wooden-mannequin/stylized-mannequin-rigged.glb`. The file ships
-//! pale ash wood with subtle grain, walnut ball joints, brass pins, a
-//! faceless oval head, and looping `walk` / `run` skeleton animations. Each
-//! character reuses the glTF scene as a child of its `CharacterActor` root;
-//! the `walk` clip speed follows the root's movement each frame.
+//! `assets/wooden-mannequin/stylized-mannequin-rigged-light.glb` (2.7k tier,
+//! the playable protagonist). The file ships pale ash wood with subtle grain,
+//! walnut ball joints, brass pins, a faceless oval head, and looping `walk` /
+//! `run` skeleton animations. Each character reuses the glTF scene as a child
+//! of its `CharacterActor` root; the `walk` clip speed follows the root's
+//! movement each frame.
 
 use std::collections::HashMap;
 
@@ -14,8 +15,8 @@ use bevy::prelude::*;
 
 use crate::CharacterActor;
 
-pub(crate) const ASSET_PATH: &str = "wooden-mannequin/stylized-mannequin-rigged.glb";
-/// Another 10x decimation of the hero GLB (2,675 triangles) for visual comparison.
+/// 2.6k hero tier (2,674 triangles) used by the playable protagonist and the
+/// walk animation source for every rigged character.
 pub(crate) const LIGHT_ASSET_PATH: &str = "wooden-mannequin/stylized-mannequin-rigged-light.glb";
 /// 1k comparison tier (1,002 triangles) decimated from the 2.7k light asset.
 pub(crate) const ONEK_ASSET_PATH: &str = "wooden-mannequin/stylized-mannequin-rigged-1k.glb";
@@ -25,20 +26,17 @@ const SCENE_YAW: f32 = std::f32::consts::PI;
 
 #[derive(Resource, Clone)]
 pub(crate) struct MannequinAssets {
-    pub scene: Handle<WorldAsset>,
     pub walk_graph: Handle<AnimationGraph>,
     pub walk_node: AnimationNodeIndex,
 }
 
 impl MannequinAssets {
     pub fn load(asset_server: &AssetServer, animation_graphs: &mut Assets<AnimationGraph>) -> Self {
-        let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(ASSET_PATH));
         let walk_clip = asset_server
-            .load(GltfAssetLabel::Animation(WALK_ANIMATION_INDEX).from_asset(ASSET_PATH));
+            .load(GltfAssetLabel::Animation(WALK_ANIMATION_INDEX).from_asset(LIGHT_ASSET_PATH));
         let (walk_graph, walk_node) = AnimationGraph::from_clip(walk_clip);
         let walk_graph = animation_graphs.add(walk_graph);
         Self {
-            scene,
             walk_graph,
             walk_node,
         }
@@ -74,16 +72,7 @@ pub(crate) struct MannequinRestPose {
     transforms: Vec<(Entity, Transform)>,
 }
 
-/// Spawns the glTF mannequin scene under a character root. The scene is turned
-/// to face the character's forward (-Z).
-pub(crate) fn spawn_mannequin(root: &mut ChildSpawnerCommands, assets: &MannequinAssets) {
-    root.spawn((
-        WorldAssetRoot(assets.scene.clone()),
-        Transform::from_rotation(Quat::from_rotation_y(SCENE_YAW)),
-    ));
-}
-
-/// Spawns a static glTF scene with the same glTF-to-Bevy yaw convention.
+/// Spawns a static glTF scene with the glTF-to-Bevy yaw convention.
 /// `scale` and `y_offset` normalize reference assets to the scene's height
 /// and ground plane.
 pub(crate) fn spawn_static_scene(

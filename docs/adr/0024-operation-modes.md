@@ -1,6 +1,6 @@
 # ADR-0024 — Modal operation modes and virtual-keyboard HUD
 
-Status: Accepted 2026-12-30
+Status: Superseded by [ADR-0038](0038-arpg-moba-modes-aiming-and-teleport.md) (2027-01-02: mode roster Arpg/Moba/God/Assets, manual MOBA lock, Tab dual-mode switch, build as MOBA aux)
 
 ## Context
 

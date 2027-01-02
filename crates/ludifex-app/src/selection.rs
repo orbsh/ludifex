@@ -1,25 +1,33 @@
-//! Mouse character picking and box selection for the RTS control mode.
+//! Click-to-move, mouse character picking and box selection for the RTS/MOBA
+//! control mode.
 //!
-//! RPG fixes one protagonist; selection clicks and drag boxes are ignored there
-//! (left click remains the terrain sculpt tool). In RTS mode left click picks a
-//! character, drag draws a screen-space selection box and selects every
-//! character whose torso projection falls inside; Shift toggles/adds. Because
-//! Bevy UI coordinates, `Window::cursor_position`, and camera
-//! `viewport_to_world`/`world_to_viewport` share the top-left viewport origin,
-//! the box rectangle is directly usable for both projection filtering and UI
-//! drawing.
+//! Both top-down modes use the left mouse button for orders:
+//! - MOBA locks selection and focus to the protagonist: clicking the ground
+//!   or a character issues a walk order for the protagonist.
+//! - RTS frees selection: clicking a character selects it (Shift toggles),
+//!   dragging draws a selection box, and clicking empty ground sends every
+//!   selected character walking to that point (the protagonist through
+//!   `ClickMoveTarget`, other actors through `CharacterMoveOrders`).
+//!
+//! Because Bevy UI coordinates, `Window::cursor_position`, and camera
+//! projections share the top-left viewport origin, the selection box is
+//! directly usable for both projection filtering and UI drawing.
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use ludifex_bevy::{ControlMode, LudifexCamera, LudifexConsole, LudifexInputCapture};
-
-use crate::viewport_frame::{
-    ViewportFrame, frame_hit, ray_from_screen, screen_to_viewport_uv, world_to_frame_screen,
+use ludifex_bevy::{
+    ClickMoveTarget, ControlMode, LudifexCamera, LudifexCharacters, LudifexConsole,
+    LudifexInputCapture, LudifexObstacles, LudifexWorld,
 };
+
+use crate::viewport_frame::{ViewportFrame, ray_from_screen, screen_to_viewport_uv, world_to_frame_screen};
 use crate::{CharacterActor, FollowCamera};
 
 const DRAG_THRESHOLD: f32 = 6.0;
 const TORSO_HEIGHT: f32 = 0.95;
+const CHARACTER_WALK_SPEED: f32 = 3.2;
+const ARRIVE_DISTANCE: f32 = 0.25;
+const GROUND_RAY_DISTANCE: f32 = 400.0;
 
 #[derive(Resource, Default, Debug, Clone)]
 pub(crate) struct SelectionDrag {
@@ -27,6 +35,13 @@ pub(crate) struct SelectionDrag {
     pub current: Vec2,
     pub dragging: bool,
     pub additive: bool,
+}
+
+/// Pending click-to-move orders for non-protagonist characters (RTS multi
+/// selection). The protagonist walks through `ClickMoveTarget` instead.
+#[derive(Resource, Default, Debug, Clone)]
+pub(crate) struct CharacterMoveOrders {
+    pub orders: std::collections::HashMap<u32, [f32; 2]>,
 }
 
 #[derive(Component)]
@@ -37,10 +52,16 @@ pub struct LudifexSelectionPlugin;
 impl Plugin for LudifexSelectionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SelectionDrag>()
+            .init_resource::<CharacterMoveOrders>()
             .add_systems(Startup, spawn_selection_box)
             .add_systems(
                 Update,
-                (mouse_character_selection, update_selection_box_ui).chain(),
+                (
+                    mouse_character_selection,
+                    drive_character_move_orders,
+                    update_selection_box_ui,
+                )
+                    .chain(),
             );
     }
 }
@@ -190,6 +211,19 @@ fn toggle_choice(console: &mut LudifexConsole, id: Option<u32>, additive: bool) 
     console.revision = console.revision.wrapping_add(1);
 }
 
+/// Ground point under the cursor via the heightmap raycast.
+fn ground_hit(
+    world: &LudifexWorld,
+    origin: Vec3,
+    direction: Vec3,
+) -> Option<[f32; 2]> {
+    let hit = world
+        .0
+        .heightmap()?
+        .raycast(origin.to_array(), direction.to_array(), GROUND_RAY_DISTANCE)?;
+    Some([hit[0], hit[2]])
+}
+
 #[allow(clippy::too_many_arguments)]
 fn mouse_character_selection(
     buttons: Res<ButtonInput<MouseButton>>,
@@ -200,8 +234,12 @@ fn mouse_character_selection(
     frame: Res<ViewportFrame>,
     cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
     actors: Query<(&CharacterActor, &Transform)>,
+    world: Res<LudifexWorld>,
+    characters: Res<LudifexCharacters>,
     mut console: ResMut<LudifexConsole>,
     mut drag: ResMut<SelectionDrag>,
+    mut move_target: ResMut<ClickMoveTarget>,
+    mut orders: ResMut<CharacterMoveOrders>,
 ) {
     let active = camera_cfg.control == ControlMode::Rts && !capture.0;
     if !active {
@@ -215,10 +253,39 @@ fn mouse_character_selection(
         return;
     };
     let additive = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let actor_list: Vec<(u32, Vec3)> = actors
+        .iter()
+        .map(|(actor, transform)| (actor.id, transform.translation))
+        .collect();
+    if camera_cfg.selection_locked {
+        // MOBA: selection is locked to the protagonist; every left click is a
+        // walk order (character target or ground point).
+        drag.start = None;
+        drag.dragging = false;
+        if !buttons.just_pressed(MouseButton::Left) {
+            return;
+        }
+        let Some((camera, camera_transform)) = cameras.iter().next() else {
+            return;
+        };
+        let Some((origin, direction)) = ray_from_screen(&frame, camera, camera_transform, cursor)
+        else {
+            return;
+        };
+        if let Some((id, _)) = pick_character(origin, direction, &actor_list)
+            && let Some((_, transform)) = actors.iter().find(|(actor, _)| actor.id == id)
+        {
+            move_target.0 = Some([transform.translation.x, transform.translation.z]);
+            return;
+        }
+        if let Some(point) = ground_hit(&world, origin, direction) {
+            move_target.0 = Some(point);
+        }
+        return;
+    }
     if buttons.just_pressed(MouseButton::Left) {
-        if frame_hit(&frame, cursor).is_some() || screen_to_viewport_uv(&frame, cursor).is_none() {
-            // Frame border/handles are for moving/scaling/rotating the
-            // viewport; clicks outside the viewport do not select characters.
+        // Clicks outside the viewport do not start selection.
+        if screen_to_viewport_uv(&frame, cursor).is_none() {
             drag.start = None;
             drag.dragging = false;
             return;
@@ -246,22 +313,95 @@ fn mouse_character_selection(
     let Some((camera, camera_transform)) = cameras.iter().next() else {
         return;
     };
-    let actor_list: Vec<(u32, Vec3)> = actors
-        .iter()
-        .map(|(actor, transform)| (actor.id, transform.translation))
-        .collect();
     if dragging {
         let min = start.min(cursor);
         let max = start.max(cursor);
         let ids = box_selected(&frame, camera, camera_transform, &actor_list, min, max);
         apply_choice(&mut console, ids, drag_additive);
-    } else {
-        let Some((origin, direction)) = ray_from_screen(&frame, camera, camera_transform, cursor)
-        else {
-            return;
-        };
-        let picked = pick_character(origin, direction, &actor_list);
+        return;
+    }
+    let Some((origin, direction)) = ray_from_screen(&frame, camera, camera_transform, cursor) else {
+        return;
+    };
+    let picked = pick_character(origin, direction, &actor_list);
+    if picked.is_some() {
         toggle_choice(&mut console, picked.map(|(id, _)| id), drag_additive);
+        return;
+    }
+    // Empty ground click: send the current selection walking there.
+    let Some(point) = ground_hit(&world, origin, direction) else {
+        return;
+    };
+    let protagonist = characters.protagonist();
+    for id in &console.selected_characters {
+        if Some(*id) == protagonist {
+            move_target.0 = Some(point);
+        } else {
+            orders.orders.insert(*id, point);
+        }
+    }
+}
+
+/// Walks non-protagonist characters toward their click-move orders on the
+/// heightmap with obstacle resolution; the protagonist is driven by
+/// `drive_player` through `ClickMoveTarget`.
+fn drive_character_move_orders(
+    time: Option<Res<Time>>,
+    camera: Res<LudifexCamera>,
+    world: Res<LudifexWorld>,
+    obstacles: Res<LudifexObstacles>,
+    mut orders: ResMut<CharacterMoveOrders>,
+    mut actors: Query<(&CharacterActor, &mut Transform)>,
+) {
+    if camera.control != ControlMode::Rts {
+        if !orders.orders.is_empty() {
+            orders.orders.clear();
+        }
+        return;
+    }
+    if orders.orders.is_empty() {
+        return;
+    }
+    let Some(map) = world.0.heightmap() else {
+        return;
+    };
+    let dt = time
+        .map(|time| time.delta_secs())
+        .unwrap_or(0.016)
+        .clamp(0.0, 0.1);
+    let mut arrived = Vec::new();
+    for (actor, mut transform) in &mut actors {
+        if actor.id == 0 {
+            continue;
+        }
+        let Some(&target) = orders.orders.get(&actor.id) else {
+            continue;
+        };
+        let from = [transform.translation.x, transform.translation.z];
+        let dx = target[0] - from[0];
+        let dz = target[1] - from[1];
+        let dist = (dx * dx + dz * dz).sqrt();
+        if dist < ARRIVE_DISTANCE {
+            arrived.push(actor.id);
+            continue;
+        }
+        let step = (CHARACTER_WALK_SPEED * dt).min(dist);
+        let desired = [from[0] + dx / dist * step, from[1] + dz / dist * step];
+        let resolved = obstacles.resolve(
+            from,
+            desired,
+            transform.translation.y,
+            ludifex_bevy::PLAYER_RADIUS,
+            1.7,
+        );
+        let [x, z] = map.clamp_point(resolved[0], resolved[1]);
+        transform.translation.x = x;
+        transform.translation.z = z;
+        transform.translation.y = map.height_at(x, z);
+        transform.rotation = Quat::from_rotation_y((-dx).atan2(-dz));
+    }
+    for id in arrived {
+        orders.orders.remove(&id);
     }
 }
 
@@ -281,5 +421,53 @@ mod tests {
         assert_eq!(miss, None);
         let behind = pick_character(Vec3::new(0.0, 1.0, 10.0), Vec3::Z, &actors);
         assert_eq!(behind, None);
+    }
+
+    #[test]
+    fn other_characters_walk_toward_their_order_and_arrive() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<LudifexCamera>()
+            .init_resource::<LudifexWorld>()
+            .init_resource::<LudifexObstacles>()
+            .init_resource::<CharacterMoveOrders>()
+            .add_systems(Update, drive_character_move_orders);
+        app.world_mut()
+            .resource_mut::<LudifexWorld>()
+            .0
+            .set_heightmap(ludifex_world::HeightMap::new_flat(64, 1.0, 0.0));
+        let mut camera = app.world_mut().resource_mut::<LudifexCamera>();
+        camera.control = ControlMode::Rts;
+        let actor = app
+            .world_mut()
+            .spawn((CharacterActor { id: 2 }, Transform::from_xyz(10.0, 0.0, 10.0)))
+            .id();
+        app.world_mut()
+            .resource_mut::<CharacterMoveOrders>()
+            .orders
+            .insert(2, [12.0, 10.0]);
+        for _ in 0..4 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(100));
+            app.update();
+        }
+        let transform = app.world().get::<Transform>(actor).unwrap();
+        assert!(transform.translation.x > 10.5, "{:?}", transform.translation);
+        assert!((transform.translation.z - 10.0).abs() < 1e-3);
+        for _ in 0..12 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(100));
+            app.update();
+        }
+        let transform = app.world().get::<Transform>(actor).unwrap();
+        assert!((transform.translation.x - 12.0).abs() <= 0.26, "{:?}", transform.translation);
+        assert!(
+            app.world()
+                .resource::<CharacterMoveOrders>()
+                .orders
+                .is_empty()
+        );
     }
 }

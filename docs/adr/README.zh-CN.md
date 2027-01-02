@@ -20,6 +20,7 @@
 | [0035](0035-combat-teleport-momentum-and-beacon.zh-CN.md) | 战斗传送：动量继承的信标传送与表现 | Accepted 2027-01-01（设计裁决，尚未实现） |
 | [0036](0036-combat-attributes-qi-and-element-magic.zh-CN.md) | 战斗属性、斗气与元素魔法 | Accepted 2027-01-02（设计裁决，尚未实现） |
 | [0037](0037-canopy-cushion-and-rebound.zh-CN.md) | 树冠缓冲与反弹 | Accepted 2027-01-02（设计裁决，尚未实现） |
+| [0038](0038-arpg-moba-modes-aiming-and-teleport.zh-CN.md) | ARPG/MOBA 玩法模式、逐法术瞄准交互与战斗传送 | Accepted 2027-01-02（模式/相机/点击移动/建造已落地；瞄准模式与战斗传送待实现） |
 | [0017](0017-terrain-visibility.zh-CN.md) | 地形可见性与三角形铺满：全地图可见、同对角线三角、雾距 | Accepted 2026-12-29 |
 | [0018](0018-wooden-mannequin-glb.zh-CN.md) | 采用 CC0 绑定 glTF 木质人偶作为角色模型 | Accepted 2026-12-29 |
 | [0019](0019-procedural-humanoid.zh-CN.md) | 算法生成的对称低多边体普通人物 | Accepted 2026-12-29 |

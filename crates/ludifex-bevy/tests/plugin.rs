@@ -7,11 +7,11 @@ use bevy::mesh::{Mesh as BevyMesh, Mesh3d, PrimitiveTopology};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use ludifex_bevy::{
-    CameraMode, CanopyBoard, CanopyPlatform, ChunkLodTier, ChunkStreaming, ChunkVisibility,
-    CollisionBox, CollisionCylinder, CollisionRing, CollisionSegment, LudifexCamera, LudifexChunk,
-    LudifexEdit, LudifexNode, LudifexObstacles, LudifexPlayer, LudifexPlugin, LudifexPreview,
-    LudifexSnapshot, LudifexTool, LudifexWorld, MoveAction, PlayerInput, PlayerLocomotion,
-    StreamedChunk, StreamedTerrainChunk,
+    CameraMode, CameraRig, CanopyBoard, CanopyPlatform, ChunkLodTier, ChunkStreaming,
+    ChunkVisibility, CollisionBox, CollisionCylinder, CollisionRing, CollisionSegment, ControlMode,
+    LudifexCamera, LudifexChunk, LudifexEdit, LudifexNode, LudifexObstacles, LudifexPlayer,
+    LudifexPlugin, LudifexPreview, LudifexSnapshot, LudifexTool, LudifexWorld, MoveAction,
+    PlayerInput, PlayerLocomotion, StreamedChunk, StreamedTerrainChunk,
 };
 use ludifex_eval::Tessellation;
 use ludifex_ext::{PackId, PackManifest, PackVersion, Snapshot, VersionRange};
@@ -1550,35 +1550,39 @@ fn captured_input_zeroes_player_movement() {
 }
 
 #[test]
-fn view_lock_pins_camera_orientation_and_ignores_mouse_look() {
-    let mut app = App::new();
-    app.add_plugins(LudifexPlugin::new(TestBackend));
-    {
-        let mut camera = app.world_mut().resource_mut::<LudifexCamera>();
-        camera.locked_yaw = 0.5;
-        camera.locked_pitch = -0.4;
-    }
+fn click_move_order_walks_the_protagonist_under_rts_control() {
+    let (mut app, player) = movement_app();
     app.world_mut()
         .resource_mut::<ludifex_bevy::LudifexModes>()
-        .set_main(ludifex_bevy::MainMode::Rts)
+        .set_main(ludifex_bevy::MainMode::Moba)
         .unwrap();
-    let player = app
-        .world_mut()
-        .spawn((Transform::default(), LudifexPlayer::default()))
-        .id();
+    app.update();
+    let camera = *app.world().resource::<LudifexCamera>();
+    assert_eq!(camera.control, ControlMode::Rts);
+    assert_eq!(camera.rig, CameraRig::TopDown);
+    app.world_mut()
+        .resource_mut::<ludifex_bevy::ClickMoveTarget>()
+        .0 = Some([67.0, 64.0]);
     {
         let mut input = app.world_mut().resource_mut::<PlayerInput>();
-        input.look_delta = [2.0, 2.0];
+        input.move_axis = [0.0, 0.0, 1.0];
+        input.delta_seconds = 1.0;
     }
     app.update();
-    let transform = app.world().get::<Transform>(player).unwrap();
-    let player_state = app.world().get::<LudifexPlayer>(player).unwrap();
-    assert!((player_state.yaw - 0.5).abs() < 1e-4);
-    assert!((player_state.pitch + 0.4).abs() < 1e-4);
-    assert_eq!(
-        transform.rotation,
-        Quat::from_euler(EulerRot::YXZ, 0.5, -0.4, 0.0)
-    );
+    let position = player_pos(&app, player);
+    // RTS control ignores WASD and walks toward the click target instead.
+    assert!(position.x > 66.0, "{position:?}");
+    assert!((position.z - 64.0).abs() < 0.05, "{position:?}");
+    assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_some());
+    {
+        let mut input = app.world_mut().resource_mut::<PlayerInput>();
+        input.move_axis = [0.0; 3];
+        input.delta_seconds = 4.0;
+    }
+    app.update();
+    let position = player_pos(&app, player);
+    assert!((position.x - 67.0).abs() < 0.3, "{position:?}");
+    assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_none());
 }
 
 fn movement_app() -> (App, Entity) {

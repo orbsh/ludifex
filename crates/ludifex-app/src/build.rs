@@ -18,7 +18,8 @@ use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use ludifex_bevy::{
-    LudifexConsole, LudifexModes, LudifexObstacles, LudifexWorld, MainMode, TerrainSculptMode,
+    AuxMode, LudifexConsole, LudifexModes, LudifexObstacles, LudifexWorld, MainMode,
+    TerrainSculptMode,
 };
 use ludifex_world::{Command, HeightMap, SculptMode, apply};
 
@@ -542,7 +543,9 @@ fn spawn_build_visuals(
 }
 
 fn sync_main_mode_with_build(modes: Res<LudifexModes>, mut state: ResMut<BuildState>) {
-    if modes.main == MainMode::Build {
+    // Build is an auxiliary mode of MOBA; the locked top-down viewport bounds
+    // the buildable area.
+    if modes.build_active() {
         if state.mode == BuildMode::Idle {
             state.open_radial();
         }
@@ -568,24 +571,25 @@ fn build_hotkeys(
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if keys.just_pressed(KeyCode::KeyB) {
-        let default = modes.default;
+        if modes.main != MainMode::Moba {
+            return;
+        }
+        let build_loaded = modes.has_aux(AuxMode::Build);
         if ctrl {
             if state.mode == BuildMode::Terrain {
                 state.exit_mode();
-                if modes.main == MainMode::Build {
-                    let _ = modes.set_main(default);
-                }
+                let _ = modes.set_aux(AuxMode::Build, false);
             } else {
                 state.toggle_terrain();
-                let _ = modes.set_main(MainMode::Build);
+                let _ = modes.set_aux(AuxMode::Build, true);
             }
         } else if state.mode == BuildMode::Idle {
             state.open_radial();
-            let _ = modes.set_main(MainMode::Build);
+            let _ = modes.set_aux(AuxMode::Build, true);
         } else {
             state.exit_mode();
-            if modes.main == MainMode::Build {
-                let _ = modes.set_main(default);
+            if build_loaded {
+                let _ = modes.set_aux(AuxMode::Build, false);
             }
         }
         drag.reset();
@@ -635,10 +639,7 @@ fn build_hotkeys(
     if keys.just_pressed(KeyCode::Escape) {
         state.exit_mode();
         drag.reset();
-        if modes.main == MainMode::Build {
-            let default = modes.default;
-            let _ = modes.set_main(default);
-        }
+        let _ = modes.set_aux(AuxMode::Build, false);
     }
     if keys.just_pressed(KeyCode::Delete) || keys.just_pressed(KeyCode::Backspace) {
         if shift {
