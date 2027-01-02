@@ -1174,16 +1174,18 @@ fn keyboard_and_mouse_drive_the_player() {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyW);
-    // Update collects raw input; the fixed-tick stream normalizes it into the
-    // semantic action events and projects them into `PlayerInput`.
+    // Update collects raw input; fixed ticks merge into the frame latch and
+    // the next Update commits it into `PlayerInput` before locomotion runs.
     app.update();
+    // Two fixed ticks in one frame: the second tick has no new events, yet the
+    // first tick's edge and held state must survive until the frame commit.
     app.world_mut().run_schedule(FixedUpdate);
-    assert_eq!(
-        app.world().resource::<PlayerInput>().move_axis,
-        [0.0, 0.0, 1.0]
-    );
+    app.world_mut().run_schedule(FixedUpdate);
     app.world_mut().resource_mut::<PlayerInput>().delta_seconds = 1.0;
     app.update();
+    let input = app.world().resource::<PlayerInput>();
+    assert_eq!(input.move_axis, [0.0, 0.0, 1.0]);
+    assert!(input.forward_pressed, "edge survives extra fixed ticks");
     let transform = app.world().get::<Transform>(player).unwrap();
     assert!(
         (transform.translation - Vec3::new(0.0, 0.0, -8.0)).length() < 1e-4,
@@ -1196,11 +1198,12 @@ fn keyboard_and_mouse_drive_the_player() {
     });
     app.update();
     app.world_mut().run_schedule(FixedUpdate);
+    app.world_mut().run_schedule(FixedUpdate);
+    app.update();
     assert_eq!(
         app.world().resource::<PlayerInput>().look_delta,
         [-0.1, 0.0]
     );
-    app.update();
     let player = app.world().get::<LudifexPlayer>(player).unwrap();
     assert!(
         (player.yaw + 0.1).abs() < 1e-4,
@@ -1219,6 +1222,8 @@ fn vertical_look_responds_and_invert_y_flips_the_sign() {
     });
     app.update();
     app.world_mut().run_schedule(FixedUpdate);
+    app.world_mut().run_schedule(FixedUpdate);
+    app.update();
     assert!(
         (app.world().resource::<PlayerInput>().look_delta[1] + 0.1).abs() < 1e-4,
         "natural look: positive delta.y is mouse-down and lowers the view (-pitch), got {:?}",
@@ -1230,6 +1235,7 @@ fn vertical_look_responds_and_invert_y_flips_the_sign() {
     });
     app.update();
     app.world_mut().run_schedule(FixedUpdate);
+    app.update();
     assert!(
         (app.world().resource::<PlayerInput>().look_delta[1] - 0.1).abs() < 1e-4,
         "invert_y flips the vertical look sign, got {:?}",
@@ -1557,10 +1563,11 @@ fn captured_input_zeroes_player_movement() {
         input.move_axis = [0.0, 0.0, 1.0];
         input.delta_seconds = 1.0;
     }
-    // The fixed-tick stream projects the captured input as zero.
+    // The fixed-tick stream projects the captured input as zero; the Update
+    // commit overwrites the injected axis before locomotion runs.
     app.world_mut().run_schedule(FixedUpdate);
-    assert_eq!(app.world().resource::<PlayerInput>().move_axis, [0.0; 3]);
     app.update();
+    assert_eq!(app.world().resource::<PlayerInput>().move_axis, [0.0; 3]);
     let transform = app.world().get::<Transform>(player).unwrap();
     assert!(transform.translation.length() < 1e-6);
 }

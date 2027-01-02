@@ -1236,6 +1236,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<LudifexPointerMode>()
             .init_resource::<LudifexModes>()
             .init_resource::<stream::RawInputQueue>()
+            .init_resource::<stream::PendingInput>()
             .init_resource::<stream::LudifexStream>()
             .init_resource::<HeightMapAssets>()
             .insert_resource(WorldTerrain(self.terrain))
@@ -1259,6 +1260,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .add_systems(
                 Update,
                 (
+                    stream::commit_stream_input,
                     apply_mode_preset,
                     stream::collect_raw_input_events,
                     apply_wheel_zoom,

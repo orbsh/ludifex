@@ -651,6 +651,30 @@ impl Operator for CombatActionOperator {
 #[derive(Resource, Default)]
 pub struct RawInputQueue(pub VecDeque<RawInput>);
 
+/// Frame-latched input projection: fixed ticks merge here and
+/// `commit_stream_input` writes it into `PlayerInput` once per Update frame.
+/// Several fixed ticks can run in one frame; later ticks without new events
+/// must not erase look/wheel deltas or edges from earlier ticks.
+#[derive(Resource, Debug, Clone, PartialEq, Default)]
+pub struct PendingInput(pub InputProjection);
+
+/// Merge one tick's projection into the frame latch: held states and the move
+/// axis are last-tick-wins; look/wheel deltas sum; edges OR across ticks.
+fn merge_projection(pending: &mut InputProjection, projection: &InputProjection) {
+    pending.move_axis = projection.move_axis;
+    pending.look_delta[0] += projection.look_delta[0];
+    pending.look_delta[1] += projection.look_delta[1];
+    pending.wheel_steps += projection.wheel_steps;
+    pending.jump_held = projection.jump_held;
+    pending.crouch_held = projection.crouch_held;
+    pending.jump_pressed |= projection.jump_pressed;
+    pending.crouch_pressed |= projection.crouch_pressed;
+    pending.forward_pressed |= projection.forward_pressed;
+    pending.left_pressed |= projection.left_pressed;
+    pending.right_pressed |= projection.right_pressed;
+    pending.attack_pressed |= projection.attack_pressed;
+}
+
 /// The engine's stream runtime resource.
 #[derive(Resource)]
 pub struct LudifexStream {
@@ -724,7 +748,7 @@ pub fn stream_tick(
     locomotion: Option<Res<PlayerLocomotion>>,
     mut queue: ResMut<RawInputQueue>,
     mut stream: ResMut<LudifexStream>,
-    mut input: ResMut<PlayerInput>,
+    mut pending: ResMut<PendingInput>,
     mut action: Option<ResMut<LudifexAction>>,
 ) {
     // Headless tests drive `PlayerInput` directly; only the real input stack
@@ -766,17 +790,7 @@ pub fn stream_tick(
     for output in outputs {
         match output {
             StreamOutput::Input(projection) => {
-                input.move_axis = projection.move_axis;
-                input.look_delta = projection.look_delta;
-                input.jump_pressed = projection.jump_pressed;
-                input.jump_held = projection.jump_held;
-                input.crouch_pressed = projection.crouch_pressed;
-                input.crouch_held = projection.crouch_held;
-                input.forward_pressed = projection.forward_pressed;
-                input.left_pressed = projection.left_pressed;
-                input.right_pressed = projection.right_pressed;
-                input.attack_pressed = projection.attack_pressed;
-                input.wheel_steps = projection.wheel_steps;
+                merge_projection(&mut pending.0, &projection);
             }
             StreamOutput::Action(mirror) => {
                 if let Some(action) = action.as_mut() {
@@ -785,6 +799,40 @@ pub fn stream_tick(
             }
         }
     }
+}
+
+/// Update sink: write the frame-latched projection into `PlayerInput` and
+/// consume one-frame fields (look/wheel/edges). Held states persist until the
+/// next fixed tick.
+pub fn commit_stream_input(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    mut pending: ResMut<PendingInput>,
+    mut input: ResMut<PlayerInput>,
+) {
+    if keys.is_none() && buttons.is_none() {
+        return;
+    }
+    let projection = &mut pending.0;
+    input.move_axis = projection.move_axis;
+    input.look_delta = projection.look_delta;
+    input.jump_pressed = projection.jump_pressed;
+    input.jump_held = projection.jump_held;
+    input.crouch_pressed = projection.crouch_pressed;
+    input.crouch_held = projection.crouch_held;
+    input.forward_pressed = projection.forward_pressed;
+    input.left_pressed = projection.left_pressed;
+    input.right_pressed = projection.right_pressed;
+    input.attack_pressed = projection.attack_pressed;
+    input.wheel_steps = projection.wheel_steps;
+    projection.look_delta = [0.0; 2];
+    projection.wheel_steps = 0.0;
+    projection.jump_pressed = false;
+    projection.crouch_pressed = false;
+    projection.forward_pressed = false;
+    projection.left_pressed = false;
+    projection.right_pressed = false;
+    projection.attack_pressed = false;
 }
 
 #[cfg(test)]
