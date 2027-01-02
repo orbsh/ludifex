@@ -77,9 +77,15 @@ fn choose_shape(
     build: &BuildState,
     console: &LudifexConsole,
     modes: &LudifexModes,
+    teleport_active: bool,
 ) -> PointerShape {
     if console.open || console.help_open {
         // UI text entry and help keep the system cursor.
+        return PointerShape::None;
+    }
+    // The teleport skill owns the pointer: its ground cursor replaces every
+    // screen pointer shape (only one cursor mode at a time).
+    if teleport_active {
         return PointerShape::None;
     }
     // Build is the Observer auxiliary mode: terrain tools and ground tools draw
@@ -179,6 +185,7 @@ fn draw_custom_pointer(
     build: Res<BuildState>,
     console: Res<LudifexConsole>,
     modes: Res<LudifexModes>,
+    teleport_skill: Res<crate::teleport_skill::TeleportSkill>,
     time: Option<Res<Time>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut pool: ResMut<PointerLinePool>,
@@ -196,7 +203,13 @@ fn draw_custom_pointer(
         (With<PointerImageNode>, Without<PointerLineNode>),
     >,
 ) {
-    let shape = choose_shape(pointer_mode.0, &build, &console, &modes);
+    let shape = choose_shape(
+        pointer_mode.0,
+        &build,
+        &console,
+        &modes,
+        teleport_skill.active,
+    );
     let Some(window) = windows.iter().next() else {
         return;
     };

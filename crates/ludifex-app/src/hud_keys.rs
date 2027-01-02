@@ -336,7 +336,7 @@ mod tests {
         // Armed: LMB teleports to the cursor and T cancels.
         let armed = TeleportSkill {
             active: true,
-            cursor_ground: None,
+            cursor_target: None,
         };
         let (_, hints) = hint_model(&modes, &build, &registry, &armed);
         assert!(hints.iter().any(|(key, text)| *key == "LMB" && text == "Teleport here"));

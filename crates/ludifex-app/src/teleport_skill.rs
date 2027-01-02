@@ -15,8 +15,8 @@ use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use ludifex_bevy::{
-    AuxMode, LudifexConsole, LudifexInputMap, LudifexModes, LudifexWorld, MainMode,
-    PlayerLocomotion,
+    AuxMode, LudifexConsole, LudifexInputMap, LudifexModes, LudifexObstacles, LudifexWorld,
+    MainMode, PlayerLocomotion,
 };
 
 use crate::build_kind::{LineSegments, push_ground_line};
@@ -36,7 +36,9 @@ const GROUND_RAY_DISTANCE: f32 = 400.0;
 #[derive(Resource, Default)]
 pub(crate) struct TeleportSkill {
     pub active: bool,
-    pub cursor_ground: Option<[f32; 2]>,
+    /// Picked teleport point on the standing surface (terrain, canopy
+    /// platform, grass top or built top); `None` when the mouse misses the map.
+    pub cursor_target: Option<Vec3>,
 }
 
 #[derive(Resource)]
@@ -114,20 +116,101 @@ fn teleport_skill_hotkeys(
         .unwrap_or(KeyCode::KeyT);
     if keys.just_pressed(key) {
         skill.active = !skill.active;
-        skill.cursor_ground = None;
+        skill.cursor_target = None;
         return;
     }
     if skill.active && keys.just_pressed(KeyCode::Escape) {
         skill.active = false;
-        skill.cursor_ground = None;
+        skill.cursor_target = None;
     }
 }
 
-/// Circle plus centre line on the ground, sized from the camera so the
-/// on-screen size is constant across camera distances. `line_dir` is the
-/// horizontal unit direction of the camera forward (screen-up on the ground).
+/// Ray-picks the standing surface under the pointer: the terrain, or a
+/// horizontal top surface (tree canopy platform, grass top, built wall/box
+/// top) that the ray hits first, so clicking a tree canopy teleports onto it.
+pub(crate) fn pick_support_along_ray(
+    origin: Vec3,
+    direction: Vec3,
+    map: &ludifex_world::HeightMap,
+    obstacles: Option<&LudifexObstacles>,
+) -> Option<Vec3> {
+    let terrain_hit = map
+        .raycast(
+            origin.to_array(),
+            direction.to_array(),
+            GROUND_RAY_DISTANCE,
+        )
+        .map(Vec3::from_array);
+    let mut best: Option<(f32, Vec3)> = terrain_hit.map(|point| ((point - origin).length(), point));
+    let Some(obstacles) = obstacles else {
+        return best.map(|(_, point)| point);
+    };
+    let mut consider = |t: f32, point: Vec3, inside: bool| {
+        if !inside {
+            return;
+        }
+        if best.is_none_or(|(best_t, _)| t < best_t) {
+            best = Some((t, point));
+        }
+    };
+    let plane_hit = |top: f32| -> Option<(f32, Vec2)> {
+        if direction.y >= -1e-5 {
+            return None;
+        }
+        let t = (top - origin.y) / direction.y;
+        if t <= 0.0 {
+            return None;
+        }
+        let hit = origin + direction * t;
+        Some((t, Vec2::new(hit.x, hit.z)))
+    };
+    for platform in obstacles
+        .canopy_platforms
+        .iter()
+        .chain(obstacles.grass_platforms.iter())
+    {
+        if let Some((t, point)) = plane_hit(platform.top) {
+            let inside = (point.x - platform.center[0]).abs() <= platform.half[0]
+                && (point.y - platform.center[1]).abs() <= platform.half[1];
+            consider(t, Vec3::new(point.x, platform.top, point.y), inside);
+        }
+    }
+    for box_collider in &obstacles.built_boxes {
+        if let Some((t, point)) = plane_hit(box_collider.top) {
+            let center = Vec2::from(box_collider.center);
+            let (sin, cos) = box_collider.rotation.sin_cos();
+            let rel = point - center;
+            let local = Vec2::new(rel.x * cos + rel.y * sin, -rel.x * sin + rel.y * cos);
+            let inside = local.x.abs() <= box_collider.half[0]
+                && local.y.abs() <= box_collider.half[1];
+            consider(t, Vec3::new(point.x, box_collider.top, point.y), inside);
+        }
+    }
+    for segment in &obstacles.built_segments {
+        if let Some((t, point)) = plane_hit(segment.top) {
+            let start = Vec2::from(segment.a);
+            let end = Vec2::from(segment.b);
+            let line = end - start;
+            let length_sq = line.length_squared();
+            let s = if length_sq > 1e-8 {
+                ((point - start).dot(line) / length_sq).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let inside = (point - (start + line * s)).length() <= segment.radius;
+            consider(t, Vec3::new(point.x, segment.top, point.y), inside);
+        }
+    }
+    best.map(|(_, point)| point)
+}
+
+/// Circle plus centre line on the picked surface; sized from the camera so the
+/// on-screen size is constant across camera distances. `center` carries the
+/// picked height: elevated on a canopy/built top (flat marker), otherwise
+/// conforming to the terrain. `line_dir` is the horizontal unit direction of
+/// the camera forward (screen-up on the ground).
 pub(crate) fn cursor_marker_segments(
-    center: [f32; 2],
+    center: Vec3,
     map: &ludifex_world::HeightMap,
     eye: Vec3,
     target_height: f32,
@@ -135,34 +218,38 @@ pub(crate) fn cursor_marker_segments(
     line_dir: [f32; 2],
 ) -> Vec<(Vec3, Vec3)> {
     let mut mesh = LineSegments::default();
-    let center_world = Vec3::new(
-        center[0],
-        map.height_at(center[0], center[1]),
-        center[1],
-    );
-    let units_per_pixel = world_units_per_pixel(center_world, eye, target_height, fov_y);
+    let units_per_pixel = world_units_per_pixel(center, eye, target_height, fov_y);
     let radius = CURSOR_RADIUS_PIXELS * units_per_pixel;
+    let elevated = center.y - map.height_at(center.x, center.z) > 0.15;
+    let push_segment = |mesh: &mut LineSegments, a: [f32; 2], b: [f32; 2]| {
+        if elevated {
+            let y = center.y + CURSOR_LIFT;
+            mesh.push(Vec3::new(a[0], y, a[1]), Vec3::new(b[0], y, b[1]));
+        } else {
+            push_ground_line(mesh, a, b, CURSOR_LIFT, map);
+        }
+    };
     let point = |angle: f32| -> [f32; 2] {
         [
-            center[0] + angle.cos() * radius,
-            center[1] + angle.sin() * radius,
+            center.x + angle.cos() * radius,
+            center.z + angle.sin() * radius,
         ]
     };
     for index in 0..CURSOR_CIRCLE_SEGMENTS {
         let a0 = index as f32 / CURSOR_CIRCLE_SEGMENTS as f32 * std::f32::consts::TAU;
         let a1 = (index + 1) as f32 / CURSOR_CIRCLE_SEGMENTS as f32 * std::f32::consts::TAU;
-        push_ground_line(&mut mesh, point(a0), point(a1), CURSOR_LIFT, map);
+        push_segment(&mut mesh, point(a0), point(a1));
     }
     let half = CURSOR_CENTER_LINE_PIXELS * 0.5 * units_per_pixel;
     let a = [
-        center[0] - line_dir[0] * half,
-        center[1] - line_dir[1] * half,
+        center.x - line_dir[0] * half,
+        center.z - line_dir[1] * half,
     ];
     let b = [
-        center[0] + line_dir[0] * half,
-        center[1] + line_dir[1] * half,
+        center.x + line_dir[0] * half,
+        center.z + line_dir[1] * half,
     ];
-    push_ground_line(&mut mesh, a, b, CURSOR_LIFT, map);
+    push_segment(&mut mesh, a, b);
     mesh.segments
 }
 
@@ -170,6 +257,7 @@ pub(crate) fn cursor_marker_segments(
 fn sync_teleport_cursor(
     mut skill: ResMut<TeleportSkill>,
     world: Res<LudifexWorld>,
+    obstacles: Option<Res<LudifexObstacles>>,
     frame: Res<ViewportFrame>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
@@ -186,7 +274,7 @@ fn sync_teleport_cursor(
             .insert(Visibility::Hidden);
     };
     if !skill.active {
-        skill.cursor_ground = None;
+        skill.cursor_target = None;
         hide(&mut commands);
         return;
     }
@@ -194,31 +282,26 @@ fn sync_teleport_cursor(
         return;
     };
     let Some(cursor) = window.cursor_position() else {
-        skill.cursor_ground = None;
+        skill.cursor_target = None;
         hide(&mut commands);
         return;
     };
     let Some((camera, camera_transform)) = cameras.iter().next() else {
         return;
     };
-    let ground = ray_from_screen(&frame, camera, camera_transform, cursor).and_then(
-        |(origin, direction)| {
-            let hit = world.0.heightmap()?.raycast(
-                origin.to_array(),
-                direction.to_array(),
-                GROUND_RAY_DISTANCE,
-            )?;
-            Some([hit[0], hit[2]])
-        },
-    );
-    if skill.cursor_ground != ground {
-        skill.cursor_ground = ground;
-    }
-    let Some(center) = ground else {
-        hide(&mut commands);
+    let Some(map) = world.0.heightmap() else {
         return;
     };
-    let Some(map) = world.0.heightmap() else {
+    let target = ray_from_screen(&frame, camera, camera_transform, cursor).and_then(
+        |(origin, direction)| {
+            pick_support_along_ray(origin, direction, map, obstacles.as_deref())
+        },
+    );
+    if skill.cursor_target != target {
+        skill.cursor_target = target;
+    }
+    let Some(center) = target else {
+        hide(&mut commands);
         return;
     };
     let Some((global, projection, target)) = metrics.iter().next() else {
@@ -293,7 +376,7 @@ fn teleport_skill_click(
     }
     if buttons.just_pressed(MouseButton::Right) {
         skill.active = false;
-        skill.cursor_ground = None;
+        skill.cursor_target = None;
         return;
     }
     if !buttons.just_pressed(MouseButton::Left) {
@@ -302,16 +385,15 @@ fn teleport_skill_click(
     if teleport.phase.is_some() {
         return;
     }
-    let Some([x, z]) = skill.cursor_ground else {
+    let Some(target) = skill.cursor_target else {
         return;
     };
     let Some(map) = world.0.heightmap() else {
         return;
     };
-    if !map.contains_point(x, z) {
+    if !map.contains_point(target.x, target.z) {
         return;
     }
-    let target = Vec3::new(x, map.height_at(x, z), z);
     let source = players
         .iter()
         .next()
@@ -340,7 +422,7 @@ fn teleport_skill_click(
         ),
     );
     skill.active = false;
-    skill.cursor_ground = None;
+    skill.cursor_target = None;
 }
 
 #[cfg(test)]
@@ -351,7 +433,7 @@ mod tests {
     #[test]
     fn cursor_marker_keeps_constant_screen_size_across_camera_distances() {
         let map = HeightMap::new_flat(64, 1.0, 0.0);
-        let center = [30.0, 30.0];
+        let center_world = Vec3::new(30.0, 0.0, 30.0);
         let fov = 0.785;
         let height = 900.0;
         let near_eye = Vec3::new(30.0, 20.0, 50.0);
@@ -361,14 +443,13 @@ mod tests {
                 .iter()
                 .flat_map(|(a, b)| [*a, *b])
                 .map(|point| {
-                    ((point.x - center[0]).powi(2) + (point.z - center[1]).powi(2)).sqrt()
+                    ((point.x - center_world.x).powi(2) + (point.z - center_world.z).powi(2)).sqrt()
                 })
                 .fold(0.0f32, f32::max)
         };
-        let center_world = Vec3::new(center[0], 0.0, center[1]);
         for eye in [near_eye, far_eye] {
             let segments =
-                cursor_marker_segments(center, &map, eye, height, fov, [0.0, 1.0]);
+                cursor_marker_segments(center_world, &map, eye, height, fov, [0.0, 1.0]);
             let radius_pixels =
                 reach(&segments) / world_units_per_pixel(center_world, eye, height, fov);
             assert!(
@@ -416,7 +497,7 @@ mod tests {
         // A left click on the ground cursor starts the staged teleport there.
         app.world_mut()
             .resource_mut::<TeleportSkill>()
-            .cursor_ground = Some([10.0, 12.0]);
+            .cursor_target = Some(Vec3::new(10.0, 2.0, 12.0));
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Left);
@@ -474,6 +555,38 @@ mod tests {
             .unwrap();
         app.update();
         assert!(!app.world().resource::<TeleportSkill>().active);
+    }
+
+
+    #[test]
+    fn cursor_pick_hits_canopy_platform_before_terrain() {
+        use ludifex_bevy::CanopyPlatform;
+
+        let map = HeightMap::new_flat(64, 1.0, 0.0);
+        let mut obstacles = LudifexObstacles::default();
+        obstacles.canopy_platforms.push(CanopyPlatform {
+            center: [10.0, 10.0],
+            half: [2.0, 2.0],
+            top: 8.0,
+            thickness: 0.15,
+        });
+        let origin = Vec3::new(10.0, 50.0, 40.0);
+        // Aim through the canopy top at (10, 8, 10); the terrain hit behind it
+        // (the old terrain-only pick) would be at z ~ 4.3, off the platform.
+        let direction = (Vec3::new(10.0, 8.0, 10.0) - origin).normalize();
+        let hit = pick_support_along_ray(origin, direction, &map, Some(&obstacles))
+            .expect("canopy hit");
+        assert!((hit.y - 8.0).abs() < 1e-3, "{hit:?}");
+        assert!((hit.x - 10.0).abs() < 0.1 && (hit.z - 10.0).abs() < 0.1, "{hit:?}");
+        // Off the platform the same kind of ray picks the terrain.
+        let direction = (Vec3::new(30.0, 8.0, 30.0) - origin).normalize();
+        let hit = pick_support_along_ray(origin, direction, &map, Some(&obstacles))
+            .expect("terrain hit");
+        assert!(hit.y.abs() < 1e-3, "{hit:?}");
+        // Without the obstacle list it is the terrain-only pick.
+        let direction = (Vec3::new(10.0, 8.0, 10.0) - origin).normalize();
+        let hit = pick_support_along_ray(origin, direction, &map, None).expect("terrain hit");
+        assert!(hit.y.abs() < 1e-3, "{hit:?}");
     }
 
 }
