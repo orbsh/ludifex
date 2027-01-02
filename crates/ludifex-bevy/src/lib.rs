@@ -23,6 +23,7 @@ pub mod action;
 pub mod console;
 pub mod modes;
 pub mod stream;
+pub mod vocabulary;
 pub use action::{ActionState, ClashOutcome, LegContact, LudifexAction, resolve_leg_clash};
 pub use console::{
     ConsoleContext, HelpTab, LudifexConsole, LudifexInputCapture, LudifexPointerMode,
@@ -984,6 +985,14 @@ pub fn apply_zoom(camera: &mut LudifexCamera, scroll: f32) -> bool {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct ClickMoveTarget(pub Option<[f32; 2]>);
 
+/// Click-to-move orders for non-protagonist characters (Command multi-select),
+/// written by the stream bridge from `Command::MoveTo` and consumed by the
+/// app's character movement system.
+#[derive(Resource, Debug, Default, Clone)]
+pub struct CharacterMoveOrders {
+    pub orders: std::collections::HashMap<u32, [f32; 2]>,
+}
+
 pub fn set_flight_mode(
     camera: &mut LudifexCamera,
     characters: &LudifexCharacters,
@@ -1226,6 +1235,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<LudifexInputMap>()
             .init_resource::<LudifexCamera>()
             .init_resource::<ClickMoveTarget>()
+            .init_resource::<CharacterMoveOrders>()
             .init_resource::<LudifexObstacles>()
             .init_resource::<LudifexCharacters>()
             .init_resource::<SculptTool>()
@@ -1237,6 +1247,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<LudifexModes>()
             .init_resource::<stream::RawInputQueue>()
             .init_resource::<stream::PendingInput>()
+            .init_resource::<stream::StreamOutbox>()
             .init_resource::<stream::LudifexStream>()
             .init_resource::<HeightMapAssets>()
             .insert_resource(WorldTerrain(self.terrain))
@@ -1260,7 +1271,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .add_systems(
                 Update,
                 (
-                    stream::commit_stream_input,
+                    (stream::stream_bridge, stream::commit_stream_input).chain(),
                     apply_mode_preset,
                     stream::collect_raw_input_events,
                     apply_wheel_zoom,

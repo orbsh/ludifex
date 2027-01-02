@@ -1587,6 +1587,8 @@ fn stream_bridge_mirrors_airborne_attack_into_action_state() {
     }
     app.update();
     app.world_mut().run_schedule(FixedUpdate);
+    // Update drains the stream outbox through the bridge into the ECS mirror.
+    app.update();
     assert_eq!(
         app.world().resource::<ludifex_bevy::LudifexAction>().state,
         ActionState::FlyingKick
@@ -1597,9 +1599,96 @@ fn stream_bridge_mirrors_airborne_attack_into_action_state() {
         locomotion.action = MoveAction::Walk;
     }
     app.world_mut().run_schedule(FixedUpdate);
+    app.update();
     assert_eq!(
         app.world().resource::<ludifex_bevy::LudifexAction>().state,
         ActionState::Idle
+    );
+}
+
+#[test]
+fn pointer_observations_flow_through_stream_bridge_into_selection_and_move_orders() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    app.insert_resource(ButtonInput::<KeyCode>::default());
+    {
+        let mut characters = app
+            .world_mut()
+            .resource_mut::<ludifex_bevy::LudifexCharacters>();
+        characters.characters.push(ludifex_bevy::CharacterInfo {
+            id: 0,
+            name: "hero".to_string(),
+            protagonist: true,
+            can_fly: false,
+        });
+        characters.characters.push(ludifex_bevy::CharacterInfo {
+            id: 1,
+            name: "ally".to_string(),
+            protagonist: false,
+            can_fly: false,
+        });
+    }
+    app.world_mut()
+        .resource_mut::<ludifex_bevy::LudifexModes>()
+        .set_main(ludifex_bevy::MainMode::Observer)
+        .unwrap();
+    app.world_mut()
+        .resource_mut::<ludifex_bevy::LudifexModes>()
+        .set_observer_lock(false);
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<ludifex_bevy::LudifexCamera>()
+            .control,
+        ControlMode::Command
+    );
+    {
+        let mut queue = app
+            .world_mut()
+            .resource_mut::<ludifex_bevy::stream::RawInputQueue>();
+        queue
+            .0
+            .push_back(ludifex_bevy::vocabulary::RawInput::Pointer(
+                ludifex_bevy::vocabulary::PointerObservation::BoxSelect {
+                    ids: vec![0, 1],
+                    additive: false,
+                },
+            ));
+    }
+    app.world_mut().run_schedule(FixedUpdate);
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<ludifex_bevy::LudifexConsole>()
+            .selected_characters,
+        vec![0, 1]
+    );
+    {
+        let mut queue = app
+            .world_mut()
+            .resource_mut::<ludifex_bevy::stream::RawInputQueue>();
+        queue
+            .0
+            .push_back(ludifex_bevy::vocabulary::RawInput::Pointer(
+                ludifex_bevy::vocabulary::PointerObservation::Click {
+                    target: None,
+                    ground: Some([70.0, 64.0]),
+                    additive: false,
+                },
+            ));
+    }
+    app.world_mut().run_schedule(FixedUpdate);
+    app.update();
+    assert_eq!(
+        app.world().resource::<ludifex_bevy::ClickMoveTarget>().0,
+        Some([70.0, 64.0])
+    );
+    assert_eq!(
+        app.world()
+            .resource::<ludifex_bevy::CharacterMoveOrders>()
+            .orders
+            .get(&1),
+        Some(&[70.0, 64.0])
     );
 }
 

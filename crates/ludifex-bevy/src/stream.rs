@@ -22,75 +22,15 @@ use crate::action::{
     SPIN_KICK_TIME,
 };
 use crate::{
-    CameraRig, ControlMode, LudifexCamera, LudifexInputCapture, LudifexInputMap, MoveAction,
-    PlayerInput, PlayerLocomotion,
+    CameraRig, CharacterMoveOrders, ClickMoveTarget, ControlMode, LudifexCamera, LudifexCharacters,
+    LudifexConsole, LudifexInputCapture, LudifexInputMap, MoveAction, PlayerInput,
+    PlayerLocomotion,
 };
 
-/// Stable gameplay key (never a Bevy `Entity`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum StreamKey {
-    World,
-    Character(u32),
-}
-
-/// Device-level raw input event.
-#[derive(Debug, Clone, PartialEq)]
-pub enum RawInput {
-    KeyDown(KeyCode),
-    KeyUp(KeyCode),
-    MouseMotion { dx: f32, dy: f32 },
-    Wheel { steps: f32 },
-}
-
-/// Semantic action command produced by input normalization.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ActionCommand {
-    Move { axis: [f32; 3] },
-    Look { delta: [f32; 2] },
-    Jump { pressed: bool, held: bool },
-    Crouch { pressed: bool, held: bool },
-    ForwardPressed,
-    LeftPressed,
-    RightPressed,
-    Attack,
-    Wheel { steps: f32 },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum StreamPayload {
-    Raw(RawInput),
-    Action(ActionCommand),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct StreamEvent {
-    pub tick: u64,
-    pub key: StreamKey,
-    pub payload: StreamPayload,
-}
-
-/// Projection written into `PlayerInput` by the ECS sink.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct InputProjection {
-    pub move_axis: [f32; 3],
-    pub look_delta: [f32; 2],
-    pub jump_pressed: bool,
-    pub jump_held: bool,
-    pub crouch_pressed: bool,
-    pub crouch_held: bool,
-    pub forward_pressed: bool,
-    pub left_pressed: bool,
-    pub right_pressed: bool,
-    pub attack_pressed: bool,
-    pub wheel_steps: f32,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum StreamOutput {
-    Input(InputProjection),
-    Action(LudifexAction),
-}
-
+use crate::vocabulary::{
+    Command, InputProjection, PointerObservation, RawInput, StreamEvent, StreamKey, StreamOutput,
+    StreamPayload,
+};
 /// Per-tick context the ECS bridge hands to the runtime (mode, camera rig,
 /// overlay capture and bindings).
 #[derive(Debug, Clone)]
@@ -110,6 +50,10 @@ pub struct StreamEnv {
     /// Locomotion snapshot for the action state machine.
     pub grounded: bool,
     pub airborne: bool,
+    /// Selection/command context snapshot for pointer binding.
+    pub selection_locked: bool,
+    pub selected: Vec<u32>,
+    pub protagonist: Option<u32>,
 }
 
 impl Default for StreamEnv {
@@ -129,6 +73,9 @@ impl Default for StreamEnv {
             sensitivity: 0.002,
             grounded: true,
             airborne: false,
+            selection_locked: false,
+            selected: Vec::new(),
+            protagonist: None,
         }
     }
 }
@@ -446,7 +393,7 @@ impl Operator for InputNormalizationOperator {
                 StreamPayload::Raw(RawInput::Wheel { steps }) => {
                     wheel += *steps;
                 }
-                StreamPayload::Action(_) => {}
+                StreamPayload::Raw(RawInput::Pointer(_)) | StreamPayload::Command(_) => {}
             }
         }
         if env.capture {
@@ -491,35 +438,103 @@ impl Operator for InputNormalizationOperator {
 
         let tick = ctx.tick;
         let key = StreamKey::World;
-        let action = |payload: ActionCommand| StreamEvent {
+        let action = |payload: Command| StreamEvent {
             tick,
             key,
-            payload: StreamPayload::Action(payload),
+            payload: StreamPayload::Command(payload),
         };
-        ctx.same_tick.push(action(ActionCommand::Move { axis }));
-        ctx.same_tick
-            .push(action(ActionCommand::Look { delta: look }));
-        ctx.same_tick.push(action(ActionCommand::Jump {
+        ctx.same_tick.push(action(Command::MoveIntent { axis }));
+        ctx.same_tick.push(action(Command::Look { delta: look }));
+        ctx.same_tick.push(action(Command::Jump {
             pressed: jump_pressed,
             held: jump_held,
         }));
-        ctx.same_tick.push(action(ActionCommand::Crouch {
+        ctx.same_tick.push(action(Command::Crouch {
             pressed: crouch_pressed,
             held: crouch_held,
         }));
-        ctx.same_tick
-            .push(action(ActionCommand::Wheel { steps: wheel }));
+        ctx.same_tick.push(action(Command::Steer { steps: wheel }));
         if forward_pressed {
-            ctx.same_tick.push(action(ActionCommand::ForwardPressed));
+            ctx.same_tick.push(action(Command::ForwardPressed));
         }
         if left_pressed {
-            ctx.same_tick.push(action(ActionCommand::LeftPressed));
+            ctx.same_tick.push(action(Command::LeftPressed));
         }
         if right_pressed {
-            ctx.same_tick.push(action(ActionCommand::RightPressed));
+            ctx.same_tick.push(action(Command::RightPressed));
         }
         if attack_pressed {
-            ctx.same_tick.push(action(ActionCommand::Attack));
+            ctx.same_tick.push(action(Command::Attack));
+        }
+    }
+}
+
+/// Mode-aware pointer binding: turns picked pointer observations into
+/// `Select` and `MoveTo` commands. Locked Observer clicks order the
+/// protagonist; unlocked Command clicks/boxes select, and a ground click sends
+/// every selected character there.
+#[derive(Default)]
+pub struct PointerBindingOperator;
+
+impl Operator for PointerBindingOperator {
+    fn run(&mut self, ctx: &mut OperatorContext<'_>) {
+        let env = ctx.env;
+        if env.capture || env.control != ControlMode::Command {
+            return;
+        }
+        let mut commands: Vec<Command> = Vec::new();
+        for event in ctx.events {
+            let StreamPayload::Raw(RawInput::Pointer(observation)) = &event.payload else {
+                continue;
+            };
+            match observation {
+                PointerObservation::Click {
+                    target,
+                    ground,
+                    additive,
+                } => {
+                    if env.selection_locked {
+                        let (Some(point), Some(protagonist)) = (*ground, env.protagonist) else {
+                            continue;
+                        };
+                        commands.push(Command::MoveTo {
+                            key: StreamKey::Character(protagonist),
+                            point,
+                        });
+                    } else if let Some(id) = *target {
+                        commands.push(Command::Select {
+                            ids: vec![id],
+                            additive: *additive,
+                            toggle: true,
+                        });
+                    } else if let Some(point) = *ground {
+                        for id in &env.selected {
+                            commands.push(Command::MoveTo {
+                                key: StreamKey::Character(*id),
+                                point,
+                            });
+                        }
+                    }
+                }
+                PointerObservation::BoxSelect { ids, additive } => {
+                    if !env.selection_locked {
+                        commands.push(Command::Select {
+                            ids: ids.clone(),
+                            additive: *additive,
+                            toggle: false,
+                        });
+                    }
+                }
+            }
+        }
+        let tick = ctx.tick;
+        for command in commands {
+            ctx.same_tick.push(StreamEvent {
+                tick,
+                key: StreamKey::World,
+                payload: StreamPayload::Command(command.clone()),
+            });
+            ctx.outputs.push(StreamOutput::Command(command));
         }
     }
 }
@@ -532,25 +547,26 @@ impl Operator for InputProjectionOperator {
     fn run(&mut self, ctx: &mut OperatorContext<'_>) {
         let mut projection = InputProjection::default();
         for event in ctx.events {
-            let StreamPayload::Action(action) = &event.payload else {
+            let StreamPayload::Command(action) = &event.payload else {
                 continue;
             };
             match action {
-                ActionCommand::Move { axis } => projection.move_axis = *axis,
-                ActionCommand::Look { delta } => projection.look_delta = *delta,
-                ActionCommand::Jump { pressed, held } => {
+                Command::MoveIntent { axis } => projection.move_axis = *axis,
+                Command::Look { delta } => projection.look_delta = *delta,
+                Command::Jump { pressed, held } => {
                     projection.jump_pressed = *pressed;
                     projection.jump_held = *held;
                 }
-                ActionCommand::Crouch { pressed, held } => {
+                Command::Crouch { pressed, held } => {
                     projection.crouch_pressed = *pressed;
                     projection.crouch_held = *held;
                 }
-                ActionCommand::ForwardPressed => projection.forward_pressed = true,
-                ActionCommand::LeftPressed => projection.left_pressed = true,
-                ActionCommand::RightPressed => projection.right_pressed = true,
-                ActionCommand::Attack => projection.attack_pressed = true,
-                ActionCommand::Wheel { steps } => projection.wheel_steps += *steps,
+                Command::ForwardPressed => projection.forward_pressed = true,
+                Command::LeftPressed => projection.left_pressed = true,
+                Command::RightPressed => projection.right_pressed = true,
+                Command::Attack => projection.attack_pressed = true,
+                Command::Steer { steps } => projection.wheel_steps += *steps,
+                Command::Select { .. } | Command::MoveTo { .. } => {}
             }
         }
         ctx.outputs.push(StreamOutput::Input(projection));
@@ -591,8 +607,8 @@ impl Operator for CombatActionOperator {
         let mut wheel = 0.0f32;
         for event in ctx.events {
             match &event.payload {
-                StreamPayload::Action(ActionCommand::Attack) => attack = true,
-                StreamPayload::Action(ActionCommand::Wheel { steps }) => wheel += *steps,
+                StreamPayload::Command(Command::Attack) => attack = true,
+                StreamPayload::Command(Command::Steer { steps }) => wheel += *steps,
                 _ => {}
             }
         }
@@ -651,6 +667,11 @@ impl Operator for CombatActionOperator {
 #[derive(Resource, Default)]
 pub struct RawInputQueue(pub VecDeque<RawInput>);
 
+/// Outbound events from the stream tick, drained by `stream_bridge` in the
+/// Update frame (ADR-0039 item 12).
+#[derive(Resource, Default, Debug)]
+pub struct StreamOutbox(pub Vec<StreamOutput>);
+
 /// Frame-latched input projection: fixed ticks merge here and
 /// `commit_stream_input` writes it into `PlayerInput` once per Update frame.
 /// Several fixed ticks can run in one frame; later ticks without new events
@@ -686,6 +707,7 @@ impl Default for LudifexStream {
         Self {
             runtime: StreamRuntime::new()
                 .with_operator(Box::new(InputNormalizationOperator::default()))
+                .with_operator(Box::new(PointerBindingOperator))
                 .with_operator(Box::new(InputProjectionOperator))
                 .with_operator(Box::new(CombatActionOperator::default())),
         }
@@ -746,10 +768,11 @@ pub fn stream_tick(
     map: Option<Res<LudifexInputMap>>,
     capture: Option<Res<LudifexInputCapture>>,
     locomotion: Option<Res<PlayerLocomotion>>,
+    characters: Option<Res<LudifexCharacters>>,
+    console: Option<Res<LudifexConsole>>,
     mut queue: ResMut<RawInputQueue>,
     mut stream: ResMut<LudifexStream>,
-    mut pending: ResMut<PendingInput>,
-    mut action: Option<ResMut<LudifexAction>>,
+    mut outbox: ResMut<StreamOutbox>,
 ) {
     // Headless tests drive `PlayerInput` directly; only the real input stack
     // (InputPlugin) feeds the stream.
@@ -783,22 +806,20 @@ pub fn stream_tick(
         airborne: locomotion
             .as_deref()
             .is_some_and(|locomotion| locomotion.action == MoveAction::Air),
+        selection_locked: camera
+            .as_ref()
+            .is_some_and(|camera| camera.selection_locked),
+        selected: console
+            .as_ref()
+            .map(|console| console.selected_characters.clone())
+            .unwrap_or_default(),
+        protagonist: characters
+            .as_ref()
+            .and_then(|characters| characters.protagonist()),
     };
     let raw: Vec<RawInput> = queue.0.drain(..).collect();
     let tick_id = tick.map_or(0, |tick| tick.next().0);
-    let outputs = stream.runtime.tick(tick_id, &env, raw);
-    for output in outputs {
-        match output {
-            StreamOutput::Input(projection) => {
-                merge_projection(&mut pending.0, &projection);
-            }
-            StreamOutput::Action(mirror) => {
-                if let Some(action) = action.as_mut() {
-                    **action = mirror;
-                }
-            }
-        }
-    }
+    outbox.0.extend(stream.runtime.tick(tick_id, &env, raw));
 }
 
 /// Update sink: write the frame-latched projection into `PlayerInput` and
@@ -833,6 +854,82 @@ pub fn commit_stream_input(
     projection.left_pressed = false;
     projection.right_pressed = false;
     projection.attack_pressed = false;
+}
+
+/// The engine-side stream bridge (ADR-0039 items 12–13): maps outbound
+/// events to ECS mirrors/resources and messages. UI and gameplay ECS systems
+/// read only these mirrors/messages, never operator internals.
+pub fn stream_bridge(
+    mut outbox: ResMut<StreamOutbox>,
+    mut pending: ResMut<PendingInput>,
+    mut action: Option<ResMut<LudifexAction>>,
+    characters: Option<Res<LudifexCharacters>>,
+    mut console: Option<ResMut<LudifexConsole>>,
+    mut click_move: Option<ResMut<ClickMoveTarget>>,
+    mut orders: Option<ResMut<CharacterMoveOrders>>,
+) {
+    for output in outbox.0.drain(..) {
+        match output {
+            StreamOutput::Input(projection) => merge_projection(&mut pending.0, &projection),
+            StreamOutput::Action(mirror) => {
+                if let Some(action) = action.as_mut() {
+                    **action = mirror;
+                }
+            }
+            StreamOutput::Command(Command::Select {
+                ids,
+                additive,
+                toggle,
+            }) => {
+                if let Some(console) = console.as_mut() {
+                    apply_select(console, ids, additive, toggle);
+                }
+            }
+            StreamOutput::Command(Command::MoveTo { key, point }) => {
+                let StreamKey::Character(id) = key else {
+                    continue;
+                };
+                let protagonist = characters.as_ref().and_then(|c| c.protagonist());
+                if Some(id) == protagonist {
+                    if let Some(click_move) = click_move.as_mut() {
+                        click_move.0 = Some(point);
+                    }
+                } else if let Some(orders) = orders.as_mut() {
+                    orders.orders.insert(id, point);
+                }
+            }
+            StreamOutput::Command(_) => {}
+            StreamOutput::Domain(_event) => {}
+        }
+    }
+}
+
+fn apply_select(console: &mut LudifexConsole, ids: Vec<u32>, additive: bool, toggle: bool) {
+    let mut next = if additive {
+        console.selected_characters.clone()
+    } else {
+        Vec::new()
+    };
+    if toggle {
+        for id in ids {
+            if additive && next.contains(&id) {
+                next.retain(|selected| *selected != id);
+            } else if !next.contains(&id) {
+                next.push(id);
+            }
+        }
+    } else {
+        for id in ids {
+            if !next.contains(&id) {
+                next.push(id);
+            }
+        }
+    }
+    if next != console.selected_characters {
+        console.selected_characters = next;
+        console.selected = None;
+    }
+    console.revision = console.revision.wrapping_add(1);
 }
 
 #[cfg(test)]
@@ -915,17 +1012,17 @@ mod tests {
                     ctx.same_tick.push(StreamEvent {
                         tick: ctx.tick,
                         key: StreamKey::World,
-                        payload: StreamPayload::Action(ActionCommand::Attack),
+                        payload: StreamPayload::Command(Command::Attack),
                     });
                     ctx.next_tick.push(StreamEvent {
                         tick: ctx.tick + 1,
                         key: StreamKey::World,
-                        payload: StreamPayload::Action(ActionCommand::Attack),
+                        payload: StreamPayload::Command(Command::Attack),
                     });
                     ctx.timers.schedule(
                         3,
                         StreamKey::World,
-                        StreamPayload::Action(ActionCommand::Attack),
+                        StreamPayload::Command(Command::Attack),
                     );
                 }
             }
@@ -967,12 +1064,115 @@ mod tests {
         assert_eq!(closed[0].1.len(), 1);
     }
 
+    fn command_outputs(outputs: &[StreamOutput]) -> Vec<Command> {
+        outputs
+            .iter()
+            .filter_map(|output| match output {
+                StreamOutput::Command(command) => Some(command.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pointer_binding_emits_select_and_move_commands() {
+        let mut runtime = LudifexStream::default().runtime;
+        let mut env = StreamEnv {
+            control: ControlMode::Command,
+            selection_locked: false,
+            selected: vec![0, 2],
+            protagonist: Some(0),
+            ..Default::default()
+        };
+        let out = runtime.tick(
+            1,
+            &env,
+            vec![
+                RawInput::Pointer(PointerObservation::Click {
+                    target: Some(1),
+                    ground: Some([1.0, 2.0]),
+                    additive: false,
+                }),
+                RawInput::Pointer(PointerObservation::Click {
+                    target: None,
+                    ground: Some([5.0, 6.0]),
+                    additive: false,
+                }),
+            ],
+        );
+        let commands = command_outputs(&out);
+        assert!(commands.contains(&Command::Select {
+            ids: vec![1],
+            additive: false,
+            toggle: true,
+        }));
+        assert!(commands.contains(&Command::MoveTo {
+            key: StreamKey::Character(0),
+            point: [5.0, 6.0],
+        }));
+        assert!(commands.contains(&Command::MoveTo {
+            key: StreamKey::Character(2),
+            point: [5.0, 6.0],
+        }));
+
+        // Locked Observer: ground click orders the protagonist regardless of selection.
+        env.selection_locked = true;
+        env.selected.clear();
+        let out = runtime.tick(
+            2,
+            &env,
+            vec![RawInput::Pointer(PointerObservation::Click {
+                target: None,
+                ground: Some([8.0, 9.0]),
+                additive: false,
+            })],
+        );
+        assert_eq!(
+            command_outputs(&out),
+            vec![Command::MoveTo {
+                key: StreamKey::Character(0),
+                point: [8.0, 9.0],
+            }]
+        );
+
+        // Box selection replaces the selection unless additive.
+        env.selection_locked = false;
+        let out = runtime.tick(
+            3,
+            &env,
+            vec![RawInput::Pointer(PointerObservation::BoxSelect {
+                ids: vec![1, 2],
+                additive: true,
+            })],
+        );
+        assert_eq!(
+            command_outputs(&out),
+            vec![Command::Select {
+                ids: vec![1, 2],
+                additive: true,
+                toggle: false,
+            }]
+        );
+
+        // Outside Command mode pointer observations are not bound.
+        env.control = ControlMode::Embodied;
+        let out = runtime.tick(
+            4,
+            &env,
+            vec![RawInput::Pointer(PointerObservation::BoxSelect {
+                ids: vec![1],
+                additive: false,
+            })],
+        );
+        assert!(command_outputs(&out).is_empty());
+    }
+
     fn action_mirror(outputs: &[StreamOutput]) -> LudifexAction {
         outputs
             .iter()
             .find_map(|output| match output {
                 StreamOutput::Action(action) => Some(action.clone()),
-                StreamOutput::Input(_) => None,
+                StreamOutput::Input(_) | StreamOutput::Command(_) | StreamOutput::Domain(_) => None,
             })
             .expect("no action mirror output")
     }
