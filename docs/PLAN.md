@@ -71,7 +71,7 @@ On-screen UI: help, console, HUD, panels and overlays. Code: `crates/ludifex-app
 - [x] Full-window viewport frame and removal of the old top-centre lock HUD (ADR-0038).
 - [ ] Spell aiming UI: Embodied crosshair aim, Observer ground direction line and area ring previews (ADR-0038).
 - [ ] UI unification and Chinese/English wording sync across camera tab, help text and mode wording (ADR-0038).
-- [ ] Unique, concise, high-performance design language: one distinctive, unified design and visual language for the UI.
+- [ ] Unique, concise, high-performance design language: one distinctive, unified design and visual language for the UI; HUD prefers abstract icons over text labels — the earlier four-layer lock glyphs (crosshair, square, circle, wings, procedural SDF icons) are the reference example (the lock HUD itself was removed, the icon language can be reused).
 - [ ] HUD/help shows the official terms (代入/旁观/瞄准/指挥/建造); needs a bundled CJK font because Bevy's default font has no CJK glyphs.
 
 ## 6. Vegetation
