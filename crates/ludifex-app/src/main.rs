@@ -16,6 +16,7 @@ mod build_wall;
 mod canopy;
 mod creature;
 mod cursor;
+mod teleport_skill;
 mod grass;
 mod hud_keys;
 mod humanoid;
@@ -726,6 +727,7 @@ fn main() {
             tree_lifecycle::LudifexTreeLifecyclePlugin,
             viewport_frame::LudifexViewportFramePlugin,
             cursor::LudifexCursorPlugin,
+            teleport_skill::LudifexTeleportSkillPlugin,
             nameplate::LudifexNameplatePlugin,
             occlusion::LudifexOcclusionPlugin,
         ))

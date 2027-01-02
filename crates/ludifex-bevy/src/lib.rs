@@ -335,6 +335,9 @@ pub struct LudifexInputMap {
     pub up: KeyCode,
     pub down: KeyCode,
     pub attack: KeyCode,
+    /// Observer teleport skill: arms the ground cursor; a click teleports the
+    /// protagonist to the cursor.
+    pub teleport: KeyCode,
     pub dig: MouseButton,
     pub place: MouseButton,
     pub sensitivity: f32,
@@ -351,6 +354,7 @@ impl Default for LudifexInputMap {
             up: KeyCode::Space,
             down: KeyCode::ShiftLeft,
             attack: KeyCode::KeyF,
+            teleport: KeyCode::KeyT,
             dig: MouseButton::Left,
             place: MouseButton::Right,
             sensitivity: 0.002,

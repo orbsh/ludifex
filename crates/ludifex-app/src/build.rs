@@ -37,6 +37,10 @@ use crate::viewport_frame::{ViewportFrame, ray_from_screen, world_to_frame_scree
 
 pub(crate) use crate::build_kind::LineSegments;
 
+/// Build ground-cursor cross arm length in render-target pixels; converted to
+/// world units from the camera so its on-screen size is distance-invariant.
+pub(crate) const BUILD_CURSOR_ARM_PIXELS: f32 = 12.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum BuildMode {
     #[default]
@@ -995,27 +999,34 @@ fn sync_build_lines(
     let Some(map) = world.0.heightmap() else {
         return;
     };
+    let Some((camera_transform, projection, target)) = cameras.iter().next() else {
+        return;
+    };
+    let (eye, target_height, fov_y) =
+        crate::screen_lines::view_line_metrics(camera_transform, projection, target, &images);
     let mut segments = LineSegments::default();
     for plan in &state.plans {
         plan.wire(&mut segments, map);
     }
     if state.mode == BuildMode::Kind && state.active_ground_pointer {
-        build_cursor_cross(&mut segments, state.cursor_ground, map);
+        build_cursor_cross(
+            &mut segments,
+            state.cursor_ground,
+            map,
+            eye,
+            target_height,
+            fov_y,
+        );
     }
     if let Some(selection) = &state.terrain {
         build_influence_ring(&mut segments, selection, map);
     }
-    let Some((camera_transform, projection, target)) = cameras.iter().next() else {
-        return;
-    };
     if segments.segments.is_empty() {
         commands
             .entity(visuals.line_entity)
             .insert(Visibility::Hidden);
         return;
     }
-    let (eye, target_height, fov_y) =
-        crate::screen_lines::view_line_metrics(camera_transform, projection, target, &images);
     let elapsed = time.map(|time| time.elapsed_secs()).unwrap_or(0.0);
     let mesh = crate::screen_lines::screen_line_mesh(
         &segments.segments,
@@ -1201,11 +1212,26 @@ fn mode_banner(state: &BuildState, registry: &BuildRegistry) -> String {
     }
 }
 
-fn build_cursor_cross(mesh: &mut LineSegments, cursor: Option<[f32; 2]>, map: &HeightMap) {
+pub(crate) fn build_cursor_cross(
+    mesh: &mut LineSegments,
+    cursor: Option<[f32; 2]>,
+    map: &HeightMap,
+    eye: Vec3,
+    target_height: f32,
+    fov_y: f32,
+) {
     let Some(center) = cursor else {
         return;
     };
-    let arm = 0.34;
+    // World-size the cross from the current camera so its screen size stays
+    // constant: far cameras keep the cursor readable instead of shrinking it.
+    let world = Vec3::new(
+        center[0],
+        map.height_at(center[0], center[1]),
+        center[1],
+    );
+    let arm = crate::screen_lines::world_units_per_pixel(world, eye, target_height, fov_y)
+        * BUILD_CURSOR_ARM_PIXELS;
     push_ground_line(
         mesh,
         [center[0] - arm, center[1]],
@@ -1805,4 +1831,36 @@ mod tests {
         assert_eq!(restored_house.plans.len(), 1);
         assert_eq!(restored_house.staged_plans(), house_data);
     }
+
+    #[test]
+    fn build_cursor_cross_keeps_constant_screen_size() {
+        let map = HeightMap::new_flat(64, 1.0, 0.0);
+        let center = [32.0, 32.0];
+        for eye in [Vec3::new(32.0, 20.0, 52.0), Vec3::new(32.0, 40.0, 102.0)] {
+            let mut mesh = LineSegments::default();
+            build_cursor_cross(&mut mesh, Some(center), &map, eye, 900.0, 0.785);
+            let reach = mesh
+                .segments
+                .iter()
+                .flat_map(|(a, b)| [*a, *b])
+                .map(|point| {
+                    (point.x - center[0])
+                        .abs()
+                        .max((point.z - center[1]).abs())
+                })
+                .fold(0.0f32, f32::max);
+            let pixels = reach
+                / crate::screen_lines::world_units_per_pixel(
+                    Vec3::new(center[0], 0.0, center[1]),
+                    eye,
+                    900.0,
+                    0.785,
+                );
+            assert!(
+                (pixels - BUILD_CURSOR_ARM_PIXELS).abs() < 0.2,
+                "build cursor arm should stay a constant pixel size, got {pixels}"
+            );
+        }
+    }
+
 }

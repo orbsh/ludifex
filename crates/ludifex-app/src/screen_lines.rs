@@ -34,6 +34,14 @@ pub(crate) fn view_line_metrics(
     (camera_transform.translation(), target_height, fov_y)
 }
 
+/// World-space size of one render-target pixel at a world point (the inverse
+/// of the perspective projection scale): multiply by a pixel count to get a
+/// ground marker whose on-screen size stays constant across camera distances.
+pub(crate) fn world_units_per_pixel(point: Vec3, eye: Vec3, target_height: f32, fov_y: f32) -> f32 {
+    let distance = (point - eye).length().max(0.05);
+    2.0 * distance * (fov_y * 0.5).tan() / target_height.max(1.0)
+}
+
 /// Animated highlight color for a world point: a narrow white-hot band slides
 /// along the diagonal `0.8x + 0.6z` over time.
 pub(crate) fn highlight_color(base: Color, scalar: f32, time: f32) -> [f32; 4] {

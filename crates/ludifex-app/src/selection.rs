@@ -180,8 +180,10 @@ fn ground_hit(world: &LudifexWorld, origin: Vec3, direction: Vec3) -> Option<[f3
     Some([hit[0], hit[2]])
 }
 
+/// Collects mouse pointer observations (click / box select) as stream raw
+/// inputs; skipped while the Observer teleport skill owns the pointer.
 #[allow(clippy::too_many_arguments)]
-fn collect_pointer_observations(
+pub(crate) fn collect_pointer_observations(
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     camera_cfg: Res<LudifexCamera>,
@@ -192,10 +194,11 @@ fn collect_pointer_observations(
     actors: Query<(&CharacterActor, &Transform)>,
     world: Res<LudifexWorld>,
     mut drag: ResMut<SelectionDrag>,
+    teleport_skill: Res<crate::teleport_skill::TeleportSkill>,
     mut queue: ResMut<RawInputQueue>,
 ) {
     let active = camera_cfg.control == ControlMode::Command && !capture.0;
-    if !active {
+    if !active || teleport_skill.active {
         drag.start = None;
         drag.dragging = false;
         return;

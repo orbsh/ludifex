@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use ludifex_bevy::{LudifexConsole, LudifexModes, MainMode};
 
 use crate::build::{BuildMode, BuildState};
+use crate::teleport_skill::TeleportSkill;
 use crate::build_kind::BuildRegistry;
 
 #[derive(Component)]
@@ -75,6 +76,7 @@ fn sync_key_hints(
     build: Res<BuildState>,
     registry: Res<BuildRegistry>,
     console: Res<LudifexConsole>,
+    teleport_skill: Res<TeleportSkill>,
     mut commands: Commands,
     mut header: Query<&mut Text, With<KeyHintHeader>>,
     mut roots: Query<&mut Visibility, With<KeyHintRoot>>,
@@ -89,15 +91,16 @@ fn sync_key_hints(
             Visibility::Inherited
         };
     }
-    let (header_text, hints) = hint_model(&modes, &build, &registry);
+    let (header_text, hints) = hint_model(&modes, &build, &registry, &teleport_skill);
     let signature = format!(
-        "{}|{}|{}|{:?}|{}|{}",
+        "{}|{}|{}|{:?}|{}|{}|{}",
         modes.revision,
         build.revision,
         header_text,
         modes.main,
         modes.aux.len(),
-        build.mode as u8
+        build.mode as u8,
+        teleport_skill.active
     );
     if last.as_deref() == Some(signature.as_str()) {
         return;
@@ -161,6 +164,7 @@ fn hint_model(
     modes: &LudifexModes,
     build: &BuildState,
     registry: &BuildRegistry,
+    teleport_skill: &TeleportSkill,
 ) -> (String, Vec<(&'static str, String)>) {
     let mut header = format!(
         "MODE {}  ·  default {}",
@@ -214,7 +218,13 @@ fn hint_model(
                 hints.push(("B", "Exit build".to_string()));
                 hints.push(tab);
             } else if modes.observer_lock {
-                hints.push(("LMB", "Walk to target".to_string()));
+                if teleport_skill.active {
+                    hints.push(("LMB", "Teleport here".to_string()));
+                    hints.push(("T", "Cancel teleport".to_string()));
+                } else {
+                    hints.push(("LMB", "Walk to target".to_string()));
+                    hints.push(("T", "Teleport".to_string()));
+                }
                 hints.push(("Alt+Wheel", "Zoom".to_string()));
                 hints.push(("Alt+Mouse", "Rotate".to_string()));
                 hints.push(("B", "Build mode".to_string()));
@@ -223,7 +233,13 @@ fn hint_model(
                 hints.push((":", "Console".to_string()));
                 hints.push(tab);
             } else {
-                hints.push(("LMB", "Select unit / walk there".to_string()));
+                if teleport_skill.active {
+                    hints.push(("LMB", "Teleport here".to_string()));
+                    hints.push(("T", "Cancel teleport".to_string()));
+                } else {
+                    hints.push(("LMB", "Select unit / walk there".to_string()));
+                    hints.push(("T", "Teleport".to_string()));
+                }
                 hints.push(("Shift+LMB", "Add selection".to_string()));
                 hints.push(("Drag", "Box select".to_string()));
                 hints.push(("WASD", "Pan camera".to_string()));
@@ -274,7 +290,7 @@ mod tests {
         };
         let mut registry = BuildRegistry::default();
         crate::build::register_builtin_kinds(&mut registry);
-        let (_, hints) = hint_model(&modes, &build, &registry);
+        let (_, hints) = hint_model(&modes, &build, &registry, &TeleportSkill::default());
         let keys: Vec<&str> = hints.iter().map(|(key, _)| *key).collect();
         assert_eq!(
             keys,
@@ -300,7 +316,31 @@ mod tests {
         let build = BuildState::default();
         let mut registry = BuildRegistry::default();
         crate::build::register_builtin_kinds(&mut registry);
-        let (header, _) = hint_model(&modes, &build, &registry);
+        let (header, _) = hint_model(&modes, &build, &registry, &TeleportSkill::default());
         assert!(header.contains("aux AIM"));
     }
+
+    #[test]
+    fn observer_hints_offer_the_teleport_skill() {
+        let mut modes = LudifexModes::default();
+        modes.set_main(MainMode::Observer).unwrap();
+        let build = BuildState::default();
+        let mut registry = BuildRegistry::default();
+        crate::build::register_builtin_kinds(&mut registry);
+        let (_, hints) = hint_model(&modes, &build, &registry, &TeleportSkill::default());
+        assert!(hints.iter().any(|(key, text)| *key == "T" && text == "Teleport"));
+        // Unlocked (Command) viewport also lists the skill.
+        modes.set_observer_lock(false);
+        let (_, hints) = hint_model(&modes, &build, &registry, &TeleportSkill::default());
+        assert!(hints.iter().any(|(key, text)| *key == "T" && text == "Teleport"));
+        // Armed: LMB teleports to the cursor and T cancels.
+        let armed = TeleportSkill {
+            active: true,
+            cursor_ground: None,
+        };
+        let (_, hints) = hint_model(&modes, &build, &registry, &armed);
+        assert!(hints.iter().any(|(key, text)| *key == "LMB" && text == "Teleport here"));
+        assert!(hints.iter().any(|(key, text)| *key == "T" && text == "Cancel teleport"));
+    }
+
 }
