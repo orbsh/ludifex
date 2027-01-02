@@ -144,3 +144,14 @@ Cross-cutting leftovers that do not fit a theme.
 - [ ] Reference naming: anchor names are stable ids across republish (ADR-0008).
 - [ ] Scene persistence beyond built user data: infinite map and journal/voxel persistence pending (ADR-0033).
 - [ ] `PointerMode::Shoot` (the `cursor shoot` crosshair) naming still uses the retired mode name; rename or fold into the per-mode cursor rules.
+
+## 13. Ideas (design-note index)
+
+Uncommitted ideas and open design questions; index only, details stay in the linked note.
+
+- Teleport energy: standing still accumulates "spatial potential energy" spent on teleports; the exact value is hidden from the player; God mode is infinite (wiki `game-teleport-markers-and-build-data.md`).
+- Bounded progression: leveling is an auxiliary module with a cap (10 levels is reasonable); reject infinite leveling and unbounded number growth — the first principle is fun, not addiction; runaway numbers are hard to balance and break the player's mental model (wiki `game-design-logic.md` 平衡).
+- Open world design questions (wiki `open-world-arpg-design.md` §待定): bridge capacity and rebuild ownership; reclamation minimum island size and enclave rules; building debris rules; naval restriction tiers; monster-island contribution formula; spawn-point rewards; defeat rule tiers; plain defense cost curve; stardust transferability; island movement energy curve; how intelligence is shown; contact-width formula; wall-hit recovery frames; stealth/probe ratios.
+- Technical open items (same §待定): era thresholds and server-merge order; world pack format; terrain chunk storage tiers; physics tick vs batch-commit boundary.
+- Operations open items (same §待定): federation asset boundary (copyable vs unique); chain form (registry only vs token); final gameplay form.
+- Later direction notes (wiki `game-design-logic.md` 后续方向): deepen the shooting/mode work first, then vegetation, UI, asset management.
