@@ -2055,12 +2055,30 @@ fn sync_character_rig(rig: CharacterRig) {
             }
             CameraRig::ThirdPerson => {
                 // Behind and above the head, following the protagonist's view.
-                // Looking up swings the camera down; keep it above the terrain
-                // so a steep upward pitch never puts the camera underground.
-                let mut position =
+                // Looking up swings the camera down; like a Zelda-style third
+                // person camera, when the desired position would sink into the
+                // terrain the camera is pulled in along the ray from the head
+                // until it clears the ground, never underground.
+                let desired =
                     head - forward * camera_cfg.view_distance + Vec3::Y * RPG_CAMERA_RISE;
-                let ground = map.height_at(position.x, position.z);
-                position.y = position.y.max(ground + CAMERA_GROUND_CLEARANCE);
+                let clear = |point: Vec3| {
+                    point.y >= map.height_at(point.x, point.z) + CAMERA_GROUND_CLEARANCE
+                };
+                let position = if clear(desired) {
+                    desired
+                } else {
+                    let mut lo = 0.0f32;
+                    let mut hi = 1.0f32;
+                    for _ in 0..12 {
+                        let mid = 0.5 * (lo + hi);
+                        if clear(head.lerp(desired, mid)) {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    head.lerp(desired, lo)
+                };
                 camera_transform.translation = position;
                 camera_transform.rotation = player_transform.rotation;
             }
@@ -5525,10 +5543,17 @@ mod tests {
         app.update();
         let camera_transform = *app.world().get::<Transform>(camera).unwrap();
         assert!(
-            (camera_transform.translation.y - (10.0 + 0.35)).abs() < 1e-3,
+            (camera_transform.translation.y - (10.0 + 0.35)).abs() < 0.02,
             "{:?}",
             camera_transform.translation
         );
         assert!(camera_transform.translation.y > 10.0 + 0.34);
+        // Pulled in toward the head instead of staying 4.5 m out.
+        let current_head = app.world().get::<Transform>(player).unwrap().translation;
+        let pulled = (camera_transform.translation - current_head).length();
+        assert!(
+            pulled < 4.5 && pulled > 0.5,
+            "camera should pull in along the head ray, got {pulled}"
+        );
     }
 }

@@ -10,7 +10,7 @@ How the player sees and moves through the world: the two play modes, their camer
 
 ### Modes and cameras
 - [x] Two play modes ARPG/MOBA plus editor modes God/Assets live in `LudifexModes`, each owning its camera/control preset (ADR-0038).
-- [x] ARPG merges FPS and RPG: third-person camera 4.5 m behind and 0.55 m above the head at level view, clamped to terrain + 0.35 m when looking up, with the ranged auxiliary pulling it forward to first-person-like framing (ADR-0038).
+- [x] ARPG merges FPS and RPG: third-person camera 4.5 m behind and 0.55 m above the head at level view, pulled in along the head ray to clear terrain + 0.35 m when looking up, with the ranged auxiliary pulling it forward to first-person-like framing (ADR-0038).
 - [x] MOBA is 45° top-down with a manual viewport lock (`V`, `mode lock on|off`, `mode rts` = unlocked), wheel height and right-drag pitch (ADR-0038).
 - [x] Tab switches ARPG <-> MOBA, Esc returns to the default mode; old FPS/RTS modes, lock axes and the top-centre lock HUD are removed (ADR-0038).
 - [x] Click-to-move walks the protagonist to clicked targets/ground and unlocked-MOBA selection/box orders walk the selection; direct input cancels the order (ADR-0038).
@@ -34,7 +34,7 @@ Combat and movement: spells (element magic) and melee/action moves. Code: `ludif
 - [x] Melee lock and qi-track duel (ADR-0030).
 - [x] Locomotion: walk/run/jump/dash/side-step/slide/crawl/climb with double-tap and buffer timers; ARPG wheel is the leg action input and no longer zooms (ADR-0032, ADR-0038).
 - [ ] Combat teleport momentum, beacon launch and marks, arrival warning timeline and presentation (ADR-0035).
-- [ ] Canopy cushion and rebound: solid bounce surfaces from all sides, chained rebounds rise higher, lateral rebound (ADR-0037, not implemented).
+- [ ] Canopy cushion and rebound: solid bounce surfaces from all sides, chained rebounds rise higher, lateral rebound; rebound math is game-feel tuned and need not obey strict physics (ADR-0037, not implemented).
 - [ ] Remaining action-system slices beyond the first slice (ADR-0032).
 
 ## 3. Building
@@ -79,7 +79,7 @@ Procedural plants and trees from scatter to canopy platforms and destruction; ca
 - [x] Tall hiding grass and tree felling destruction (ADR-0029).
 - [x] Tree canopy as interactive plank platforms with tier floors, leaf-layer BSP split and LOD (ADR-0026, ADR-0027).
 - [x] Tree defense modes: omni-directional default and directional defensive trees (ADR-0031).
-- [ ] Canopy cushion and rebound (ADR-0037, not implemented).
+- [ ] Canopy cushion and rebound (ADR-0037, not implemented; game-feel formulas allowed, not strict physics).
 
 ## 7. Performance
 

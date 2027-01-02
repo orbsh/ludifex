@@ -12,6 +12,7 @@ Tree canopy platforms were one-way: tier floors could be passed upward from belo
 2. **Chained rebounds rise higher.** A single bounce off the canopy is low; consecutive rebounds (chained bounces) go higher each time.
 3. **Lateral rebound.** Hitting a canopy surface sideways rebounds horizontally, so vertical leaf panels and conifer sticks can be used to bounce off a side as well as floors from above.
 4. **The canopy cannot be penetrated.** Neither tier floors nor vertical panels are pass-through in any direction; the canopy is a solid bounce surface from all sides. This supersedes the one-way passability and non-colliding vertical boards of ADR-0026 and ADR-0027.
+5. **Rebound math is game-feel, not strict physics.** The rebound may use its own tuned computation — prescribed bounce velocities, fixed step growth for chained rebounds, direct velocity/position setting — rather than physical restitution, energy conservation or momentum reflection. Like the bomb launch in Zelda: Breath of the Wild / Tears of the Kingdom, readability and feel win when physics and gameplay disagree.
 
 ## Why not
 
@@ -23,4 +24,4 @@ Tree canopy platforms were one-way: tier floors could be passed upward from belo
 - `CanopyPlatform` one-way semantics and the non-colliding `CanopyBoard` (ADR-0026/0027) are replaced by solid bounce surfaces covering both tier floors and vertical panels.
 - Traversal/action code needs a bounce state carried on the character: chained bounce count or ascent, single-bounce low ceiling, lateral reflection, and the cushion response on contact.
 - Canopy collision is no longer direction-limited; LOD can still drop collision past the detailed radius as before.
-- Rebound heights, chained-bounce growth and touch tolerance are content data.
+- Rebound heights, chained-bounce growth and touch tolerance are content data; the formula may be non-physical (see decision 5).
