@@ -31,6 +31,7 @@ One ruling per document. Format: Context, Decision, Why not, Consequences. Every
 | [0036](0036-combat-attributes-qi-and-element-magic.md) | Combat attributes, qi and element magic | Accepted 2027-01-02 (design ruling; implementation pending) |
 | [0037](0037-canopy-cushion-and-rebound.md) | Canopy cushion and rebound | Accepted 2027-01-02 (design ruling; implementation pending) |
 | [0038](0038-arpg-moba-modes-aiming-and-teleport.md) | ARPG/MOBA play modes, per-spell aiming interaction and combat teleport | Accepted 2027-01-02 (modes/camera/click-move/build landed; aiming modes and combat teleport pending) |
+| [0039](0039-gameplay-stream-processing.md) | Gameplay stream processing: keyed events, operators and tick windows | Accepted 2027-01-02 (design ruling; implementation pending) |
 | [0017](0017-terrain-visibility.md) | Terrain visibility and triangle tiling: full-map visibility, paired diagonals, fog range | Accepted 2026-12-29 |
 | [0016](0016-terrain-normals-and-lowpoly-models.md) | Terrain winding fix and procedural low-poly models | Accepted 2026-12-29 |
 | [0015](0015-viewport-frame.md) | Movable, scalable, rotatable render-to-texture viewport frame | Accepted 2026-12-29 |

@@ -22,7 +22,18 @@ How the player sees and moves through the world: the two play modes, their camer
 - [ ] Weapon-type camera coupling: ranged weapons enter the Aim state automatically instead of the manual `fps` auxiliary style (ADR-0038).
 - [ ] Pathfinding for click-move (A*/navmesh/grid search); currently straight-line walk with obstacle sliding (ADR-0038).
 
-## 2. Actions (spells, melee)
+## 2. Event streams (high priority)
+
+Gameplay event-stream platform: input, character events and environment events flow as tick-stamped keyed events through operators, windows and timers; world mutation stays on the command bus (ADR-0039). Code: new stream runtime module (TBD) driven by the `ludifex-bevy` fixed-tick chain.
+
+- [ ] Core runtime: typed events, per-tick batching, keyed state, tick windows (tumbling/sliding/count), timers, operator pipeline (map/filter/stateful/window/join), deterministic tick as event time (ADR-0039).
+- [ ] Input source normalization: raw device events -> mode/context-aware semantic action-command events, replacing scattered key reading in `read_keyboard_mouse`, UI, build, selection and console (ADR-0039).
+- [ ] Sinks and state ownership: sinks mutate the world via command envelopes; gameplay state lives in keyed stream state and ECS mirrors it for presentation/physics (ADR-0039).
+- [ ] Pilot migration: fighting/action system (ADR-0032) as the first vertical slice of operators/windows, then spells and elements (ADR-0036, ADR-0038) (ADR-0039).
+- [ ] Extension registration: modules/content packs register operators and streams; cross-process logic extensions bridge via command envelopes/stream frames (ADR-0039).
+- [ ] Performance and verification: batching, static operator graph, typed buffers; golden event-trace tests and per-tick cost measurements (ADR-0039).
+
+## 3. Actions (spells, melee)
 
 Combat and movement: spells (element magic) and melee/action moves. Code: `ludifex-bevy` action/locomotion; rulings ADR-0030, ADR-0032, ADR-0035, ADR-0036, ADR-0037.
 
@@ -38,7 +49,7 @@ Combat and movement: spells (element magic) and melee/action moves. Code: `ludif
 - [ ] Canopy cushion and rebound: solid bounce surfaces from all sides, chained rebounds rise higher, lateral rebound; rebound math is game-feel tuned and need not obey strict physics (ADR-0037, not implemented).
 - [ ] Remaining action-system slices beyond the first slice (ADR-0032).
 
-## 3. Building (建造)
+## 4. Building (建造)
 
 Player-built structures and terrain editing, from plans to persisted stage inputs. Code: `crates/ludifex-app/src/{build,build_kind,build_wall,build_house}.rs`; ruling ADR-0028.
 
@@ -51,7 +62,7 @@ Player-built structures and terrain editing, from plans to persisted stage input
 - [ ] Decoration stage inputs exist as empty placeholders; decorations are not built yet (ADR-0034).
 - [ ] Blueprint vs instant and module vs free building flows are designed in the wiki but not implemented (wiki `game-design-logic.md`).
 
-## 4. Input
+## 5. Input
 
 How keyboard, mouse and wheel reach the game: bindings, capture, hotkeys and cursor. Code: `ludifex-bevy` `PlayerInput`, `read_keyboard_mouse`, `LudifexInputMap`; rulings ADR-0010, ADR-0032, ADR-0038.
 
@@ -62,7 +73,7 @@ How keyboard, mouse and wheel reach the game: bindings, capture, hotkeys and cur
 - [x] Per-mode virtual-keyboard HUD lists only the valid keys with keycaps (ADR-0024, revised by ADR-0038).
 - [ ] Complete the leg-action wheel wiring in Embodied beyond the first slice (ADR-0032).
 
-## 5. UI
+## 6. UI
 
 On-screen UI: help, console, HUD, panels and overlays. Code: `crates/ludifex-app/src/{ui,hud_keys,asset_mode}.rs`; rulings ADR-0010, ADR-0025.
 
@@ -74,7 +85,7 @@ On-screen UI: help, console, HUD, panels and overlays. Code: `crates/ludifex-app
 - [ ] Unique, concise, high-performance design language: one distinctive, unified design and visual language for the UI; HUD prefers abstract icons over text labels — the earlier four-layer lock glyphs (crosshair, square, circle, wings, procedural SDF icons) are the reference example (the lock HUD itself was removed, the icon language can be reused).
 - [ ] HUD/help shows the official terms (代入/旁观/瞄准/指挥/建造); needs a bundled CJK font because Bevy's default font has no CJK glyphs.
 
-## 6. Vegetation
+## 7. Vegetation
 
 Procedural plants and trees from scatter to canopy platforms and destruction; canopy rebound is still pending. Code: `crates/ludifex-app/src/{canopy,tree_lifecycle,grass}.rs`, `crates/ludifex-world/src/heightmap.rs`; rulings ADR-0026, ADR-0027, ADR-0029, ADR-0031, ADR-0037.
 
@@ -84,7 +95,7 @@ Procedural plants and trees from scatter to canopy platforms and destruction; ca
 - [x] Tree defense modes: omni-directional default and directional defensive trees (ADR-0031).
 - [ ] Canopy cushion and rebound (ADR-0037, not implemented; game-feel formulas allowed, not strict physics).
 
-## 7. Performance
+## 8. Performance
 
 Streaming, visibility and startup costs; GPU timing still unmeasured. Code: `ludifex-world` heightmap/streaming, `ludifex-bevy` visibility; rulings ADR-0007, ADR-0033.
 
@@ -94,7 +105,7 @@ Streaming, visibility and startup costs; GPU timing still unmeasured. Code: `lud
 - [ ] Startup time optimization: cache or optimize heightfield generation (the world scene file is 43 bytes until sculpted/applied).
 - [ ] GPU frame timing and draw-call counters are measured headlessly only; first profiled build pending (ADR-0007).
 
-## 8. Extensions
+## 9. Extensions
 
 Content packs and logic extensions that plug into the engine command bus. Rulings ADR-0001, ADR-0006.
 
@@ -105,7 +116,7 @@ Content packs and logic extensions that plug into the engine command bus. Ruling
 - [x] Induction-shaped resident child logic host (Phase 18).
 - [ ] Per-tick timeout/epoch budget and replacing the JSON-line subset with the async `induction-host` crate (Phase 18.4).
 
-## 9. Parametric modeling
+## 10. Parametric modeling
 
 The geometry authoring kernel: op IR, operator forest, evaluator, glTF bridge and parametric generators. Crates `ludifex-{op,kernel,eval,store,world,ext,blender}`; rulings ADR-0002, ADR-0003, ADR-0004, ADR-0005, ADR-0023.
 
@@ -117,7 +128,7 @@ The geometry authoring kernel: op IR, operator forest, evaluator, glTF bridge an
 - [x] CC0 wooden mannequin GLB, procedural mannequin/humanoid/deer and low-poly models (ADR-0018, ADR-0019, ADR-0020, ADR-0016).
 - [ ] B-rep kernels are deferred until exact curved surfaces or CAD import are needed (ADR-0005).
 
-## 10. Characters / Modeling
+## 11. Characters / Modeling
 
 Characters and their visual modeling, procedural by default like trees. Code: `crates/ludifex-app/src/{creature,wooden,humanoid,mannequin,lowpoly}.rs`; rulings ADR-0018, ADR-0019, ADR-0020, ADR-0021, ADR-0022, ADR-0023, ADR-0034.
 
@@ -125,7 +136,7 @@ Characters and their visual modeling, procedural by default like trees. Code: `c
 - [x] Procedural low-poly models and a data-driven creature spec generator (mannequin, deer, humanoid triangle budget) (ADR-0016, ADR-0021, ADR-0022).
 - [ ] The final protagonist is not necessarily a mannequin — the mannequin is only a placeholder; like trees, the final character should have its own distinctive modeling style (a dedicated procedural/style generator).
 
-## 11. Other open items
+## 12. Other open items
 
 Cross-cutting leftovers that do not fit a theme.
 
