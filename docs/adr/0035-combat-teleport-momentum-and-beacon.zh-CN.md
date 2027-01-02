@@ -1,6 +1,6 @@
 # 0035 — 战斗传送：动量继承的信标传送与表现
 
-状态：Accepted 2027-01-01（设计裁决，尚未实现）
+状态：由 [ADR-0041](0041-teleport-modes-spatial-potential-and-combat-tempo.zh-CN.md) 取代——信标锚点（飞雷神）战斗传送不再启用，战斗传送改用旁观/代入模式节奏（2027-01-03）
 
 ## Context
 

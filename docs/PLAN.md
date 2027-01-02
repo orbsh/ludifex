@@ -18,7 +18,7 @@ How the player sees and moves through the world: the two play modes, their camer
 - [x] Fix: switching modes no longer interrupts a walking order — click-move orders survive the Observer -> Embodied switch and keep walking to arrival; only WASD/jump/attack cancels (mouse look does not, since the cursor-grab change emits synthetic motion) (ADR-0038).
 - [x] World streaming center follows the unlocked top-down focus (ADR-0038).
 - [ ] Spell aiming grammar by mode: Embodied aims along the camera/character line (crosshair with pitch; projectile and facing-direction ground wave, no area targeting), Observer aims with the cursor on the ground plane (directional wave, designated area, plane projectile) (ADR-0038).
-- [ ] Combat teleport as a normal skill: Observer range = visible area plus time limit, Command view teleport point is slower and costs mana by distance, built teleport arrays have more restrictions, god markers stay editor-only; teleport is magic's counter to melee with view asymmetry (ADR-0038, ADR-0035, ADR-0034).
+- [ ] Teleport as a normal skill: Observer ground-cursor skill restricted to the visible area plus time limit; point-target mode not limited by view (auto-recorded history, single-letter names, quick UI later); teleport arrays are point-target and cost no personal spatial potential; spatial potential is spent on teleports, God mode removes the limit with no other special rules; combat tempo = no wind-up when cast mid-action in Observer, Embodied switch on arrival cancels recovery (far-slash); beacon mode retired; teleport is magic's counter to melee with view asymmetry (ADR-0038, ADR-0041, ADR-0034).
 - [ ] Weapon-type camera coupling: ranged weapons enter the Aim state automatically instead of the manual `fps` auxiliary style (ADR-0038).
 - [ ] Pathfinding for click-move (A*/navmesh/grid search); currently straight-line walk with obstacle sliding (ADR-0038).
 
@@ -52,7 +52,7 @@ Combat and movement: spells (element magic) and melee/action moves. Code: `ludif
 - [x] Action system first slice: state-derived flying kick, wheel steering/spin kick and leg clash, with `PlayerInput.wheel_steps` as a first-class input (ADR-0032).
 - [x] Melee lock and qi-track duel (ADR-0030).
 - [x] Locomotion: walk/run/jump/dash/side-step/slide/crawl/climb with double-tap and buffer timers; Embodied wheel is the leg action input and no longer zooms (ADR-0032, ADR-0038). Climbing applies to tree trunks/canopy only; built walls, enclosures, roofs and streamed buildings block without being climbable.
-- [ ] Combat teleport momentum, beacon launch and marks, arrival warning timeline and presentation (ADR-0035).
+- [ ] Combat teleport implementation: spatial potential accounting, point-target view exception and single-letter history names, no-wind-up mid-action cast in Observer, arrival Embodied switch cancelling recovery; beacon mode retired (ADR-0041, ADR-0035 superseded).
 - [ ] Canopy cushion and rebound: solid bounce surfaces from all sides, chained rebounds rise higher, lateral rebound; rebound math is game-feel tuned and need not obey strict physics (ADR-0037, not implemented).
 - [ ] Remaining action-system slices beyond the first slice (ADR-0032).
 
@@ -158,7 +158,7 @@ Cross-cutting leftovers that do not fit a theme.
 
 Uncommitted ideas and open design questions; index only, details stay in the linked note.
 
-- Teleport energy: standing still accumulates "spatial potential energy" spent on teleports; the exact value is hidden from the player; God mode is infinite (wiki `game-teleport-markers-and-build-data.md`).
+- Teleport energy and modes: standing still accumulates "spatial potential energy" spent on teleports; the exact value is hidden from the player; teleport arrays are point-target and cost no personal spatial potential; God mode removes the limit and has no other special teleport rules; point-target mode is not view-limited, auto-records arrival history, single-letter names with a quick-action UI later (ADR-0041; wiki `game-teleport-markers-and-build-data.md`).
 - Bounded progression: leveling is an auxiliary module with a cap (10 levels is reasonable); reject infinite leveling and unbounded number growth — the first principle is fun, not addiction; runaway numbers are hard to balance and break the player's mental model (wiki `game-design-logic.md` 平衡).
 - Home-field advantage extension: range buff items refuelled by energy buildings become permanent, and energy buildings can be networked (wiki `game-design-logic.md` 核心玩法框架).
 - Map structure: region grid on the map with personal level (per-chunk levels); ideas: glider gameplay, contour map (wiki `game-design-logic.md` 核心玩法框架).

@@ -1,6 +1,6 @@
 # 0035 — Combat teleport: momentum-preserving beacon teleport and presentation
 
-Status: Accepted 2027-01-01 (design ruling; implementation pending)
+Status: Superseded by [ADR-0041](0041-teleport-modes-spatial-potential-and-combat-tempo.md) — the beacon anchor (flying-raijin) combat teleport is no longer enabled; combat teleport instead uses Observer/Embodied mode rhythm (2027-01-03)
 
 ## Context
 
