@@ -18,7 +18,7 @@ use bevy::window::{CursorGrabMode, CursorOptions};
 use ludifex_bevy::{
     CameraRig, ConsoleContext, HelpTab, LudifexCamera, LudifexCharacters, LudifexConsole,
     LudifexInputCapture, LudifexModes, LudifexPointerMode, LudifexRenderSettings, LudifexWorld,
-    MainMode, SculptTool, execute_console_line,
+    SculptTool, execute_console_line,
 };
 
 #[derive(Component)]
@@ -231,30 +231,6 @@ fn handle_ui_keys(
             console.open = true;
             console.input.clear();
             console.help_open = false;
-            console.revision = console.revision.wrapping_add(1);
-        } else if event.key_code == KeyCode::Escape {
-            if !modes.aux.is_empty() {
-                modes.clear_aux();
-                console.log("auxiliary mode cleared");
-                console.revision = console.revision.wrapping_add(1);
-            }
-        } else if event.key_code == KeyCode::Tab {
-            // Fast switch between the two play modes (Embodied <-> Observer).
-            let target = if modes.main == MainMode::Embodied {
-                MainMode::Observer
-            } else {
-                MainMode::Embodied
-            };
-            if modes.is_enabled(target) && modes.set_main(target).is_ok() {
-                console.log(format!("mode = {}", target.id()));
-                console.revision = console.revision.wrapping_add(1);
-            }
-        } else if event.key_code == KeyCode::KeyV && modes.main == MainMode::Observer {
-            let locked = modes.toggle_observer_lock();
-            console.log(format!(
-                "moba viewport lock = {}",
-                if locked { "on" } else { "off" }
-            ));
             console.revision = console.revision.wrapping_add(1);
         }
     }

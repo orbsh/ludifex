@@ -18,8 +18,7 @@ use bevy::mesh::Mesh as BevyMesh;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use ludifex_bevy::{
-    AuxMode, LudifexConsole, LudifexModes, LudifexObstacles, LudifexWorld, MainMode,
-    TerrainSculptMode,
+    LudifexConsole, LudifexModes, LudifexObstacles, LudifexWorld, TerrainSculptMode,
 };
 use ludifex_world::{Command, HeightMap, SculptMode, apply};
 
@@ -269,7 +268,7 @@ enum DragKind {
 }
 
 #[derive(Resource, Default)]
-struct BuildDrag {
+pub(crate) struct BuildDrag {
     kind: Option<DragKind>,
     grab_offset: [f32; 2],
     ground_y: f32,
@@ -279,7 +278,7 @@ struct BuildDrag {
 }
 
 impl BuildDrag {
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.kind = None;
         self.grab_offset = [0.0; 2];
         self.ground_y = 0.0;
@@ -549,7 +548,7 @@ fn spawn_build_visuals(
     });
 }
 
-fn sync_main_mode_with_build(modes: Res<LudifexModes>, mut state: ResMut<BuildState>) {
+pub(crate) fn sync_main_mode_with_build(modes: Res<LudifexModes>, mut state: ResMut<BuildState>) {
     // Build is an auxiliary mode of Observer; the locked top-down viewport bounds
     // the buildable area.
     if modes.build_active() {
@@ -567,7 +566,6 @@ fn build_hotkeys(
     registry: Res<BuildRegistry>,
     mut state: ResMut<BuildState>,
     mut drag: ResMut<BuildDrag>,
-    mut modes: ResMut<LudifexModes>,
 ) {
     if console.open || console.help_open {
         return;
@@ -575,33 +573,7 @@ fn build_hotkeys(
     let Some(keys) = keys else {
         return;
     };
-    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    if keys.just_pressed(KeyCode::KeyB) {
-        if modes.main != MainMode::Observer {
-            return;
-        }
-        let build_loaded = modes.has_aux(AuxMode::Build);
-        if ctrl {
-            if state.mode == BuildMode::Terrain {
-                state.exit_mode();
-                let _ = modes.set_aux(AuxMode::Build, false);
-            } else {
-                state.toggle_terrain();
-                let _ = modes.set_aux(AuxMode::Build, true);
-            }
-        } else if state.mode == BuildMode::Idle {
-            state.open_radial();
-            let _ = modes.set_aux(AuxMode::Build, true);
-        } else {
-            state.exit_mode();
-            if build_loaded {
-                let _ = modes.set_aux(AuxMode::Build, false);
-            }
-        }
-        drag.reset();
-        return;
-    }
     if state.mode == BuildMode::Radial {
         let digit_keys = [
             KeyCode::Digit1,
@@ -642,11 +614,6 @@ fn build_hotkeys(
     if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
         state.confirm_stage();
         drag.reset_accumulators();
-    }
-    if keys.just_pressed(KeyCode::Escape) {
-        state.exit_mode();
-        drag.reset();
-        let _ = modes.set_aux(AuxMode::Build, false);
     }
     if keys.just_pressed(KeyCode::Delete) || keys.just_pressed(KeyCode::Backspace) {
         if shift {

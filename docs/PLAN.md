@@ -76,6 +76,7 @@ How keyboard, mouse and wheel reach the game: bindings, capture, hotkeys and cur
 - [x] Keyboard/mouse player input and voxel picking (WASD, mouse look, jump/crouch, LMB/RMB tools) (Phase 14).
 - [x] Input capture (`LudifexInputCapture`) blocks world input while console/help overlays are open (ADR-0010).
 - [x] Mode hotkeys and pointer handling: Tab Embodied <-> Observer, Esc exits auxiliary mode, V Observer lock, per-mode cursor shapes (ADR-0038).
+- [x] Unified mode state machine: `LudifexModes::apply(ModeTransition)` is the single transition entry with guards and `ModeChange`; app `mode_control.rs` is the single mode-key translator (Tab/Esc/V/B/Ctrl+B) including the Build auxiliary; modes classify input and stay outside the gameplay stream; the sword-and-spell two-channel play pattern is named Duet (双重奏) (ADR-0040).
 - [x] Wheel as a first-class two-direction input feeding the action system and Observer camera zoom (ADR-0032, ADR-0038).
 - [x] Per-mode virtual-keyboard HUD lists only the valid keys with keycaps (ADR-0024, revised by ADR-0038).
 - [ ] Complete the leg-action wheel wiring in Embodied beyond the first slice (ADR-0032).

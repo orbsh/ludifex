@@ -168,6 +168,42 @@ pub struct ModePreset {
     pub selection_locked: bool,
 }
 
+/// Every legal change to the mode state. The mode machine (`LudifexModes::apply`)
+/// is the single place that validates and applies these; UI, build editor,
+/// teleport skill and console all go through it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModeTransition {
+    /// Switch the main mode (console / start mode). Guarded by enabled and
+    /// Assets-requires-God; switching main clears the auxiliary modes.
+    SetMain(MainMode),
+    /// Tab: fast switch Embodied <-> Observer (any other main mode falls to
+    /// Embodied). Guarded like `SetMain`.
+    TogglePlayMode,
+    /// Observer viewport/selection lock.
+    SetObserverLock(bool),
+    ToggleObserverLock,
+    /// Load an auxiliary mode; refused when the main mode does not allow it.
+    EnterAux(AuxMode),
+    /// Unload one auxiliary mode (no-op when absent).
+    ExitAux(AuxMode),
+    /// Toggle an auxiliary mode (same guard as `EnterAux`).
+    ToggleAux(AuxMode),
+    /// Esc: clear every auxiliary mode.
+    ExitAllAux,
+}
+
+/// Structured result of one transition; lets the app controller log and sync
+/// derived state (e.g. build editor, teleport skill) without re-deriving why.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ModeChange {
+    pub main_changed: bool,
+    pub aux_changed: bool,
+    pub observer_lock_changed: bool,
+    pub entered_aux: Vec<AuxMode>,
+    pub exited_aux: Vec<AuxMode>,
+    pub changed: bool,
+}
+
 /// Global modal state: current main mode, configurable default mode, disabled
 /// main modes, Observer viewport lock and loaded auxiliary modes for the active
 /// main mode.
@@ -212,7 +248,74 @@ impl LudifexModes {
         self.default == mode
     }
 
-    pub fn set_main(&mut self, mode: MainMode) -> Result<(), String> {
+    /// The mode state machine's only mutation entry: validate `transition`,
+    /// update `main` / `aux` / `observer_lock`, bump `revision` when anything
+    /// changed and report what changed. Every other mode method wraps this.
+    pub fn apply(&mut self, transition: ModeTransition) -> Result<ModeChange, String> {
+        let mut change = ModeChange::default();
+        match transition {
+            ModeTransition::SetMain(mode) => self.enter_main(mode, &mut change)?,
+            ModeTransition::TogglePlayMode => {
+                let target = if self.main == MainMode::Embodied {
+                    MainMode::Observer
+                } else {
+                    MainMode::Embodied
+                };
+                self.enter_main(target, &mut change)?;
+            }
+            ModeTransition::SetObserverLock(locked) => {
+                if self.observer_lock != locked {
+                    self.observer_lock = locked;
+                    change.observer_lock_changed = true;
+                }
+            }
+            ModeTransition::ToggleObserverLock => {
+                self.observer_lock = !self.observer_lock;
+                change.observer_lock_changed = true;
+            }
+            ModeTransition::EnterAux(aux) => {
+                self.check_aux(aux)?;
+                if !self.aux.contains(&aux) {
+                    self.aux.push(aux);
+                    change.entered_aux.push(aux);
+                    change.aux_changed = true;
+                }
+            }
+            ModeTransition::ExitAux(aux) => {
+                if self.aux.contains(&aux) {
+                    self.aux.retain(|candidate| *candidate != aux);
+                    change.exited_aux.push(aux);
+                    change.aux_changed = true;
+                }
+            }
+            ModeTransition::ToggleAux(aux) => {
+                self.check_aux(aux)?;
+                if let Some(index) = self.aux.iter().position(|candidate| *candidate == aux) {
+                    self.aux.remove(index);
+                    change.exited_aux.push(aux);
+                    change.aux_changed = true;
+                } else {
+                    self.aux.push(aux);
+                    change.entered_aux.push(aux);
+                    change.aux_changed = true;
+                }
+            }
+            ModeTransition::ExitAllAux => {
+                if !self.aux.is_empty() {
+                    change.exited_aux = std::mem::take(&mut self.aux);
+                    change.aux_changed = true;
+                }
+            }
+        }
+        change.changed =
+            change.main_changed || change.aux_changed || change.observer_lock_changed;
+        if change.changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        Ok(change)
+    }
+
+    fn enter_main(&mut self, mode: MainMode, change: &mut ModeChange) -> Result<(), String> {
         if !self.is_enabled(mode) {
             return Err(format!("mode `{}` is disabled", mode.id()));
         }
@@ -224,25 +327,40 @@ impl LudifexModes {
         }
         if self.main != mode {
             self.main = mode;
-            self.aux.clear();
-            self.revision = self.revision.wrapping_add(1);
+            change.main_changed = true;
+            if !self.aux.is_empty() {
+                change.exited_aux = std::mem::take(&mut self.aux);
+                change.aux_changed = true;
+            }
         }
         Ok(())
     }
 
-    /// Manual Observer viewport lock toggle. Returns whether the lock changed.
-    pub fn set_observer_lock(&mut self, locked: bool) -> bool {
-        if self.observer_lock == locked {
-            return false;
+    fn check_aux(&self, aux: AuxMode) -> Result<(), String> {
+        if !self.main.allowed_aux().contains(&aux) {
+            return Err(format!(
+                "mode `{}` has no auxiliary mode `{}`",
+                self.main.id(),
+                aux.id()
+            ));
         }
-        self.observer_lock = locked;
-        self.revision = self.revision.wrapping_add(1);
-        true
+        Ok(())
     }
 
+    pub fn set_main(&mut self, mode: MainMode) -> Result<(), String> {
+        self.apply(ModeTransition::SetMain(mode)).map(|_| ())
+    }
+
+    /// Manual Observer viewport lock set. Returns whether the lock changed.
+    pub fn set_observer_lock(&mut self, locked: bool) -> bool {
+        let was = self.observer_lock;
+        let _ = self.apply(ModeTransition::SetObserverLock(locked));
+        self.observer_lock != was
+    }
+
+    /// Manual Observer viewport lock toggle. Returns the new lock value.
     pub fn toggle_observer_lock(&mut self) -> bool {
-        self.observer_lock = !self.observer_lock;
-        self.revision = self.revision.wrapping_add(1);
+        let _ = self.apply(ModeTransition::ToggleObserverLock);
         self.observer_lock
     }
 
@@ -284,50 +402,23 @@ impl LudifexModes {
         }
     }
 
+    /// Toggle an auxiliary mode. Returns whether it is loaded after the call.
     pub fn toggle_aux(&mut self, aux: AuxMode) -> Result<bool, String> {
-        if !self.main.allowed_aux().contains(&aux) {
-            return Err(format!(
-                "mode `{}` has no auxiliary mode `{}`",
-                self.main.id(),
-                aux.id()
-            ));
-        }
-        if let Some(index) = self.aux.iter().position(|candidate| *candidate == aux) {
-            self.aux.remove(index);
-            self.revision = self.revision.wrapping_add(1);
-            Ok(false)
-        } else {
-            self.aux.push(aux);
-            self.revision = self.revision.wrapping_add(1);
-            Ok(true)
-        }
+        let change = self.apply(ModeTransition::ToggleAux(aux))?;
+        Ok(!change.exited_aux.contains(&aux))
     }
 
     pub fn set_aux(&mut self, aux: AuxMode, loaded: bool) -> Result<(), String> {
-        if !self.main.allowed_aux().contains(&aux) {
-            return Err(format!(
-                "mode `{}` has no auxiliary mode `{}`",
-                self.main.id(),
-                aux.id()
-            ));
-        }
-        let present = self.aux.contains(&aux);
-        if loaded != present {
-            if loaded {
-                self.aux.push(aux);
-            } else {
-                self.aux.retain(|candidate| *candidate != aux);
-            }
-            self.revision = self.revision.wrapping_add(1);
-        }
-        Ok(())
+        let transition = if loaded {
+            ModeTransition::EnterAux(aux)
+        } else {
+            ModeTransition::ExitAux(aux)
+        };
+        self.apply(transition).map(|_| ())
     }
 
     pub fn clear_aux(&mut self) {
-        if !self.aux.is_empty() {
-            self.aux.clear();
-            self.revision = self.revision.wrapping_add(1);
-        }
+        let _ = self.apply(ModeTransition::ExitAllAux);
     }
 
     pub fn has_aux(&self, aux: AuxMode) -> bool {
@@ -482,4 +573,58 @@ mod tests {
         modes.set_main(MainMode::Embodied).unwrap();
         assert!(!modes.build_active());
     }
+
+    #[test]
+    fn transitions_go_through_apply_and_report_changes() {
+        let mut modes = LudifexModes::default();
+        let change = modes.apply(ModeTransition::TogglePlayMode).unwrap();
+        assert!(change.main_changed && change.changed);
+        assert_eq!(modes.main, MainMode::Observer);
+        let revision = modes.revision;
+        let change = modes.apply(ModeTransition::TogglePlayMode).unwrap();
+        assert!(change.main_changed);
+        assert_eq!(modes.main, MainMode::Embodied);
+        assert_eq!(modes.revision, revision + 1);
+        // Switching main mode clears auxiliary modes and reports them.
+        modes.set_aux(AuxMode::Aim, true).unwrap();
+        assert!(modes.has_aux(AuxMode::Aim));
+        let change = modes.apply(ModeTransition::TogglePlayMode).unwrap();
+        assert_eq!(modes.main, MainMode::Observer);
+        assert!(modes.aux.is_empty());
+        assert_eq!(change.exited_aux, vec![AuxMode::Aim]);
+        assert!(change.aux_changed && change.changed);
+        // A no-op transition leaves revision untouched.
+        let revision = modes.revision;
+        let change = modes.apply(ModeTransition::ExitAllAux).unwrap();
+        assert!(!change.changed);
+        assert_eq!(modes.revision, revision);
+    }
+
+    #[test]
+    fn auxiliary_and_lock_transitions_keep_their_guards() {
+        let mut modes = LudifexModes::default();
+        // Embodied allows Aim/Melee, refuses Build.
+        assert!(modes.apply(ModeTransition::EnterAux(AuxMode::Build)).is_err());
+        let change = modes.apply(ModeTransition::EnterAux(AuxMode::Aim)).unwrap();
+        assert!(change.aux_changed && modes.has_aux(AuxMode::Aim));
+        let change = modes.apply(ModeTransition::EnterAux(AuxMode::Aim)).unwrap();
+        assert!(!change.changed, "entering a loaded aux mode is a no-op");
+        let change = modes.apply(ModeTransition::ExitAllAux).unwrap();
+        assert_eq!(change.exited_aux, vec![AuxMode::Aim]);
+        assert!(modes.aux.is_empty());
+        // Observer: Tab clears aux; lock transitions report the change.
+        modes.set_main(MainMode::Observer).unwrap();
+        let change = modes.apply(ModeTransition::ToggleObserverLock).unwrap();
+        assert!(change.observer_lock_changed);
+        assert!(!modes.observer_lock);
+        let change = modes.apply(ModeTransition::SetObserverLock(false)).unwrap();
+        assert!(!change.changed);
+        // Disabled main mode is refused by TogglePlayMode.
+        modes.set_main(MainMode::Embodied).unwrap();
+        modes.set_default(MainMode::Embodied).unwrap();
+        modes.disable(MainMode::Observer).unwrap();
+        assert!(modes.apply(ModeTransition::TogglePlayMode).is_err());
+        assert_eq!(modes.main, MainMode::Embodied);
+    }
+
 }

@@ -17,6 +17,7 @@ mod canopy;
 mod creature;
 mod cursor;
 mod teleport_skill;
+mod mode_control;
 mod grass;
 mod hud_keys;
 mod humanoid;
@@ -728,6 +729,7 @@ fn main() {
             viewport_frame::LudifexViewportFramePlugin,
             cursor::LudifexCursorPlugin,
             teleport_skill::LudifexTeleportSkillPlugin,
+            mode_control::LudifexModeControlPlugin,
             nameplate::LudifexNameplatePlugin,
             occlusion::LudifexOcclusionPlugin,
         ))

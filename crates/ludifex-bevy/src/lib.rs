@@ -30,7 +30,9 @@ pub use console::{
     ConsoleContext, HelpTab, LudifexConsole, LudifexInputCapture, LudifexPointerMode,
     LudifexRenderSettings, PointerMode, Selection, execute_console_line,
 };
-pub use modes::{AuxMode, LudifexModes, MainMode, ModePreset, apply_mode_preset};
+pub use modes::{
+    AuxMode, LudifexModes, MainMode, ModeChange, ModePreset, ModeTransition, apply_mode_preset,
+};
 
 use avian3d::prelude::Collider;
 use bevy::asset::RenderAssetUsages;
