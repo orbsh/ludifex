@@ -960,15 +960,17 @@ const DEFAULT_TIER_CLEARANCE: f32 = 0.30;
 /// Non-uniform BSP split ratios (asymmetric Mondrian-like rectangles).
 const BSP_RATIOS: [f32; 4] = [0.33, 0.40, 0.60, 0.67];
 /// Upper bound on sub-panels produced from one face / merged floor region.
-/// Tall vertical faces (doubled layer height) need about twice the cuts of
-/// the old 6-foot faces to stay under the panel size and aspect bounds.
+/// Safety cap only: with the doubled panel size bounds typical regions stay
+/// well under it, so it just limits pathological seeds.
 const BSP_MAX_PIECES: usize = 24;
 /// Smallest visible board side after gap inset; BSP never creates a region
-/// whose remaining board would be narrower than this.
-const MIN_VISIBLE_DIM: f32 = 0.22;
+/// whose remaining board would be narrower than this. Doubled together with
+/// `BSP_MAX_PANEL_DIM` (was 0.22 m) so canopy boards read twice as large.
+const MIN_VISIBLE_DIM: f32 = 0.44;
 /// No visible leaf board may stay larger than this in either direction;
 /// oversized regions keep splitting even after the random cut count is met.
-const BSP_MAX_PANEL_DIM: f32 = 1.05;
+/// Doubled from 1.05 m together with `MIN_VISIBLE_DIM`.
+const BSP_MAX_PANEL_DIM: f32 = 2.10;
 /// Ordinary trees may not keep long narrow strips; elongated regions are
 /// cut across their long axis until the visible aspect ratio drops below
 /// this bound.
@@ -2972,6 +2974,14 @@ mod tests {
         assert!(
             (leaf_gap() - 0.20).abs() < 1e-4,
             "leaf gap defaults to doubled 0.20 m"
+        );
+        assert!(
+            (MIN_VISIBLE_DIM - 0.44).abs() < 1e-4,
+            "min visible board side defaults to doubled 0.44 m"
+        );
+        assert!(
+            (BSP_MAX_PANEL_DIM - 2.10).abs() < 1e-4,
+            "max visible board side defaults to doubled 2.10 m"
         );
         assert!(
             (tier_clearance() - 0.30).abs() < 1e-4,

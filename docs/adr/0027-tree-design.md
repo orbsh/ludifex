@@ -30,11 +30,12 @@ and large random holes can drop a walker to a lower tier.
      broadleaf uses asymmetric BSP cuts instead of a regular grid — each cut
      picks one of {0.33, 0.40, 0.60, 0.67} (a repair cut may use 0.5), starts
      with 1–3 random cuts and keeps cutting while any board exceeds a bound;
-     at most 12 pieces per region, the cut axis is random and a repair cuts
-     along the long axis. 12–14% small pieces are randomly omitted, plank
-     thickness is 0.15 m, and vertical panels get a normal stagger of
-     −0.45..+0.45 m. Visible-board bounds (measured after gap inset): minimum
-     side 0.22 m, maximum side 1.05 m, target aspect ratio ≤ 1.60 — no huge
+     at most 24 pieces per region (a safety cap; typical regions stay under
+     10), the cut axis is random and a repair cuts along the long axis.
+     12–14% small pieces are randomly omitted, plank thickness is 0.15 m, and
+     vertical panels get a normal stagger of −0.45..+0.45 m. Visible-board
+     bounds (measured after gap inset): minimum side 0.44 m, maximum side
+     2.10 m, target aspect ratio ≤ 1.60 — no huge
      blocks and no long narrow strips such as 1:3; elongated pieces are
      randomly cut across the long axis and offset. The edge gap defaults to
      0.20 m (twice the old 0.10 m) via `DEFAULT_LEAF_GAP`, tunable through
@@ -51,9 +52,9 @@ and large random holes can drop a walker to a lower tier.
    mandatory and may not be omitted, including those hidden inside the canopy
    between stacked layers. Every layer cell gets discrete horizontal boards on
    its top face: asymmetric BSP cuts in detailed mode (adjacent cells may
-   merge with 20% probability before cutting, at most 12 pieces per region,
-   varied large/small boards under the same visible bounds: min side 0.22 m,
-   max side 1.05 m, aspect ratio ≤ 1.60, random omissions/gaps, at least one
+   merge with 20% probability before cutting, at most 24 pieces per region,
+   varied large/small boards under the same visible bounds: min side 0.44 m,
+   max side 2.10 m, aspect ratio ≤ 1.60, random omissions/gaps, at least one
    board per cell; no regular 2×2 or 3×3 grid). Conifer has an independent floor for
    every 2-foot sub-tier, 0.05 m thick (same as the stick diameter), with board
    edges strictly inside the stick ring (board half-extent = tier radius −
@@ -165,8 +166,10 @@ and large random holes can drop a walker to a lower tier.
   varied boards.
 - *Keeping oversized blocks or 1:3+ narrow strips:* huge boards block sight
   lines, and narrow strips look like fence bars; visible bounds (max side
-  1.05 m, target aspect ≤ 1.60, min side 0.22 m) plus repair cuts along the
-  long axis (prefer 0.5 when valid) constrain both; regression allows a worst
+  2.10 m, target aspect ≤ 1.60, min side 0.44 m) plus repair cuts along the
+  long axis (prefer 0.5 when valid) constrain both; the bounds are doubled
+  from the earlier 0.22/1.05 m so boards read twice as large under the
+  doubled layer height; regression allows a worst
   observed aspect ≤ 2.5.
 - *Rotating vertical boards in geometry:* vertical boards do not collide, but
   rotation would complicate AABB overlap rejection, single-face LOD and
@@ -188,7 +191,7 @@ and large random holes can drop a walker to a lower tier.
 ## Consequences
 
 - `crates/ludifex-app/src/canopy.rs`: `bsp_rects` implements constrained
-  asymmetric splitting (ratios, bounds, repair cuts, at most 12 pieces);
+  asymmetric splitting (ratios, bounds, repair cuts, at most 24 pieces);
   `merge_floor_cells` implements 20% cross-cell merging; `push_floor_panels`
   generates uneven discrete tier boards; `make_big_hole` implements the 32%
   clustered big-hole rule; `generate_broadleaf`, `generate_conifer` and
