@@ -31,6 +31,7 @@
 - [x] 滚轮输入切片：`RawInput::Wheel` -> `ActionCommand::Wheel` -> `PlayerInput.wheel_steps`；相机缩放（`apply_wheel_zoom`）留在 Update 呈现系统直接读 `MouseWheel`（ADR-0039、ADR-0032）。
 - [x] 试点迁移（格斗动作）：`CombatActionOperator` 以 keyed 流状态和 tick 定时器运行飞踢/旋踢状态机；`LudifexAction` 是流汇写入的 ECS 镜像；`drive_actions`/`read_mouse_wheel` 已删；场景切换经 `LudifexStream::reset` 清流状态（ADR-0032、ADR-0039）。
 - [ ] 汇与状态归属：sink 通过命令信封改世界；玩法状态归 keyed 流状态，ECS 只镜像做呈现/物理（ADR-0039）。
+- [ ] 流词汇表与汇桥：入站/命令/招式/状态变化词汇清单；单一 `StreamBridge` 把流出事件映射到 ECS 镜像、Bevy 消息与命令信封；键位表可重绑定、模式决定命令映射（ADR-0039 第 12 条）。
 - [ ] 法术与元素迁移：在动作试点之上迁移法术（ADR-0036、ADR-0038）（ADR-0039）。
 - [ ] 扩展注册：模块/内容包注册算子与流；跨进程逻辑扩展经命令信封/流帧桥接（ADR-0039）。
 - [ ] 性能与验证：批处理、静态算子图、类型化缓冲；事件轨迹基准测试与每 tick 开销测量（ADR-0039）。

@@ -35,6 +35,16 @@ Gameplay interactions grow combinatorially: mixed Embodied/Observer modes (ADR-0
     - A distinct aggregate computation (different source, filter or aggregate function) is its own named operator shared by all its consumers. When several actions are eligible in the same tick, conflicting actions resolve by deterministic precedence.
 
 
+12. **Vocabulary is explicit on both sides; ECS is a sink of typed outbound events, not a peer authority.**
+    - The stream owns one fixed vocabulary: inbound sources, mode-aware binding commands, gameplay moves, and domain state changes. Every event is `(tick, key, payload)` defined as enums/records in one vocabulary module, never strings or `Any`.
+      - **In (sources):** raw device events (`KeyDown`, `KeyUp`, `MouseMotion`, `Wheel`, pointer button/move) and scene observations (grounded/airborne, contact, area enter/leave, teleport arrival, damage/hazards, build completion — added as fixed-tick source systems).
+      - **Commands (binding):** what a physical input resolves to under the current mode and keymap. The keymap is rebindable data; the mode picks the mapping, so the same key can resolve to different commands or to none (`WASD` = `MoveIntent` in Embodied, while movement in Observer is ordered by pointer click; `WASD` in the unlocked Command state is camera pan, not a gameplay command). Examples: `MoveIntent{axis}`, `MoveTo{point}`, `Select{target, additive}`, `Look{delta}`, `Jump`, `Crouch`, `Dash`, `Attack`, `Steer{steps}`, later `Cast{spell, aim}`.
+      - **Moves:** stateful operators combine commands with keyed protagonist state and emit move events: `MoveStarted{key, move, params}`, `MoveEnded{key, move, reason}` (e.g. flying kick into spin kick). Moves are ordinary keyed events so hit detection, cooldowns and shared preconditions observe the same vocabulary.
+      - **State changes:** gameplay stats live in keyed stream state; operators emit semantic deltas such as `StatChanged{key, stat, delta, value}` (e.g. rage +10). Move events and stat deltas are the abstract semantic layer ECS/UI observe: ECS computes neither moves nor stats.
+    - **Outbound sink bridge:** one dedicated bridge component/system (`StreamBridge`) owns the event→ECS mapping: input projection → `PlayerInput` frame latch; action mirror → `LudifexAction`; domain events → ECS mirror component/resource plus Bevy messages for UI/animation/VFX/audio; world mutations → command envelopes through the kernel Apply stage. UI and gameplay ECS systems read only mirrors and typed messages from the bridge, never internal operator events.
+    - **One owner:** gameplay state lives in stream keyed/operator state; ECS mirrors are written only by the bridge. ECS may feed facts back to the stream only as source events (or the per-tick env snapshot for presentation-side facts such as camera rig/capture), never as gameplay truth.
+    - **Current status:** raw device source plus the input projection and action mirror sinks are landed; pointer click/selection, locomotion timers, move events and stat vocabulary still live in ECS and migrate next.
+
 ## Why not
 
 - *Keep hand-written state machines and timers everywhere*: the interactions (modes x spells x elements x combat) make duplicated ad-hoc code unmaintainable and hard to change; windows and aggregation should be expressed once.
