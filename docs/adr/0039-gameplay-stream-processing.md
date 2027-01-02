@@ -23,6 +23,17 @@ Gameplay interactions grow combinatorially: mixed Embodied/Observer modes (ADR-0
    - Keys are stable gameplay ids (character id / world / area), not Bevy `Entity`; keyed state survives entity respawn and chunk unload, and the ECS entity carries a mirror key component.
    - Gameplay state has one owner (stream keyed state or an operator's state machine); ECS mirror components are read-only projections written only by bridge systems; ECS systems never write gameplay fields directly.
    - Tick order per fixed tick: sources gather -> stream tick -> command bus Apply -> projection/presentation sinks. Events emitted during tick T may flow to downstream operators in the same tick in topological order; feedback goes to tick T+1 (no unbounded same-tick cascade). Gameplay systems migrate from `Update` to the fixed tick; camera smoothing, animation, rendering and UI stay in `Update` reading mirrors with interpolation.
+10. **Tick is the only batch boundary; intra-tick batching, grouping and pruning are allowed.**
+    - Stream ticks coincide with ECS fixed ticks; each tick hands the runtime one batch (raw input queue + ECS observations + due timers + feedback). Operators run once per batch, not once per event.
+    - Inside a tick the runtime may sort/partition events by stream type and key, fetch keyed state once per key group, coalesce only idempotent updates (last-writer-wins projection fields, repeated modifier updates), and never coalesce edge/trigger events (a press and release in the same tick still produce their edges).
+    - Operators declare which input streams they consume, so the runtime can skip operators with no input events and no due timers this tick (dirty propagation) and prune closed/expired window entries.
+    - Optimizations must preserve observable semantics: same events, same relative order class, same outputs; the tick batch is the unit of determinism.
+
+11. **Shared preconditions are derived state, not per-action windows.**
+    - A precondition such as "a dash just happened" is one derived value owned by a single operator: e.g. a `DashWindow` keyed state storing the dash tick or expiry timer, updated once from `DashStarted` events. Slide, ram and long jump consume the same derived state and apply their own guards/thresholds as read parameters; they do not each declare a sliding window over the same event stream.
+    - A sliding/tumbling/count window is used only when an aggregate over multiple events is needed; a simple "within N ticks" precondition is a keyed last-seen tick or expiry timer, which is cheaper and avoids duplicate state.
+    - A distinct aggregate computation (different source, filter or aggregate function) is its own named operator shared by all its consumers. When several actions are eligible in the same tick, conflicting actions resolve by deterministic precedence.
+
 
 ## Why not
 
