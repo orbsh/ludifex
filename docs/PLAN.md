@@ -24,12 +24,14 @@ How the player sees and moves through the world: the two play modes, their camer
 
 ## 2. Event streams (high priority)
 
-Gameplay event-stream platform: input, character events and environment events flow as tick-stamped keyed events through operators, windows and timers; world mutation stays on the command bus (ADR-0039). Code: new stream runtime module (TBD) driven by the `ludifex-bevy` fixed-tick chain.
+Gameplay event-stream platform: input, character events and environment events flow as tick-stamped keyed events through operators, windows and timers; world mutation stays on the command bus (ADR-0039). Code: `ludifex-bevy/src/{stream,action}.rs`, driven by the `ludifex-bevy` fixed-tick chain.
 
 - [x] Core runtime (first slice): typed keyed events, per-tick inbox, keyed state, tumbling/sliding/count windows, timers, operator pipeline, same-tick downstream flow and next-tick feedback (`ludifex-bevy/src/stream.rs`) (ADR-0039).
 - [x] Input source normalization (first slice): raw key/mouse events -> mode-aware semantic action events -> `PlayerInput` projection, replacing `read_keyboard_mouse`; mode rename applied (`MainMode::{Embodied, Observer}`, `ControlMode::{Embodied, Command}`, `AuxMode::Aim`) (ADR-0039, ADR-0038).
+- [x] Wheel input slice: `RawInput::Wheel` -> `ActionCommand::Wheel` -> `PlayerInput.wheel_steps`; camera zoom (`apply_wheel_zoom`) stays an Update presentation system reading `MouseWheel` directly (ADR-0039, ADR-0032).
+- [x] Pilot migration (combat actions): `CombatActionOperator` runs the flying-kick/spin-kick state machine as keyed stream state with tick timers; `LudifexAction` is the ECS mirror written by the stream sink; `drive_actions`/`read_mouse_wheel` removed; scene switches reset stream state via `LudifexStream::reset` (ADR-0032, ADR-0039).
 - [ ] Sinks and state ownership: sinks mutate the world via command envelopes; gameplay state lives in keyed stream state and ECS mirrors it for presentation/physics (ADR-0039).
-- [ ] Pilot migration: fighting/action system (ADR-0032) as the first vertical slice of operators/windows, then spells and elements (ADR-0036, ADR-0038) (ADR-0039).
+- [ ] Spells and elements migration (ADR-0036, ADR-0038) on top of the action pilot (ADR-0039).
 - [ ] Extension registration: modules/content packs register operators and streams; cross-process logic extensions bridge via command envelopes/stream frames (ADR-0039).
 - [ ] Performance and verification: batching, static operator graph, typed buffers; golden event-trace tests and per-tick cost measurements (ADR-0039).
 

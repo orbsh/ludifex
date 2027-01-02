@@ -1,6 +1,6 @@
 # 0039 — Gameplay stream processing: keyed events, operators and tick windows
 
-Status: Accepted 2027-01-02 (design ruling; first slice landed: runtime core + input normalization)
+Status: Accepted 2027-01-02 (design ruling; landed: runtime core, input normalization, wheel input and combat-action pilot)
 
 ## Context
 

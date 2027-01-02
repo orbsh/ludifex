@@ -1261,11 +1261,10 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
                 (
                     apply_mode_preset,
                     stream::collect_raw_input_events,
-                    read_mouse_wheel,
+                    apply_wheel_zoom,
                     drive_topdown_camera,
                     select_sculpt_mode,
                     drive_player,
-                    action::drive_actions,
                     apply_voxel_picking,
                     apply_sculpt_picking,
                     generate_terrain_around_view,
@@ -1612,12 +1611,12 @@ fn generate_terrain_around_view(
     generator.ensure_around(&mut world.0, origin_chunk, streaming.load_radius_chunks);
 }
 
-/// Reads wheel input into the leg action (and top-down camera height).
-fn read_mouse_wheel(
+/// Applies wheel zoom to the camera; the wheel as action input (leg actions)
+/// is normalised by the fixed-tick stream (`PlayerInput.wheel_steps`).
+fn apply_wheel_zoom(
     mut wheel: MessageReader<MouseWheel>,
     capture: Option<Res<LudifexInputCapture>>,
     action: Option<Res<LudifexAction>>,
-    mut input: ResMut<PlayerInput>,
     mut camera: ResMut<LudifexCamera>,
 ) {
     let mut scroll = 0.0f32;
@@ -1627,11 +1626,6 @@ fn read_mouse_wheel(
             MouseScrollUnit::Pixel => event.y / 60.0,
         };
     }
-    input.wheel_steps = if capture.as_ref().is_some_and(|capture| capture.0) {
-        0.0
-    } else {
-        scroll
-    };
     if capture.is_some_and(|capture| capture.0) {
         return;
     }

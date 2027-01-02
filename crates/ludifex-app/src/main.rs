@@ -42,6 +42,7 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::Msaa;
 use bevy::window::WindowPlugin;
 use build_kind::{CurvePointInput, StagedBuildingInputs};
+use ludifex_bevy::stream::LudifexStream;
 use ludifex_bevy::{
     ActionState, CameraRig, CanopyPlatform, CharacterInfo, ChunkVisibility, CollisionBox,
     CollisionCylinder, CollisionRing, LudifexAction, LudifexCharacters, LudifexConsole,
@@ -3757,6 +3758,7 @@ struct SubspaceResources<'w, 's> {
     buildings: Res<'w, BuildingRegistry>,
     markers: Res<'w, MarkerRegistry>,
     build_state: Res<'w, build::BuildState>,
+    stream: ResMut<'w, LudifexStream>,
     _marker: std::marker::PhantomData<&'s ()>,
 }
 
@@ -3786,6 +3788,7 @@ fn drive_subspace(
         buildings,
         markers,
         build_state,
+        mut stream,
         _marker: _,
     } = ctx;
     if let Some(enter) = state.request.take() {
@@ -3888,6 +3891,7 @@ fn drive_subspace(
                     anchor.0 = ARENA_CENTER;
                     *locomotion = PlayerLocomotion::default();
                     *action = LudifexAction::default();
+                    stream.reset();
                     console.selected_characters = vec![0];
                 }
                 2 | 3 => {}
@@ -3951,6 +3955,7 @@ fn drive_subspace(
                         anchor.0 = backup.anchor;
                         *locomotion = backup.locomotion.clone();
                         *action = backup.action.clone();
+                        stream.reset();
                         console.selected_characters = backup.selected_characters.clone();
                     }
                 }

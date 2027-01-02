@@ -1,13 +1,13 @@
-//! Action system: state-derived combat actions layered on top of locomotion.
+//! Combat action types and clash rules (ADR-0032, ADR-0039).
 //!
-//! Locomotion (`MoveAction`) supplies the current movement state; action
-//! inputs (attack edge and the first-class mouse wheel) supply the columns.
-//! Actions do not rewrite movement, they only decide the active combat state
-//! and its angular direction.
+//! The state machine itself lives in the stream operator
+//! (`stream::CombatActionOperator`); `LudifexAction` is the read-only ECS
+//! mirror written by the stream sink. Locomotion supplies the movement state
+//! and action inputs (attack edge, mouse wheel) supply the columns; actions do
+//! not rewrite movement, they only decide the active combat state and its
+//! angular direction.
 
 use bevy::prelude::*;
-
-use crate::{MoveAction, PlayerInput, PlayerLocomotion};
 
 /// Duration of a flying kick before it ends into the idle action state.
 pub const FLYING_KICK_TIME: f32 = 0.55;
@@ -30,7 +30,8 @@ pub enum ActionState {
     SpinKick,
 }
 
-/// Persistent action state for the player.
+/// ECS mirror of the player's combat action state (owned by the stream
+/// operator; only the stream sink writes it).
 #[derive(Resource, Debug, Clone, PartialEq, Default)]
 pub struct LudifexAction {
     pub state: ActionState,
@@ -47,64 +48,6 @@ impl LudifexAction {
     /// the action instead of zooming the camera).
     pub fn owns_wheel(&self) -> bool {
         self.state != ActionState::Idle
-    }
-
-    /// Whether the action can currently enter a spin kick from a flying kick.
-    pub fn can_enter_spin_kick(&self) -> bool {
-        self.state == ActionState::FlyingKick && self.remaining > SPIN_KICK_ENTRY_MIN_REMAINING
-    }
-
-    fn reset(&mut self) {
-        self.state = ActionState::Idle;
-        self.remaining = 0.0;
-        self.spin_direction = 0;
-        self.spin_angle = 0.0;
-    }
-
-    /// Advance the action state machine one frame from locomotion and input.
-    pub fn step(&mut self, input: &PlayerInput, locomotion: &PlayerLocomotion, dt: f32) {
-        let dt = dt.max(0.0);
-        if locomotion.grounded {
-            if self.state != ActionState::Idle {
-                self.reset();
-            }
-            return;
-        }
-        match self.state {
-            ActionState::Idle => {
-                if input.attack_pressed && locomotion.action == MoveAction::Air {
-                    self.state = ActionState::FlyingKick;
-                    self.remaining = FLYING_KICK_TIME;
-                    self.spin_direction = 0;
-                    self.spin_angle = 0.0;
-                }
-            }
-            ActionState::FlyingKick => {
-                if input.wheel_steps != 0.0 && self.can_enter_spin_kick() {
-                    self.state = ActionState::SpinKick;
-                    self.remaining = SPIN_KICK_TIME;
-                    self.spin_direction = if input.wheel_steps > 0.0 { 1 } else { -1 };
-                    self.spin_angle = 0.0;
-                } else {
-                    self.remaining -= dt;
-                    if self.remaining <= 0.0 {
-                        self.reset();
-                    }
-                }
-            }
-            ActionState::SpinKick => {
-                if input.wheel_steps != 0.0 {
-                    self.spin_direction = if input.wheel_steps > 0.0 { 1 } else { -1 };
-                }
-                self.spin_angle = (self.spin_angle
-                    + f32::from(self.spin_direction) * SPIN_KICK_SPEED * dt)
-                    .rem_euclid(std::f32::consts::TAU);
-                self.remaining -= dt;
-                if self.remaining <= 0.0 {
-                    self.reset();
-                }
-            }
-        }
     }
 }
 
@@ -166,67 +109,9 @@ pub fn resolve_leg_clash(a: LegContact, b: LegContact) -> ClashOutcome {
     ClashOutcome::Miss
 }
 
-/// Advances the player action state once per frame from the locomotion state
-/// and input edges.
-pub fn drive_actions(
-    time: Option<Res<Time>>,
-    input: Res<PlayerInput>,
-    locomotion: Res<PlayerLocomotion>,
-    mut action: ResMut<LudifexAction>,
-) {
-    let dt = time
-        .map_or(input.delta_seconds, |time| time.delta_secs())
-        .max(0.0);
-    action.step(&input, &locomotion, dt);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn airborne_locomotion() -> PlayerLocomotion {
-        PlayerLocomotion {
-            action: MoveAction::Air,
-            grounded: false,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn flying_kick_requires_air_and_wheel_enters_spin_kick_only_during_flying_kick() {
-        let mut action = LudifexAction::default();
-        let mut input = PlayerInput::default();
-        let mut locomotion = PlayerLocomotion::default();
-        input.attack_pressed = true;
-        action.step(&input, &locomotion, 0.016);
-        assert_eq!(
-            action.state,
-            ActionState::Idle,
-            "grounded attack cannot kick"
-        );
-
-        locomotion = airborne_locomotion();
-        action.step(&input, &locomotion, 0.016);
-        assert_eq!(action.state, ActionState::FlyingKick);
-
-        input.attack_pressed = false;
-        input.wheel_steps = 1.0;
-        action.step(&input, &locomotion, 0.016);
-        assert_eq!(action.state, ActionState::SpinKick);
-        assert_eq!(action.spin_direction, 1);
-
-        // A wheel input outside flying/spin kick does not start anything.
-        let mut idle = LudifexAction::default();
-        idle.step(&input, &locomotion, 0.016);
-        assert_eq!(idle.state, ActionState::Idle);
-
-        // Spin kick expires back to idle.
-        input.wheel_steps = 0.0;
-        for _ in 0..40 {
-            action.step(&input, &locomotion, 0.05);
-        }
-        assert_eq!(action.state, ActionState::Idle);
-    }
 
     #[test]
     fn leg_clash_resolves_direction_first_then_effective_part_hit() {

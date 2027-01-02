@@ -24,12 +24,14 @@
 
 ## 2. 事件流 / 流处理平台（高优先级）
 
-玩法事件流平台：输入、角色事件与环境事件作为带 tick 的 keyed 事件流过算子、窗口与定时器；世界变更仍走命令总线（ADR-0039）。代码：新的流运行时模块（待定），由 `ludifex-bevy` 固定 tick 链驱动。
+玩法事件流平台：输入、角色事件与环境事件作为带 tick 的 keyed 事件流过算子、窗口与定时器；世界变更仍走命令总线（ADR-0039）。代码：`ludifex-bevy/src/{stream,action}.rs`，由 `ludifex-bevy` 固定 tick 链驱动。
 
 - [x] 核心运行时（第一切片）：类型化 keyed 事件、每 tick inbox、keyed state、滚动/滑动/计数窗口、定时器、算子管线、同 tick 下游流转与下一 tick 反馈（`ludifex-bevy/src/stream.rs`）（ADR-0039）。
 - [x] 输入源归一化（第一切片）：原始键鼠事件 -> 模式感知的语义动作事件 -> `PlayerInput` 投影，替换 `read_keyboard_mouse`；模式标识符改名（`MainMode::{Embodied, Observer}`、`ControlMode::{Embodied, Command}`、`AuxMode::Aim`）（ADR-0039、ADR-0038）。
+- [x] 滚轮输入切片：`RawInput::Wheel` -> `ActionCommand::Wheel` -> `PlayerInput.wheel_steps`；相机缩放（`apply_wheel_zoom`）留在 Update 呈现系统直接读 `MouseWheel`（ADR-0039、ADR-0032）。
+- [x] 试点迁移（格斗动作）：`CombatActionOperator` 以 keyed 流状态和 tick 定时器运行飞踢/旋踢状态机；`LudifexAction` 是流汇写入的 ECS 镜像；`drive_actions`/`read_mouse_wheel` 已删；场景切换经 `LudifexStream::reset` 清流状态（ADR-0032、ADR-0039）。
 - [ ] 汇与状态归属：sink 通过命令信封改世界；玩法状态归 keyed 流状态，ECS 只镜像做呈现/物理（ADR-0039）。
-- [ ] 试点迁移：格斗/动作系统（ADR-0032）作为算子/窗口的第一个垂直切片，之后是法术与元素（ADR-0036、ADR-0038）（ADR-0039）。
+- [ ] 法术与元素迁移：在动作试点之上迁移法术（ADR-0036、ADR-0038）（ADR-0039）。
 - [ ] 扩展注册：模块/内容包注册算子与流；跨进程逻辑扩展经命令信封/流帧桥接（ADR-0039）。
 - [ ] 性能与验证：批处理、静态算子图、类型化缓冲；事件轨迹基准测试与每 tick 开销测量（ADR-0039）。
 

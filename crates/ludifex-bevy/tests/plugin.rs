@@ -7,7 +7,7 @@ use bevy::mesh::{Mesh as BevyMesh, Mesh3d, PrimitiveTopology};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use ludifex_bevy::{
-    CameraMode, CameraRig, CanopyBoard, CanopyPlatform, ChunkLodTier, ChunkStreaming,
+    ActionState, CameraMode, CameraRig, CanopyBoard, CanopyPlatform, ChunkLodTier, ChunkStreaming,
     ChunkVisibility, CollisionBox, CollisionCylinder, CollisionRing, CollisionSegment, ControlMode,
     LudifexCamera, LudifexChunk, LudifexEdit, LudifexNode, LudifexObstacles, LudifexPlayer,
     LudifexPlugin, LudifexPreview, LudifexSnapshot, LudifexTool, LudifexWorld, MoveAction,
@@ -1563,6 +1563,37 @@ fn captured_input_zeroes_player_movement() {
     app.update();
     let transform = app.world().get::<Transform>(player).unwrap();
     assert!(transform.translation.length() < 1e-6);
+}
+
+#[test]
+fn stream_bridge_mirrors_airborne_attack_into_action_state() {
+    let mut app = App::new();
+    app.add_plugins(LudifexPlugin::new(TestBackend));
+    app.insert_resource(ButtonInput::<KeyCode>::default());
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyF);
+    {
+        let mut locomotion = app.world_mut().resource_mut::<PlayerLocomotion>();
+        locomotion.grounded = false;
+        locomotion.action = MoveAction::Air;
+    }
+    app.update();
+    app.world_mut().run_schedule(FixedUpdate);
+    assert_eq!(
+        app.world().resource::<ludifex_bevy::LudifexAction>().state,
+        ActionState::FlyingKick
+    );
+    {
+        let mut locomotion = app.world_mut().resource_mut::<PlayerLocomotion>();
+        locomotion.grounded = true;
+        locomotion.action = MoveAction::Walk;
+    }
+    app.world_mut().run_schedule(FixedUpdate);
+    assert_eq!(
+        app.world().resource::<ludifex_bevy::LudifexAction>().state,
+        ActionState::Idle
+    );
 }
 
 #[test]

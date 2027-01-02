@@ -4,20 +4,26 @@
 //! through operators (with keyed state, timers and windows); sinks project
 //! results back into ECS resources/components or emit commands.
 //!
-//! First slice: raw device input is an event source; `InputNormalizationOperator`
-//! maps keys/mouse through the active mode into semantic action events, and
-//! `InputProjectionOperator` projects them into `PlayerInput` for the ECS
-//! locomotion/action systems.
+//! Slices: raw device input (keys, mouse, wheel) is an event source;
+//! `InputNormalizationOperator` maps it through the active mode into semantic
+//! action events, `InputProjectionOperator` projects them into `PlayerInput`,
+//! and `CombatActionOperator` runs the combat action state machine (keyed
+//! state, tick timers) with `LudifexAction` as its ECS mirror.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use bevy::input::ButtonInput;
-use bevy::input::mouse::{MouseButton, MouseMotion};
+use bevy::input::mouse::{MouseButton, MouseMotion, MouseWheel};
 use bevy::prelude::*;
 use ludifex_ext::Tick;
 
+use crate::action::{
+    ActionState, FLYING_KICK_TIME, LudifexAction, SPIN_KICK_ENTRY_MIN_REMAINING, SPIN_KICK_SPEED,
+    SPIN_KICK_TIME,
+};
 use crate::{
-    CameraRig, ControlMode, LudifexCamera, LudifexInputCapture, LudifexInputMap, PlayerInput,
+    CameraRig, ControlMode, LudifexCamera, LudifexInputCapture, LudifexInputMap, MoveAction,
+    PlayerInput, PlayerLocomotion,
 };
 
 /// Stable gameplay key (never a Bevy `Entity`).
@@ -33,6 +39,7 @@ pub enum RawInput {
     KeyDown(KeyCode),
     KeyUp(KeyCode),
     MouseMotion { dx: f32, dy: f32 },
+    Wheel { steps: f32 },
 }
 
 /// Semantic action command produced by input normalization.
@@ -46,6 +53,7 @@ pub enum ActionCommand {
     LeftPressed,
     RightPressed,
     Attack,
+    Wheel { steps: f32 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,11 +82,13 @@ pub struct InputProjection {
     pub left_pressed: bool,
     pub right_pressed: bool,
     pub attack_pressed: bool,
+    pub wheel_steps: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StreamOutput {
     Input(InputProjection),
+    Action(LudifexAction),
 }
 
 /// Per-tick context the ECS bridge hands to the runtime (mode, camera rig,
@@ -97,6 +107,9 @@ pub struct StreamEnv {
     pub up: KeyCode,
     pub attack: KeyCode,
     pub sensitivity: f32,
+    /// Locomotion snapshot for the action state machine.
+    pub grounded: bool,
+    pub airborne: bool,
 }
 
 impl Default for StreamEnv {
@@ -114,6 +127,8 @@ impl Default for StreamEnv {
             up: KeyCode::Space,
             attack: KeyCode::KeyF,
             sensitivity: 0.002,
+            grounded: true,
+            airborne: false,
         }
     }
 }
@@ -290,6 +305,8 @@ pub struct OperatorContext<'a> {
 
 pub trait Operator: Send + Sync {
     fn run(&mut self, ctx: &mut OperatorContext<'_>);
+    /// Clear keyed state/windows on a scene or game reset.
+    fn reset(&mut self) {}
 }
 
 /// Deterministic tick-based stream runtime: operators run in registration
@@ -310,6 +327,15 @@ impl StreamRuntime {
     pub fn with_operator(mut self, operator: Box<dyn Operator>) -> Self {
         self.operators.push(operator);
         self
+    }
+
+    /// Reset all operator state, pending feedback and timers (scene change).
+    pub fn reset(&mut self) {
+        for operator in &mut self.operators {
+            operator.reset();
+        }
+        self.feedback.clear();
+        self.timers = TimerQueue::default();
     }
 
     pub fn tick(&mut self, tick: u64, env: &StreamEnv, raw: Vec<RawInput>) -> Vec<StreamOutput> {
@@ -362,6 +388,10 @@ pub struct InputNormalizationOperator {
 }
 
 impl Operator for InputNormalizationOperator {
+    fn reset(&mut self) {
+        self.held.clear();
+    }
+
     fn run(&mut self, ctx: &mut OperatorContext<'_>) {
         let env = ctx.env;
         let rotate = match env.rig {
@@ -376,6 +406,7 @@ impl Operator for InputNormalizationOperator {
         let mut right_pressed = false;
         let mut attack_pressed = false;
         let mut look = [0.0f32; 2];
+        let mut wheel = 0.0f32;
         for event in ctx.events {
             match &event.payload {
                 StreamPayload::Raw(RawInput::KeyDown(code)) => {
@@ -411,6 +442,9 @@ impl Operator for InputNormalizationOperator {
                         let pitch = dy * env.sensitivity;
                         look[1] += if env.invert_y { pitch } else { -pitch };
                     }
+                }
+                StreamPayload::Raw(RawInput::Wheel { steps }) => {
+                    wheel += *steps;
                 }
                 StreamPayload::Action(_) => {}
             }
@@ -473,6 +507,8 @@ impl Operator for InputNormalizationOperator {
             pressed: crouch_pressed,
             held: crouch_held,
         }));
+        ctx.same_tick
+            .push(action(ActionCommand::Wheel { steps: wheel }));
         if forward_pressed {
             ctx.same_tick.push(action(ActionCommand::ForwardPressed));
         }
@@ -514,9 +550,99 @@ impl Operator for InputProjectionOperator {
                 ActionCommand::LeftPressed => projection.left_pressed = true,
                 ActionCommand::RightPressed => projection.right_pressed = true,
                 ActionCommand::Attack => projection.attack_pressed = true,
+                ActionCommand::Wheel { steps } => projection.wheel_steps += *steps,
             }
         }
         ctx.outputs.push(StreamOutput::Input(projection));
+    }
+}
+
+/// Fixed tick rate of the stream / ECS fixed tick (Bevy default).
+pub const FIXED_TICK_HZ: f32 = 64.0;
+
+fn duration_ticks(seconds: f32) -> u32 {
+    (seconds * FIXED_TICK_HZ).ceil().max(1.0) as u32
+}
+
+#[derive(Debug, Default)]
+struct ActionMachine {
+    state: ActionState,
+    remaining_ticks: u32,
+    spin_direction: i8,
+    spin_angle: f32,
+}
+
+/// Combat action state machine as a keyed stream operator (ADR-0032/0039).
+/// Airborne attack edge enters `FlyingKick`; wheel inside the remaining-time
+/// window enters `SpinKick` and steers its direction; timers count ticks.
+#[derive(Default)]
+pub struct CombatActionOperator {
+    machines: KeyedState<ActionMachine>,
+}
+
+impl Operator for CombatActionOperator {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn run(&mut self, ctx: &mut OperatorContext<'_>) {
+        let key = StreamKey::World;
+        let mut attack = false;
+        let mut wheel = 0.0f32;
+        for event in ctx.events {
+            match &event.payload {
+                StreamPayload::Action(ActionCommand::Attack) => attack = true,
+                StreamPayload::Action(ActionCommand::Wheel { steps }) => wheel += *steps,
+                _ => {}
+            }
+        }
+        let machine = self.machines.get_mut(key);
+        if ctx.env.grounded {
+            *machine = ActionMachine::default();
+        } else {
+            match machine.state {
+                ActionState::Idle => {
+                    if attack && ctx.env.airborne {
+                        machine.state = ActionState::FlyingKick;
+                        machine.remaining_ticks = duration_ticks(FLYING_KICK_TIME);
+                        machine.spin_direction = 0;
+                        machine.spin_angle = 0.0;
+                    }
+                }
+                ActionState::FlyingKick => {
+                    let entry_min_ticks = SPIN_KICK_ENTRY_MIN_REMAINING * FIXED_TICK_HZ;
+                    if wheel != 0.0 && machine.remaining_ticks as f32 > entry_min_ticks {
+                        machine.state = ActionState::SpinKick;
+                        machine.remaining_ticks = duration_ticks(SPIN_KICK_TIME);
+                        machine.spin_direction = if wheel > 0.0 { 1 } else { -1 };
+                        machine.spin_angle = 0.0;
+                    } else {
+                        machine.remaining_ticks = machine.remaining_ticks.saturating_sub(1);
+                        if machine.remaining_ticks == 0 {
+                            *machine = ActionMachine::default();
+                        }
+                    }
+                }
+                ActionState::SpinKick => {
+                    if wheel != 0.0 {
+                        machine.spin_direction = if wheel > 0.0 { 1 } else { -1 };
+                    }
+                    machine.spin_angle = (machine.spin_angle
+                        + f32::from(machine.spin_direction) * SPIN_KICK_SPEED / FIXED_TICK_HZ)
+                        .rem_euclid(std::f32::consts::TAU);
+                    machine.remaining_ticks = machine.remaining_ticks.saturating_sub(1);
+                    if machine.remaining_ticks == 0 {
+                        *machine = ActionMachine::default();
+                    }
+                }
+            }
+        }
+        ctx.outputs.push(StreamOutput::Action(LudifexAction {
+            state: machine.state,
+            remaining: machine.remaining_ticks as f32 / FIXED_TICK_HZ,
+            spin_direction: machine.spin_direction,
+            spin_angle: machine.spin_angle,
+        }));
     }
 }
 
@@ -536,8 +662,16 @@ impl Default for LudifexStream {
         Self {
             runtime: StreamRuntime::new()
                 .with_operator(Box::new(InputNormalizationOperator::default()))
-                .with_operator(Box::new(InputProjectionOperator)),
+                .with_operator(Box::new(InputProjectionOperator))
+                .with_operator(Box::new(CombatActionOperator::default())),
         }
+    }
+}
+
+impl LudifexStream {
+    /// Clear all operator state (scene switch / respawn).
+    pub fn reset(&mut self) {
+        self.runtime.reset();
     }
 }
 
@@ -545,6 +679,7 @@ impl Default for LudifexStream {
 pub fn collect_raw_input_events(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     mut motion: MessageReader<MouseMotion>,
+    mut wheel: MessageReader<MouseWheel>,
     mut queue: ResMut<RawInputQueue>,
 ) {
     if let Some(keys) = keys {
@@ -564,6 +699,16 @@ pub fn collect_raw_input_events(
     if dx != 0.0 || dy != 0.0 {
         queue.0.push_back(RawInput::MouseMotion { dx, dy });
     }
+    let mut steps = 0.0f32;
+    for event in wheel.read() {
+        steps += match event.unit {
+            bevy::input::mouse::MouseScrollUnit::Line => event.y,
+            bevy::input::mouse::MouseScrollUnit::Pixel => event.y / 60.0,
+        };
+    }
+    if steps != 0.0 {
+        queue.0.push_back(RawInput::Wheel { steps });
+    }
 }
 
 /// Bridge system (FixedUpdate, between Emit and Apply): run one stream tick
@@ -576,9 +721,11 @@ pub fn stream_tick(
     camera: Option<Res<LudifexCamera>>,
     map: Option<Res<LudifexInputMap>>,
     capture: Option<Res<LudifexInputCapture>>,
+    locomotion: Option<Res<PlayerLocomotion>>,
     mut queue: ResMut<RawInputQueue>,
     mut stream: ResMut<LudifexStream>,
     mut input: ResMut<PlayerInput>,
+    mut action: Option<ResMut<LudifexAction>>,
 ) {
     // Headless tests drive `PlayerInput` directly; only the real input stack
     // (InputPlugin) feeds the stream.
@@ -606,6 +753,12 @@ pub fn stream_tick(
         up: map.up,
         attack: map.attack,
         sensitivity: map.sensitivity,
+        grounded: locomotion
+            .as_deref()
+            .is_none_or(|locomotion| locomotion.grounded),
+        airborne: locomotion
+            .as_deref()
+            .is_some_and(|locomotion| locomotion.action == MoveAction::Air),
     };
     let raw: Vec<RawInput> = queue.0.drain(..).collect();
     let tick_id = tick.map_or(0, |tick| tick.next().0);
@@ -623,6 +776,12 @@ pub fn stream_tick(
                 input.left_pressed = projection.left_pressed;
                 input.right_pressed = projection.right_pressed;
                 input.attack_pressed = projection.attack_pressed;
+                input.wheel_steps = projection.wheel_steps;
+            }
+            StreamOutput::Action(mirror) => {
+                if let Some(action) = action.as_mut() {
+                    **action = mirror;
+                }
             }
         }
     }
@@ -758,6 +917,137 @@ mod tests {
         assert_eq!(closed.len(), 1);
         assert_eq!(closed[0].0, 2);
         assert_eq!(closed[0].1.len(), 1);
+    }
+
+    fn action_mirror(outputs: &[StreamOutput]) -> LudifexAction {
+        outputs
+            .iter()
+            .find_map(|output| match output {
+                StreamOutput::Action(action) => Some(action.clone()),
+                StreamOutput::Input(_) => None,
+            })
+            .expect("no action mirror output")
+    }
+
+    #[test]
+    fn wheel_flows_into_projection_and_zeroes_on_capture() {
+        let mut runtime = LudifexStream::default().runtime;
+        let env = StreamEnv::default();
+        let out = runtime.tick(
+            1,
+            &env,
+            vec![
+                RawInput::Wheel { steps: 2.0 },
+                RawInput::Wheel { steps: 0.5 },
+            ],
+        );
+        assert_eq!(input_projection(&out).wheel_steps, 2.5);
+
+        let mut captured = env.clone();
+        captured.capture = true;
+        let out = runtime.tick(2, &captured, vec![RawInput::Wheel { steps: 2.0 }]);
+        assert_eq!(input_projection(&out).wheel_steps, 0.0);
+    }
+
+    #[test]
+    fn combat_action_operator_runs_flying_and_spin_kicks_on_ticks() {
+        let airborne = StreamEnv {
+            grounded: false,
+            airborne: true,
+            ..Default::default()
+        };
+        let grounded = StreamEnv::default();
+        let mut runtime = LudifexStream::default().runtime;
+        // Grounded attack does not start a kick.
+        let out = runtime.tick(1, &grounded, vec![RawInput::KeyDown(KeyCode::KeyF)]);
+        assert_eq!(action_mirror(&out).state, ActionState::Idle);
+
+        let mut runtime = LudifexStream::default().runtime;
+        let out = runtime.tick(1, &airborne, vec![RawInput::KeyDown(KeyCode::KeyF)]);
+        let mirror = action_mirror(&out);
+        assert_eq!(mirror.state, ActionState::FlyingKick);
+        assert!(mirror.remaining > 0.5);
+
+        // Wheel during the flying-kick window enters the spin kick.
+        let out = runtime.tick(2, &airborne, vec![RawInput::Wheel { steps: 1.0 }]);
+        let mirror = action_mirror(&out);
+        assert_eq!(mirror.state, ActionState::SpinKick);
+        assert_eq!(mirror.spin_direction, 1);
+        assert_eq!(mirror.spin_angle, 0.0, "entry tick does not rotate yet");
+
+        // The next tick rotates; a reversed wheel steers the spin the other way.
+        let out = runtime.tick(3, &airborne, vec![RawInput::Wheel { steps: -1.0 }]);
+        let mirror = action_mirror(&out);
+        assert_eq!(mirror.state, ActionState::SpinKick);
+        assert_eq!(mirror.spin_direction, -1);
+        assert!(mirror.spin_angle > 0.0);
+
+        // Grounded resets any action, mirror included.
+        let out = runtime.tick(4, &grounded, vec![]);
+        assert_eq!(action_mirror(&out).state, ActionState::Idle);
+
+        // A spin kick expires back to idle on its own.
+        let mut runtime = LudifexStream::default().runtime;
+        runtime.tick(1, &airborne, vec![RawInput::KeyDown(KeyCode::KeyF)]);
+        runtime.tick(2, &airborne, vec![RawInput::Wheel { steps: 1.0 }]);
+        let mut expired = false;
+        for next in 0..40 {
+            let out = runtime.tick(3 + next, &airborne, vec![]);
+            if action_mirror(&out).state == ActionState::Idle {
+                expired = true;
+                break;
+            }
+        }
+        assert!(expired, "spin kick must expire without input");
+
+        // Late wheel inside the flying kick cannot open a spin kick, and the
+        // flying kick expires on its own.
+        let mut runtime = LudifexStream::default().runtime;
+        runtime.tick(1, &airborne, vec![RawInput::KeyDown(KeyCode::KeyF)]);
+        let mut tick = 2;
+        loop {
+            let out = runtime.tick(tick, &airborne, vec![]);
+            let mirror = action_mirror(&out);
+            if mirror.remaining <= SPIN_KICK_ENTRY_MIN_REMAINING {
+                assert_eq!(mirror.state, ActionState::FlyingKick);
+                break;
+            }
+            tick += 1;
+        }
+        tick += 1;
+        let out = runtime.tick(tick, &airborne, vec![RawInput::Wheel { steps: 1.0 }]);
+        assert_eq!(action_mirror(&out).state, ActionState::FlyingKick);
+        let mut expired = false;
+        for next in 0..40 {
+            let out = runtime.tick(tick + 1 + next, &airborne, vec![]);
+            if action_mirror(&out).state == ActionState::Idle {
+                expired = true;
+                break;
+            }
+        }
+        assert!(expired, "flying kick must expire without a spin kick");
+    }
+
+    #[test]
+    fn reset_clears_action_state_and_held_keys() {
+        let airborne = StreamEnv {
+            grounded: false,
+            airborne: true,
+            ..Default::default()
+        };
+        let mut runtime = LudifexStream::default().runtime;
+        runtime.tick(1, &airborne, vec![RawInput::KeyDown(KeyCode::KeyF)]);
+        assert_eq!(
+            action_mirror(&runtime.tick(2, &airborne, vec![])).state,
+            ActionState::FlyingKick
+        );
+        runtime.reset();
+        let out = runtime.tick(3, &airborne, vec![]);
+        assert_eq!(action_mirror(&out).state, ActionState::Idle);
+        // Held keys were cleared too: the same key press is a fresh edge.
+        let out = runtime.tick(4, &airborne, vec![RawInput::KeyDown(KeyCode::KeyF)]);
+        assert!(input_projection(&out).attack_pressed);
+        assert_eq!(action_mirror(&out).state, ActionState::FlyingKick);
     }
 
     #[test]
