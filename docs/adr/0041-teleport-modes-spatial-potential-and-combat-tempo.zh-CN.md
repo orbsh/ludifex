@@ -23,6 +23,7 @@ ADR-0035 提出过以信标锚点（飞雷神形态）作为主战斗传送：�
    - 模式切换留在流外：没有 `ModeChanged` 事件。无前摇规则和恢复取消都是对每 tick `StreamEnv` 快照的纯读取；黄金测试会记录每 tick 的 env 快照以保证确定性回放。
    - 传送不重置 `CombatActionOperator` 的 `ActionMachine`；实现时移除现在收到 `Command::Teleport` 就 reset 的行为。进行中的动作继续倒数，可以在目的地结算，而恢复门控在恢复结束或被取消前挡住新攻击。
    - 表现层不用拆分流事件就能看到相位：每 tick 的 ECS 镜像 `TeleportMirror { phase, remaining_ticks, windup_ticks, recovery_ticks }`，加上桥接层投影的一次性相位转换消息（`TeleportStarted`、`TeleportArrived`、`TeleportEnded { reason: Finished | Cancelled }`）。
+   - **没有 source 到 sink 的直连。** source 观测以带 tick 的事件进入流 inbox，keyed `TeleportOperator` 消费它们，只有它的 outbox（镜像 + 相位消息）到达 sink 桥接。`TeleportArrived` 由固定 tick 的引擎传感器在目标 chunk/支撑就绪时产生，绝不由表现动画播完触发或由 sink 回调。现有 app 的 `TeleportState` 相位机变成纯表现层：读取 `TeleportMirror` 和相位消息，不再向 `CommandInputQueue` 注入 `Command::Teleport`、不再 pin 角色 Transform/速度、不再决定玩法计时。位移 `Command::Teleport` 由 `TeleportOperator` 作为同 tick 下游流事件发给 `LocomotionOperator`（ADR-0039 第 9 条），不从 Update 发。即使目标已加载也走 `Transit` 加下一 tick 的 `TeleportArrived` 观测（统一一条路径，没有捷径分叉）；恢复取消只由算子读 `StreamEnv` 决定，表现层收到 `Cancelled` 只负责掐动画。
 
 ## Why not
 
