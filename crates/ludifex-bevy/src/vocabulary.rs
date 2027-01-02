@@ -7,7 +7,7 @@
 //! input and scene observations into these types and map outbound outputs
 //! back through a bridge.
 
-use bevy::prelude::KeyCode;
+use bevy::prelude::{KeyCode, Message};
 
 use crate::action::LudifexAction;
 
@@ -92,6 +92,7 @@ pub enum Command {
 pub enum StreamPayload {
     Raw(RawInput),
     Command(Command),
+    Domain(DomainEvent),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -125,7 +126,7 @@ pub enum StatId {
 
 /// Abstract semantic events outbound to presentation/state sinks (ADR-0039
 /// item 12): "protagonist used spin kick", "rage +10".
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Message, Debug, Clone, PartialEq)]
 pub enum DomainEvent {
     MoveStarted {
         key: StreamKey,

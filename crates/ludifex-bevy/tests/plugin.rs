@@ -1593,6 +1593,22 @@ fn stream_bridge_mirrors_airborne_attack_into_action_state() {
         app.world().resource::<ludifex_bevy::LudifexAction>().state,
         ActionState::FlyingKick
     );
+    // A wheel step during the flying kick enters the spin kick; the stats
+    // operator grants rage through the same bridge.
+    app.world_mut()
+        .resource_mut::<ludifex_bevy::stream::RawInputQueue>()
+        .0
+        .push_back(ludifex_bevy::vocabulary::RawInput::Wheel { steps: 1.0 });
+    app.world_mut().run_schedule(FixedUpdate);
+    app.update();
+    assert_eq!(
+        app.world().resource::<ludifex_bevy::LudifexAction>().state,
+        ActionState::SpinKick
+    );
+    assert_eq!(
+        app.world().resource::<ludifex_bevy::LudifexStats>().rage,
+        10.0
+    );
     {
         let mut locomotion = app.world_mut().resource_mut::<PlayerLocomotion>();
         locomotion.grounded = true;

@@ -988,6 +988,12 @@ pub struct ClickMoveTarget(pub Option<[f32; 2]>);
 /// Click-to-move orders for non-protagonist characters (Command multi-select),
 /// written by the stream bridge from `Command::MoveTo` and consumed by the
 /// app's character movement system.
+/// ECS mirror of stream-owned gameplay stats (pilot: rage).
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct LudifexStats {
+    pub rage: f32,
+}
+
 #[derive(Resource, Debug, Default, Clone)]
 pub struct CharacterMoveOrders {
     pub orders: std::collections::HashMap<u32, [f32; 2]>,
@@ -1219,6 +1225,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .add_message::<LudifexTool>()
             .add_message::<MouseMotion>()
             .add_message::<MouseWheel>()
+            .add_message::<vocabulary::DomainEvent>()
             .init_resource::<LudifexWorld>()
             .init_resource::<CommandOut<Envelope>>()
             .init_resource::<Assets<BevyMesh>>()
@@ -1236,6 +1243,7 @@ impl<B: GeometryBackend + Clone + Send + Sync + 'static> Plugin for LudifexPlugi
             .init_resource::<LudifexCamera>()
             .init_resource::<ClickMoveTarget>()
             .init_resource::<CharacterMoveOrders>()
+            .init_resource::<LudifexStats>()
             .init_resource::<LudifexObstacles>()
             .init_resource::<LudifexCharacters>()
             .init_resource::<SculptTool>()

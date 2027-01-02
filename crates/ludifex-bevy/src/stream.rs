@@ -23,13 +23,13 @@ use crate::action::{
 };
 use crate::{
     CameraRig, CharacterMoveOrders, ClickMoveTarget, ControlMode, LudifexCamera, LudifexCharacters,
-    LudifexConsole, LudifexInputCapture, LudifexInputMap, MoveAction, PlayerInput,
+    LudifexConsole, LudifexInputCapture, LudifexInputMap, LudifexStats, MoveAction, PlayerInput,
     PlayerLocomotion,
 };
 
 use crate::vocabulary::{
-    Command, InputProjection, PointerObservation, RawInput, StreamEvent, StreamKey, StreamOutput,
-    StreamPayload,
+    Command, DomainEvent, InputProjection, MoveEndReason, MoveId, PointerObservation, RawInput,
+    StatId, StreamEvent, StreamKey, StreamOutput, StreamPayload,
 };
 /// Per-tick context the ECS bridge hands to the runtime (mode, camera rig,
 /// overlay capture and bindings).
@@ -393,7 +393,9 @@ impl Operator for InputNormalizationOperator {
                 StreamPayload::Raw(RawInput::Wheel { steps }) => {
                     wheel += *steps;
                 }
-                StreamPayload::Raw(RawInput::Pointer(_)) | StreamPayload::Command(_) => {}
+                StreamPayload::Raw(RawInput::Pointer(_))
+                | StreamPayload::Command(_)
+                | StreamPayload::Domain(_) => {}
             }
         }
         if env.capture {
@@ -613,7 +615,15 @@ impl Operator for CombatActionOperator {
             }
         }
         let machine = self.machines.get_mut(key);
+        let mut domain: Vec<DomainEvent> = Vec::new();
         if ctx.env.grounded {
+            if let Some(move_id) = move_id_for(machine.state) {
+                domain.push(DomainEvent::MoveEnded {
+                    key,
+                    move_id,
+                    reason: MoveEndReason::Grounded,
+                });
+            }
             *machine = ActionMachine::default();
         } else {
             match machine.state {
@@ -623,18 +633,36 @@ impl Operator for CombatActionOperator {
                         machine.remaining_ticks = duration_ticks(FLYING_KICK_TIME);
                         machine.spin_direction = 0;
                         machine.spin_angle = 0.0;
+                        domain.push(DomainEvent::MoveStarted {
+                            key,
+                            move_id: MoveId::FlyingKick,
+                        });
                     }
                 }
                 ActionState::FlyingKick => {
                     let entry_min_ticks = SPIN_KICK_ENTRY_MIN_REMAINING * FIXED_TICK_HZ;
                     if wheel != 0.0 && machine.remaining_ticks as f32 > entry_min_ticks {
+                        domain.push(DomainEvent::MoveEnded {
+                            key,
+                            move_id: MoveId::FlyingKick,
+                            reason: MoveEndReason::Interrupted,
+                        });
                         machine.state = ActionState::SpinKick;
                         machine.remaining_ticks = duration_ticks(SPIN_KICK_TIME);
                         machine.spin_direction = if wheel > 0.0 { 1 } else { -1 };
                         machine.spin_angle = 0.0;
+                        domain.push(DomainEvent::MoveStarted {
+                            key,
+                            move_id: MoveId::SpinKick,
+                        });
                     } else {
                         machine.remaining_ticks = machine.remaining_ticks.saturating_sub(1);
                         if machine.remaining_ticks == 0 {
+                            domain.push(DomainEvent::MoveEnded {
+                                key,
+                                move_id: MoveId::FlyingKick,
+                                reason: MoveEndReason::Finished,
+                            });
                             *machine = ActionMachine::default();
                         }
                     }
@@ -648,6 +676,11 @@ impl Operator for CombatActionOperator {
                         .rem_euclid(std::f32::consts::TAU);
                     machine.remaining_ticks = machine.remaining_ticks.saturating_sub(1);
                     if machine.remaining_ticks == 0 {
+                        domain.push(DomainEvent::MoveEnded {
+                            key,
+                            move_id: MoveId::SpinKick,
+                            reason: MoveEndReason::Finished,
+                        });
                         *machine = ActionMachine::default();
                     }
                 }
@@ -659,6 +692,68 @@ impl Operator for CombatActionOperator {
             spin_direction: machine.spin_direction,
             spin_angle: machine.spin_angle,
         }));
+        for event in domain {
+            ctx.same_tick.push(StreamEvent {
+                tick: ctx.tick,
+                key,
+                payload: StreamPayload::Domain(event.clone()),
+            });
+            ctx.outputs.push(StreamOutput::Domain(event));
+        }
+    }
+}
+
+fn move_id_for(state: ActionState) -> Option<MoveId> {
+    match state {
+        ActionState::Idle => None,
+        ActionState::FlyingKick => Some(MoveId::FlyingKick),
+        ActionState::SpinKick => Some(MoveId::SpinKick),
+    }
+}
+
+/// Keyed gameplay stats operator: turns move events into `StatChanged` deltas
+/// (pilot: a spin kick start grants rage +10).
+#[derive(Default)]
+pub struct StatsOperator {
+    rage: KeyedState<f32>,
+}
+
+impl Operator for StatsOperator {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn run(&mut self, ctx: &mut OperatorContext<'_>) {
+        let key = StreamKey::World;
+        let mut started_spin = false;
+        for event in ctx.events {
+            if let StreamPayload::Domain(DomainEvent::MoveStarted {
+                key: event_key,
+                move_id: MoveId::SpinKick,
+            }) = &event.payload
+                && *event_key == key
+            {
+                started_spin = true;
+            }
+        }
+        if !started_spin {
+            return;
+        }
+        let rage = self.rage.get_mut(key);
+        let delta = 10.0;
+        *rage += delta;
+        let event = DomainEvent::StatChanged {
+            key,
+            stat: StatId::Rage,
+            delta,
+            value: *rage,
+        };
+        ctx.same_tick.push(StreamEvent {
+            tick: ctx.tick,
+            key,
+            payload: StreamPayload::Domain(event.clone()),
+        });
+        ctx.outputs.push(StreamOutput::Domain(event));
     }
 }
 
@@ -709,7 +804,8 @@ impl Default for LudifexStream {
                 .with_operator(Box::new(InputNormalizationOperator::default()))
                 .with_operator(Box::new(PointerBindingOperator))
                 .with_operator(Box::new(InputProjectionOperator))
-                .with_operator(Box::new(CombatActionOperator::default())),
+                .with_operator(Box::new(CombatActionOperator::default()))
+                .with_operator(Box::new(StatsOperator::default())),
         }
     }
 }
@@ -859,6 +955,7 @@ pub fn commit_stream_input(
 /// The engine-side stream bridge (ADR-0039 items 12–13): maps outbound
 /// events to ECS mirrors/resources and messages. UI and gameplay ECS systems
 /// read only these mirrors/messages, never operator internals.
+#[allow(clippy::too_many_arguments)]
 pub fn stream_bridge(
     mut outbox: ResMut<StreamOutbox>,
     mut pending: ResMut<PendingInput>,
@@ -867,6 +964,8 @@ pub fn stream_bridge(
     mut console: Option<ResMut<LudifexConsole>>,
     mut click_move: Option<ResMut<ClickMoveTarget>>,
     mut orders: Option<ResMut<CharacterMoveOrders>>,
+    mut stats: Option<ResMut<LudifexStats>>,
+    mut semantic: MessageWriter<DomainEvent>,
 ) {
     for output in outbox.0.drain(..) {
         match output {
@@ -899,7 +998,18 @@ pub fn stream_bridge(
                 }
             }
             StreamOutput::Command(_) => {}
-            StreamOutput::Domain(_event) => {}
+            StreamOutput::Domain(event) => {
+                if let DomainEvent::StatChanged {
+                    stat: StatId::Rage,
+                    value,
+                    ..
+                } = &event
+                    && let Some(stats) = stats.as_mut()
+                {
+                    stats.rage = *value;
+                }
+                semantic.write(event);
+            }
         }
     }
 }
@@ -1165,6 +1275,57 @@ mod tests {
             })],
         );
         assert!(command_outputs(&out).is_empty());
+    }
+
+    fn domain_outputs(outputs: &[StreamOutput]) -> Vec<DomainEvent> {
+        outputs
+            .iter()
+            .filter_map(|output| match output {
+                StreamOutput::Domain(event) => Some(event.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn combat_action_emits_move_and_stat_domain_events() {
+        let airborne = StreamEnv {
+            grounded: false,
+            airborne: true,
+            ..Default::default()
+        };
+        let grounded = StreamEnv::default();
+        let mut runtime = LudifexStream::default().runtime;
+        let out = runtime.tick(1, &airborne, vec![RawInput::KeyDown(KeyCode::KeyF)]);
+        assert!(domain_outputs(&out).contains(&DomainEvent::MoveStarted {
+            key: StreamKey::World,
+            move_id: MoveId::FlyingKick,
+        }));
+
+        let out = runtime.tick(2, &airborne, vec![RawInput::Wheel { steps: 1.0 }]);
+        let domains = domain_outputs(&out);
+        assert!(domains.contains(&DomainEvent::MoveEnded {
+            key: StreamKey::World,
+            move_id: MoveId::FlyingKick,
+            reason: MoveEndReason::Interrupted,
+        }));
+        assert!(domains.contains(&DomainEvent::MoveStarted {
+            key: StreamKey::World,
+            move_id: MoveId::SpinKick,
+        }));
+        assert!(domains.contains(&DomainEvent::StatChanged {
+            key: StreamKey::World,
+            stat: StatId::Rage,
+            delta: 10.0,
+            value: 10.0,
+        }));
+
+        let out = runtime.tick(3, &grounded, vec![]);
+        assert!(domain_outputs(&out).contains(&DomainEvent::MoveEnded {
+            key: StreamKey::World,
+            move_id: MoveId::SpinKick,
+            reason: MoveEndReason::Grounded,
+        }));
     }
 
     fn action_mirror(outputs: &[StreamOutput]) -> LudifexAction {
