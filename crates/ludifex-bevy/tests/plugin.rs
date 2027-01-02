@@ -1597,9 +1597,19 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
     );
     assert!(after.x > before.x + 0.5, "{before:?} -> {after:?}");
     assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_some());
-    // Manual input in ARPG cancels the order.
+    // Mouse look (or a synthetic motion delta from the cursor grab change)
+    // does not cancel the order.
     {
         let mut input = app.world_mut().resource_mut::<PlayerInput>();
+        input.look_delta = [0.3, -0.1];
+        input.delta_seconds = 0.1;
+    }
+    app.update();
+    assert!(app.world().resource::<ludifex_bevy::ClickMoveTarget>().0.is_some());
+    // Manual movement input in ARPG cancels the order.
+    {
+        let mut input = app.world_mut().resource_mut::<PlayerInput>();
+        input.look_delta = [0.0; 2];
         input.move_axis = [0.0, 0.0, 1.0];
         input.delta_seconds = 0.1;
     }

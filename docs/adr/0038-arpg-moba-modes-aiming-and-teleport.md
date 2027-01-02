@@ -14,7 +14,7 @@ The mode system grew to six main modes (FPS, RPG, RTS, MOBA, God, Assets) with F
    - ARPG third-person camera numbers: 4.5 m behind the head, 0.55 m above it at level view (head = eye height 1.7 m above the feet). Looking up swings the camera down; its height is clamped to terrain + 0.35 m so a steep upward pitch never puts the camera underground.
    - The mouse wheel is NOT a camera distance control (it is the leg action input, ADR-0032). Wheel stays the top-down camera height control in MOBA; ARPG does not zoom with it.
    - **MOBA** is the top-down mode. Its viewport lock is a manual toggle (`mode lock on|off`, hotkey `V`): locked follows the protagonist and locks selection (click-to-move); unlocked pans freely with WASD and selects any character (the former RTS behaviour).
-   - A click-to-move order survives the MOBA -> ARPG mode switch: the character keeps walking to the ordered point until arrival; only direct input (WASD, mouse look, jump, attack) or a new order cancels it.
+   - A click-to-move order survives the MOBA -> ARPG mode switch: the character keeps walking to the ordered point until arrival; only direct input (WASD, jump, attack) or a new order cancels it (mouse look only adjusts pitch while the order is active; it must not cancel, because changing the cursor grab emits synthetic motion deltas).
    - `mode rts` is a console alias for MOBA with the viewport unlocked.
    - **Tab** quickly switches between the two play modes (ARPG <-> MOBA); this is the fast-switch loop that lets a spell of one aiming type be cast by switching, casting and switching back. `Esc` returns to the configurable default mode.
    - Build stays the MOBA auxiliary mode (only MOBA accepts `AuxMode::Build`).

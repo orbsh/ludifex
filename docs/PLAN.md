@@ -13,7 +13,8 @@ How the player sees and moves through the world: the two play modes, their camer
 - [x] ARPG merges FPS and RPG: third-person camera 4.5 m behind and 0.55 m above the head at level view, clamped to terrain + 0.35 m when looking up, with the ranged auxiliary pulling it forward to first-person-like framing (ADR-0038).
 - [x] MOBA is 45° top-down with a manual viewport lock (`V`, `mode lock on|off`, `mode rts` = unlocked), wheel height and right-drag pitch (ADR-0038).
 - [x] Tab switches ARPG <-> MOBA, Esc returns to the default mode; old FPS/RTS modes, lock axes and the top-centre lock HUD are removed (ADR-0038).
-- [x] Click-to-move walks the protagonist to clicked targets/ground and unlocked-MOBA selection/box orders walk the selection; orders survive the MOBA -> ARPG switch and direct input cancels them (ADR-0038).
+- [x] Click-to-move walks the protagonist to clicked targets/ground and unlocked-MOBA selection/box orders walk the selection; direct input cancels the order (ADR-0038).
+- [x] Fix: switching modes no longer interrupts a walking order — click-move orders survive the MOBA -> ARPG switch and keep walking to arrival; only WASD/jump/attack cancels (mouse look does not, since the cursor-grab change emits synthetic motion) (ADR-0038).
 - [x] World streaming center follows the unlocked top-down focus (ADR-0038).
 - [ ] Spell aiming grammar by mode: ARPG aims along the camera/character line (crosshair with pitch; projectile and facing-direction ground wave, no area targeting), MOBA aims with the cursor on the ground plane (directional wave, designated area, plane projectile) (ADR-0038).
 - [ ] Combat teleport as a normal skill: MOBA range = visible area plus time limit, unlocked-view teleport point is slower and costs mana by distance, built teleport arrays have more restrictions, god markers stay editor-only (ADR-0038, ADR-0035, ADR-0034).

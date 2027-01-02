@@ -2133,12 +2133,13 @@ fn drive_player(
             };
             // Click-to-move: walk toward the ordered point, facing it. The
             // order survives a MOBA -> ARPG mode switch so the character keeps
-            // walking; in ARPG any direct input (WASD, mouse look, jump,
-            // attack) cancels it, and a new order replaces it anywhere.
+            // walking; in ARPG direct movement/combat input (WASD, jump,
+            // attack) cancels it, and a new order replaces it anywhere. Mouse
+            // look does NOT cancel (it only pitches the view): switching modes
+            // changes the cursor grab, which can emit a synthetic motion delta.
             if camera.control != ControlMode::Rts
                 && click_move.as_deref().is_some_and(|order| order.0.is_some())
                 && (input.move_axis.iter().any(|axis| axis.abs() > 1e-3)
-                    || input.look_delta.iter().any(|delta| delta.abs() > 1e-6)
                     || input.jump_pressed
                     || input.attack_pressed)
                 && let Some(order) = click_move.as_deref_mut()
