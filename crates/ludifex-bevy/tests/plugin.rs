@@ -924,16 +924,18 @@ fn a_hidden_voxel_chunk_skips_its_collider_rebuild() {
 fn a_player_input_moves_the_camera_and_updates_the_chunk_view() {
     let mut app = App::new();
     app.add_plugins(LudifexPlugin::new(TestBackend));
+    app.insert_resource(ButtonInput::<KeyCode>::default());
     let player = app
         .world_mut()
         .spawn((Transform::default(), LudifexPlayer::default()))
         .id();
-    {
-        let mut input = app.world_mut().resource_mut::<PlayerInput>();
-        input.move_axis = [0.0, 0.0, 1.0];
-        input.delta_seconds = 1.0;
-    }
-    app.update();
+    stream_step(
+        &mut app,
+        1.0,
+        vec![ludifex_bevy::vocabulary::Command::MoveIntent {
+            axis: [0.0, 0.0, 1.0],
+        }],
+    );
     let transform = app.world().get::<Transform>(player).unwrap();
     assert!(
         (transform.translation - Vec3::new(0.0, 0.0, -8.0)).length() < 1e-4,
@@ -945,8 +947,11 @@ fn a_player_input_moves_the_camera_and_updates_the_chunk_view() {
         Some([0.0, 0.0, -8.0])
     );
 
-    app.world_mut().resource_mut::<PlayerInput>().look_delta = [0.0, 10.0];
-    app.update();
+    stream_step(
+        &mut app,
+        0.1,
+        vec![ludifex_bevy::vocabulary::Command::Look { delta: [0.0, 10.0] }],
+    );
     assert!(
         app.world().get::<LudifexPlayer>(player).unwrap().pitch < 1.56,
         "pitch is clamped near 89 degrees"
@@ -1174,14 +1179,12 @@ fn keyboard_and_mouse_drive_the_player() {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyW);
-    // Update collects raw input; fixed ticks merge into the frame latch and
-    // the next Update commits it into `PlayerInput` before locomotion runs.
+    // Update collects raw input; the fixed tick runs the stream (with a
+    // one-second step override so the walk distance is easy to assert) and
+    // the next Update drains the bridge into PlayerInput/Transform.
     app.update();
-    // Two fixed ticks in one frame: the second tick has no new events, yet the
-    // first tick's edge and held state must survive until the frame commit.
+    app.insert_resource(ludifex_bevy::stream::StreamStepDt(1.0));
     app.world_mut().run_schedule(FixedUpdate);
-    app.world_mut().run_schedule(FixedUpdate);
-    app.world_mut().resource_mut::<PlayerInput>().delta_seconds = 1.0;
     app.update();
     let input = app.world().resource::<PlayerInput>();
     assert_eq!(input.move_axis, [0.0, 0.0, 1.0]);
@@ -1197,7 +1200,7 @@ fn keyboard_and_mouse_drive_the_player() {
         delta: Vec2::new(50.0, 0.0),
     });
     app.update();
-    app.world_mut().run_schedule(FixedUpdate);
+    app.insert_resource(ludifex_bevy::stream::StreamStepDt(0.1));
     app.world_mut().run_schedule(FixedUpdate);
     app.update();
     assert_eq!(
@@ -1304,7 +1307,8 @@ fn mouse_click_digs_and_places_voxels() {
         world.0.set_chunk_voxels(chunk, voxels);
     }
     app.world_mut().spawn((
-        Transform::from_xyz(-2.0, 0.5, 0.5),
+        Transform::from_xyz(-2.0, 0.5, 0.5)
+            .with_rotation(Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
         LudifexPlayer {
             yaw: -std::f32::consts::FRAC_PI_2,
             pitch: 0.0,
@@ -1394,6 +1398,7 @@ fn roam_mode_clamps_the_camera_to_terrain_height() {
         .resource_mut::<LudifexWorld>()
         .0
         .set_heightmap(HeightMap::new_flat(128, 1.0, 10.0));
+    app.insert_resource(ButtonInput::<KeyCode>::default());
     let player = app
         .world_mut()
         .spawn((
@@ -1405,12 +1410,13 @@ fn roam_mode_clamps_the_camera_to_terrain_height() {
             },
         ))
         .id();
-    {
-        let mut input = app.world_mut().resource_mut::<PlayerInput>();
-        input.move_axis = [0.0, 0.0, 1.0];
-        input.delta_seconds = 1.0;
-    }
-    app.update();
+    stream_step(
+        &mut app,
+        1.0,
+        vec![ludifex_bevy::vocabulary::Command::MoveIntent {
+            axis: [0.0, 0.0, 1.0],
+        }],
+    );
     let transform = app.world().get::<Transform>(player).unwrap();
     assert!((transform.translation.z - 58.0).abs() < 1e-3);
     assert!(
@@ -1425,8 +1431,13 @@ fn roam_mode_clamps_the_camera_to_terrain_height() {
     assert!(app.world().resource::<ChunkVisibility>().origin.unwrap()[1] > 11.0);
 
     app.world_mut().resource_mut::<LudifexCamera>().mode = CameraMode::Fly;
-    app.world_mut().resource_mut::<PlayerInput>().move_axis = [0.0, 1.0, 0.0];
-    app.update();
+    stream_step(
+        &mut app,
+        1.0,
+        vec![ludifex_bevy::vocabulary::Command::MoveIntent {
+            axis: [0.0, 1.0, 0.0],
+        }],
+    );
     let transform = app.world().get::<Transform>(player).unwrap();
     assert!(
         transform.translation.y > 17.0,
@@ -1574,33 +1585,19 @@ fn captured_input_zeroes_player_movement() {
 
 #[test]
 fn stream_bridge_mirrors_airborne_attack_into_action_state() {
-    let mut app = App::new();
-    app.add_plugins(LudifexPlugin::new(TestBackend));
-    app.insert_resource(ButtonInput::<KeyCode>::default());
-    app.world_mut()
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .press(KeyCode::KeyF);
-    {
-        let mut locomotion = app.world_mut().resource_mut::<PlayerLocomotion>();
-        locomotion.grounded = false;
-        locomotion.action = MoveAction::Air;
-    }
-    app.update();
-    app.world_mut().run_schedule(FixedUpdate);
-    // Update drains the stream outbox through the bridge into the ECS mirror.
-    app.update();
+    let (mut app, _player) = movement_app();
+    // Jump through the stream: the locomotion operator enters Air.
+    tick(&mut app, 0.05, |input| input.jump_pressed = true);
+    assert_eq!(action(&app), MoveAction::Air);
+    // Attack while airborne enters the flying kick.
+    tick(&mut app, 0.05, |input| input.attack_pressed = true);
     assert_eq!(
         app.world().resource::<ludifex_bevy::LudifexAction>().state,
         ActionState::FlyingKick
     );
     // A wheel step during the flying kick enters the spin kick; the stats
     // operator grants rage through the same bridge.
-    app.world_mut()
-        .resource_mut::<ludifex_bevy::stream::RawInputQueue>()
-        .0
-        .push_back(ludifex_bevy::vocabulary::RawInput::Wheel { steps: 1.0 });
-    app.world_mut().run_schedule(FixedUpdate);
-    app.update();
+    tick(&mut app, 0.05, |input| input.wheel_steps = 1.0);
     assert_eq!(
         app.world().resource::<ludifex_bevy::LudifexAction>().state,
         ActionState::SpinKick
@@ -1609,13 +1606,15 @@ fn stream_bridge_mirrors_airborne_attack_into_action_state() {
         app.world().resource::<ludifex_bevy::LudifexStats>().rage,
         10.0
     );
-    {
-        let mut locomotion = app.world_mut().resource_mut::<PlayerLocomotion>();
-        locomotion.grounded = true;
-        locomotion.action = MoveAction::Walk;
+    // Landing resets the action through the grounded observation.
+    for _ in 0..40 {
+        tick(&mut app, 0.05, |_| {});
+        if app.world().resource::<PlayerLocomotion>().grounded {
+            break;
+        }
     }
-    app.world_mut().run_schedule(FixedUpdate);
-    app.update();
+    // One more tick propagates the grounded observation into the action operator.
+    tick(&mut app, 0.05, |_| {});
     assert_eq!(
         app.world().resource::<ludifex_bevy::LudifexAction>().state,
         ActionState::Idle
@@ -1710,52 +1709,46 @@ fn pointer_observations_flow_through_stream_bridge_into_selection_and_move_order
 
 #[test]
 fn move_order_operator_finishes_on_arrival_through_the_bridge() {
+    use ludifex_bevy::vocabulary::Command;
     let (mut app, player) = movement_app();
-    app.insert_resource(ButtonInput::<KeyCode>::default());
-    app.world_mut()
-        .resource_mut::<ludifex_bevy::LudifexCharacters>()
-        .characters
-        .push(ludifex_bevy::CharacterInfo {
-            id: 0,
-            name: "hero".to_string(),
-            protagonist: true,
-            can_fly: false,
-        });
     app.world_mut()
         .resource_mut::<ludifex_bevy::LudifexModes>()
         .set_main(ludifex_bevy::MainMode::Observer)
         .unwrap();
     app.update();
-    app.world_mut()
-        .resource_mut::<ludifex_bevy::stream::RawInputQueue>()
-        .0
-        .push_back(ludifex_bevy::vocabulary::RawInput::Pointer(
-            ludifex_bevy::vocabulary::PointerObservation::Click {
-                target: None,
-                ground: Some([67.0, 64.0]),
-                additive: false,
-            },
-        ));
-    app.world_mut().run_schedule(FixedUpdate);
-    app.update();
+    stream_step(
+        &mut app,
+        0.5,
+        vec![Command::MoveTo {
+            key: ludifex_bevy::vocabulary::StreamKey::Character(0),
+            point: [67.0, 64.0],
+        }],
+    );
     assert_eq!(
         app.world().resource::<ludifex_bevy::ClickMoveTarget>().0,
         Some([67.0, 64.0])
     );
-    app.world_mut()
-        .get_mut::<Transform>(player)
-        .unwrap()
-        .translation = Vec3::new(67.0, 11.7, 64.0);
-    app.world_mut().run_schedule(FixedUpdate);
-    app.update();
-    assert_eq!(
-        app.world().resource::<ludifex_bevy::ClickMoveTarget>().0,
-        None
-    );
+    let mut arrived = false;
+    for _ in 0..30 {
+        stream_step(&mut app, 0.1, vec![]);
+        if app
+            .world()
+            .resource::<ludifex_bevy::ClickMoveTarget>()
+            .0
+            .is_none()
+        {
+            arrived = true;
+            break;
+        }
+    }
+    assert!(arrived, "order must finish on arrival");
+    let position = player_pos(&app, player);
+    assert!((position.x - 67.0).abs() < 0.3, "{position:?}");
 }
 
 #[test]
 fn click_move_order_walks_the_protagonist_under_rts_control() {
+    use ludifex_bevy::vocabulary::{Command, StreamKey};
     let (mut app, player) = movement_app();
     app.world_mut()
         .resource_mut::<ludifex_bevy::LudifexModes>()
@@ -1765,15 +1758,14 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
     let camera = *app.world().resource::<LudifexCamera>();
     assert_eq!(camera.control, ControlMode::Command);
     assert_eq!(camera.rig, CameraRig::TopDown);
-    app.world_mut()
-        .resource_mut::<ludifex_bevy::ClickMoveTarget>()
-        .0 = Some([67.0, 64.0]);
-    {
-        let mut input = app.world_mut().resource_mut::<PlayerInput>();
-        input.move_axis = [0.0, 0.0, 1.0];
-        input.delta_seconds = 1.0;
-    }
-    app.update();
+    stream_step(
+        &mut app,
+        1.0,
+        vec![Command::MoveTo {
+            key: StreamKey::Character(0),
+            point: [67.0, 64.0],
+        }],
+    );
     let position = player_pos(&app, player);
     // RTS control ignores WASD and walks toward the click target instead.
     assert!(position.x > 66.0, "{position:?}");
@@ -1785,21 +1777,21 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
             .is_some()
     );
     // Switching back to ARPG keeps the order and the character keeps walking.
-    app.world_mut()
-        .resource_mut::<ludifex_bevy::ClickMoveTarget>()
-        .0 = Some([74.0, 64.0]);
+    stream_step(
+        &mut app,
+        0.0,
+        vec![Command::MoveTo {
+            key: StreamKey::Character(0),
+            point: [74.0, 64.0],
+        }],
+    );
     app.world_mut()
         .resource_mut::<ludifex_bevy::LudifexModes>()
         .set_main(ludifex_bevy::MainMode::Embodied)
         .unwrap();
-    {
-        let mut input = app.world_mut().resource_mut::<PlayerInput>();
-        input.move_axis = [0.0; 3];
-        input.look_delta = [0.0; 2];
-        input.delta_seconds = 1.0;
-    }
-    let before = player_pos(&app, player);
     app.update();
+    let before = player_pos(&app, player);
+    stream_step(&mut app, 1.0, vec![]);
     let after = player_pos(&app, player);
     assert_eq!(
         app.world().resource::<LudifexCamera>().control,
@@ -1814,12 +1806,7 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
     );
     // Mouse look (or a synthetic motion delta from the cursor grab change)
     // does not cancel the order.
-    {
-        let mut input = app.world_mut().resource_mut::<PlayerInput>();
-        input.look_delta = [0.3, -0.1];
-        input.delta_seconds = 0.1;
-    }
-    app.update();
+    stream_step(&mut app, 0.1, vec![Command::Look { delta: [0.3, -0.1] }]);
     assert!(
         app.world()
             .resource::<ludifex_bevy::ClickMoveTarget>()
@@ -1827,13 +1814,13 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
             .is_some()
     );
     // Manual movement input in ARPG cancels the order.
-    {
-        let mut input = app.world_mut().resource_mut::<PlayerInput>();
-        input.look_delta = [0.0; 2];
-        input.move_axis = [0.0, 0.0, 1.0];
-        input.delta_seconds = 0.1;
-    }
-    app.update();
+    stream_step(
+        &mut app,
+        0.1,
+        vec![Command::MoveIntent {
+            axis: [0.0, 0.0, 1.0],
+        }],
+    );
     assert!(
         app.world()
             .resource::<ludifex_bevy::ClickMoveTarget>()
@@ -1841,16 +1828,16 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
             .is_none()
     );
     // Re-issue the order and let it finish.
-    app.world_mut()
-        .resource_mut::<ludifex_bevy::ClickMoveTarget>()
-        .0 = Some([74.0, 64.0]);
-    {
-        let mut input = app.world_mut().resource_mut::<PlayerInput>();
-        input.move_axis = [0.0; 3];
-        input.delta_seconds = 0.1;
-    }
-    for _ in 0..20 {
-        app.update();
+    stream_step(
+        &mut app,
+        0.1,
+        vec![Command::MoveTo {
+            key: StreamKey::Character(0),
+            point: [74.0, 64.0],
+        }],
+    );
+    for _ in 0..25 {
+        stream_step(&mut app, 0.1, vec![]);
     }
     let position = player_pos(&app, player);
     assert!((position.x - 74.0).abs() < 0.3, "{position:?}");
@@ -1865,10 +1852,20 @@ fn click_move_order_walks_the_protagonist_under_rts_control() {
 fn movement_app() -> (App, Entity) {
     let mut app = App::new();
     app.add_plugins(LudifexPlugin::new(TestBackend));
+    app.insert_resource(ButtonInput::<KeyCode>::default());
     app.world_mut()
         .resource_mut::<LudifexWorld>()
         .0
         .set_heightmap(HeightMap::new_flat(128, 1.0, 10.0));
+    app.world_mut()
+        .resource_mut::<ludifex_bevy::LudifexCharacters>()
+        .characters
+        .push(ludifex_bevy::CharacterInfo {
+            id: 0,
+            name: "hero".to_string(),
+            protagonist: true,
+            can_fly: false,
+        });
     let player = app
         .world_mut()
         .spawn((
@@ -1883,16 +1880,60 @@ fn movement_app() -> (App, Entity) {
     (app, player)
 }
 
-fn tick(app: &mut App, dt: f32, configure: impl FnOnce(&mut PlayerInput)) {
-    {
-        let mut input = app.world_mut().resource_mut::<PlayerInput>();
-        *input = PlayerInput {
-            delta_seconds: dt,
-            ..default()
-        };
-        configure(&mut input);
+fn stream_step(app: &mut App, dt: f32, commands: Vec<ludifex_bevy::vocabulary::Command>) {
+    if app.world().get_resource::<ButtonInput<KeyCode>>().is_none() {
+        app.insert_resource(ButtonInput::<KeyCode>::default());
     }
+    app.insert_resource(ludifex_bevy::stream::StreamStepDt(dt));
+    {
+        let mut queue = app
+            .world_mut()
+            .resource_mut::<ludifex_bevy::stream::CommandInputQueue>();
+        queue.0.extend(commands);
+    }
+    app.world_mut().run_schedule(FixedUpdate);
     app.update();
+}
+
+fn tick(app: &mut App, dt: f32, configure: impl FnOnce(&mut PlayerInput)) {
+    use ludifex_bevy::vocabulary::Command;
+    let mut input = PlayerInput {
+        delta_seconds: dt,
+        ..default()
+    };
+    configure(&mut input);
+    let mut commands = vec![
+        Command::MoveIntent {
+            axis: input.move_axis,
+        },
+        Command::Look {
+            delta: input.look_delta,
+        },
+        Command::Jump {
+            pressed: input.jump_pressed,
+            held: input.jump_held,
+        },
+        Command::Crouch {
+            pressed: input.crouch_pressed,
+            held: input.crouch_held,
+        },
+        Command::Steer {
+            steps: input.wheel_steps,
+        },
+    ];
+    if input.forward_pressed {
+        commands.push(Command::ForwardPressed);
+    }
+    if input.left_pressed {
+        commands.push(Command::LeftPressed);
+    }
+    if input.right_pressed {
+        commands.push(Command::RightPressed);
+    }
+    if input.attack_pressed {
+        commands.push(Command::Attack);
+    }
+    stream_step(app, dt, commands);
 }
 
 fn action(app: &App) -> MoveAction {

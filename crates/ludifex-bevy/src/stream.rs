@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonInput;
 use bevy::input::mouse::{MouseButton, MouseMotion, MouseWheel};
 use bevy::prelude::*;
@@ -21,10 +22,11 @@ use crate::action::{
     ActionState, FLYING_KICK_TIME, LudifexAction, SPIN_KICK_ENTRY_MIN_REMAINING, SPIN_KICK_SPEED,
     SPIN_KICK_TIME,
 };
+use crate::locomotion::{LocomotionOperator, PhysicsWorld};
 use crate::{
-    CameraRig, CharacterMoveOrders, ClickMoveTarget, ControlMode, LudifexCamera, LudifexCharacters,
-    LudifexConsole, LudifexInputCapture, LudifexInputMap, LudifexPlayer, LudifexStats, MoveAction,
-    PlayerInput, PlayerLocomotion,
+    CameraMode, CameraRig, CharacterMoveOrders, ClickMoveTarget, ControlMode, LudifexCamera,
+    LudifexCharacters, LudifexConsole, LudifexInputCapture, LudifexInputMap, LudifexObstacles,
+    LudifexPlayer, LudifexStats, LudifexWorld, MoveAction, PlayerInput, PlayerLocomotion,
 };
 
 use crate::vocabulary::{
@@ -56,6 +58,12 @@ pub struct StreamEnv {
     pub protagonist: Option<u32>,
     /// Protagonist world position snapshot (for move-order arrival checks).
     pub protagonist_position: Option<[f32; 3]>,
+    pub protagonist_yaw: f32,
+    pub protagonist_pitch: f32,
+    pub player_speed: f32,
+    pub camera_mode: CameraMode,
+    pub camera_eye_height: f32,
+    pub dt_seconds: f32,
 }
 
 impl Default for StreamEnv {
@@ -79,6 +87,12 @@ impl Default for StreamEnv {
             selected: Vec::new(),
             protagonist: None,
             protagonist_position: None,
+            protagonist_yaw: 0.0,
+            protagonist_pitch: 0.0,
+            player_speed: 3.2,
+            camera_mode: CameraMode::Roam,
+            camera_eye_height: 1.7,
+            dt_seconds: 1.0 / FIXED_TICK_HZ,
         }
     }
 }
@@ -242,6 +256,8 @@ impl<S: Default> KeyedState<S> {
 pub struct OperatorContext<'a> {
     pub tick: u64,
     pub env: &'a StreamEnv,
+    pub physics: Option<&'a dyn PhysicsWorld>,
+    pub injected_commands: &'a [Command],
     /// Events visible to this operator this tick: inbox + due timers +
     /// feedback delivered at this tick + earlier operators' same-tick output.
     pub events: &'a [StreamEvent],
@@ -289,6 +305,17 @@ impl StreamRuntime {
     }
 
     pub fn tick(&mut self, tick: u64, env: &StreamEnv, raw: Vec<RawInput>) -> Vec<StreamOutput> {
+        self.tick_with_inputs(tick, env, raw, Vec::new(), None)
+    }
+
+    pub fn tick_with_inputs(
+        &mut self,
+        tick: u64,
+        env: &StreamEnv,
+        raw: Vec<RawInput>,
+        commands: Vec<Command>,
+        physics: Option<&dyn PhysicsWorld>,
+    ) -> Vec<StreamOutput> {
         let mut current: Vec<StreamEvent> = Vec::new();
         for input in raw {
             current.push(StreamEvent {
@@ -297,6 +324,7 @@ impl StreamRuntime {
                 payload: StreamPayload::Raw(input),
             });
         }
+        let injected_commands = commands;
         current.extend(std::mem::take(&mut self.feedback));
         current.extend(self.timers.take_due(tick));
         current.sort_by_key(|event| event.key);
@@ -309,6 +337,8 @@ impl StreamRuntime {
                 let mut ctx = OperatorContext {
                     tick,
                     env,
+                    physics,
+                    injected_commands: &injected_commands,
                     events: &current,
                     same_tick: &mut same_emit,
                     next_tick: &mut next_emit,
@@ -474,6 +504,24 @@ impl Operator for InputNormalizationOperator {
     }
 }
 
+/// Re-emits commands injected by tests or another frontend after input
+/// normalization, so they take precedence over normalized defaults.
+#[derive(Default)]
+pub struct InjectedCommandOperator;
+
+impl Operator for InjectedCommandOperator {
+    fn run(&mut self, ctx: &mut OperatorContext<'_>) {
+        let tick = ctx.tick;
+        for command in ctx.injected_commands {
+            ctx.same_tick.push(StreamEvent {
+                tick,
+                key: StreamKey::World,
+                payload: StreamPayload::Command(command.clone()),
+            });
+        }
+    }
+}
+
 /// Mode-aware pointer binding: turns picked pointer observations into
 /// `Select` and `MoveTo` commands. Locked Observer clicks order the
 /// protagonist; unlocked Command clicks/boxes select, and a ground click sends
@@ -540,108 +588,6 @@ impl Operator for PointerBindingOperator {
                 payload: StreamPayload::Command(command.clone()),
             });
             ctx.outputs.push(StreamOutput::Command(command));
-        }
-    }
-}
-
-/// Click-to-move order state for the protagonist (`drive_player` side):
-/// `MoveTo` commands set the point, direct Embodied input or arrival clears
-/// it, and `WalkOrder` move events plus a `MoveOrder` mirror are emitted.
-#[derive(Default)]
-pub struct ClickMoveOperator {
-    order: KeyedState<Option<[f32; 2]>>,
-}
-
-impl Operator for ClickMoveOperator {
-    fn reset(&mut self) {
-        *self = Self::default();
-    }
-
-    fn run(&mut self, ctx: &mut OperatorContext<'_>) {
-        let env = ctx.env;
-        let Some(protagonist) = env.protagonist else {
-            return;
-        };
-        let key = StreamKey::World;
-        let position = env.protagonist_position;
-        let mut direct_move = false;
-        let mut direct_jump = false;
-        let mut direct_attack = false;
-        let mut new_order: Option<[f32; 2]> = None;
-        for event in ctx.events {
-            match &event.payload {
-                StreamPayload::Command(Command::MoveTo {
-                    key: StreamKey::Character(id),
-                    point,
-                }) if *id == protagonist => {
-                    new_order = Some(*point);
-                }
-                StreamPayload::Command(Command::MoveIntent { axis }) => {
-                    if env.control != ControlMode::Command
-                        && axis.iter().any(|axis| axis.abs() > 1e-3)
-                    {
-                        direct_move = true;
-                    }
-                }
-                StreamPayload::Command(Command::Jump { pressed: true, .. })
-                    if env.control != ControlMode::Command =>
-                {
-                    direct_jump = true;
-                }
-                StreamPayload::Command(Command::Attack) if env.control != ControlMode::Command => {
-                    direct_attack = true;
-                }
-                _ => {}
-            }
-        }
-        let state = self.order.get_mut(key);
-        let mut domain: Vec<DomainEvent> = Vec::new();
-        let mut changed = false;
-        if let Some(point) = new_order {
-            let was_active = state.is_some();
-            *state = Some(point);
-            changed = true;
-            if !was_active {
-                domain.push(DomainEvent::MoveStarted {
-                    key,
-                    move_id: MoveId::WalkOrder,
-                });
-            }
-        }
-        if state.is_some() {
-            let arrived = position.is_some_and(|position| {
-                let point = state.unwrap();
-                let dx = point[0] - position[0];
-                let dz = point[1] - position[2];
-                (dx * dx + dz * dz).sqrt() < 0.25
-            });
-            let cancelled = env.control != ControlMode::Command
-                && (direct_move || direct_jump || direct_attack);
-            if arrived || cancelled {
-                *state = None;
-                changed = true;
-                domain.push(DomainEvent::MoveEnded {
-                    key,
-                    move_id: MoveId::WalkOrder,
-                    reason: if arrived {
-                        MoveEndReason::Finished
-                    } else {
-                        MoveEndReason::Interrupted
-                    },
-                });
-            }
-        }
-        if changed {
-            ctx.outputs
-                .push(StreamOutput::MoveOrder { key, point: *state });
-        }
-        for event in domain {
-            ctx.same_tick.push(StreamEvent {
-                tick: ctx.tick,
-                key,
-                payload: StreamPayload::Domain(event.clone()),
-            });
-            ctx.outputs.push(StreamOutput::Domain(event));
         }
     }
 }
@@ -867,6 +813,16 @@ impl Operator for StatsOperator {
 #[derive(Resource, Default)]
 pub struct RawInputQueue(pub VecDeque<RawInput>);
 
+/// Commands injected directly (tests, other frontends) and consumed by the
+/// next fixed tick.
+#[derive(Resource, Default)]
+pub struct CommandInputQueue(pub VecDeque<Command>);
+
+/// Optional per-step override for tests that want the old variable dt
+/// semantics without a TimePlugin (production always uses FIXED_TICK_HZ).
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct StreamStepDt(pub f32);
+
 /// Outbound events from the stream tick, drained by `stream_bridge` in the
 /// Update frame (ADR-0039 item 12).
 #[derive(Resource, Default, Debug)]
@@ -907,9 +863,10 @@ impl Default for LudifexStream {
         Self {
             runtime: StreamRuntime::new()
                 .with_operator(Box::new(InputNormalizationOperator::default()))
+                .with_operator(Box::new(InjectedCommandOperator))
                 .with_operator(Box::new(PointerBindingOperator))
-                .with_operator(Box::new(ClickMoveOperator::default()))
                 .with_operator(Box::new(InputProjectionOperator))
+                .with_operator(Box::new(LocomotionOperator::default()))
                 .with_operator(Box::new(CombatActionOperator::default()))
                 .with_operator(Box::new(StatsOperator::default())),
         }
@@ -959,27 +916,52 @@ pub fn collect_raw_input_events(
     }
 }
 
+/// System-param bundle for `stream_tick` (keeps the system under Bevy's
+/// 16-parameter limit).
+#[derive(SystemParam)]
+pub struct StreamTickInputs<'w, 's> {
+    pub keys: Option<Res<'w, ButtonInput<KeyCode>>>,
+    pub buttons: Option<Res<'w, ButtonInput<MouseButton>>>,
+    pub tick: Option<Res<'w, Tick>>,
+    pub camera: Option<Res<'w, LudifexCamera>>,
+    pub map: Option<Res<'w, LudifexInputMap>>,
+    pub capture: Option<Res<'w, LudifexInputCapture>>,
+    pub locomotion: Option<Res<'w, PlayerLocomotion>>,
+    pub characters: Option<Res<'w, LudifexCharacters>>,
+    pub console: Option<Res<'w, LudifexConsole>>,
+    pub players: Query<'w, 's, (&'static Transform, &'static LudifexPlayer)>,
+    pub world: Option<Res<'w, LudifexWorld>>,
+    pub obstacles: Option<Res<'w, LudifexObstacles>>,
+    pub step_dt: Option<Res<'w, StreamStepDt>>,
+}
+
 /// Bridge system (FixedUpdate, between Emit and Apply): run one stream tick
-/// and project the outputs into `PlayerInput`.
-#[allow(clippy::too_many_arguments)]
+/// and enqueue its outputs for `stream_bridge`.
 pub fn stream_tick(
-    keys: Option<Res<ButtonInput<KeyCode>>>,
-    buttons: Option<Res<ButtonInput<MouseButton>>>,
-    tick: Option<Res<Tick>>,
-    camera: Option<Res<LudifexCamera>>,
-    map: Option<Res<LudifexInputMap>>,
-    capture: Option<Res<LudifexInputCapture>>,
-    locomotion: Option<Res<PlayerLocomotion>>,
-    characters: Option<Res<LudifexCharacters>>,
-    console: Option<Res<LudifexConsole>>,
-    players: Query<&Transform, With<LudifexPlayer>>,
+    flow: StreamTickInputs,
     mut queue: ResMut<RawInputQueue>,
+    mut commands: ResMut<CommandInputQueue>,
     mut stream: ResMut<LudifexStream>,
     mut outbox: ResMut<StreamOutbox>,
 ) {
-    // Headless tests drive `PlayerInput` directly; only the real input stack
-    // (InputPlugin) feeds the stream.
-    if keys.is_none() && buttons.is_none() {
+    let StreamTickInputs {
+        keys,
+        buttons,
+        tick,
+        camera,
+        map,
+        capture,
+        locomotion,
+        characters,
+        console,
+        players,
+        world,
+        obstacles,
+        step_dt,
+    } = flow;
+    // Headless tests without the keyboard stack stay on direct ECS mirrors;
+    // the real InputPlugin always inserts ButtonInput<KeyCode>.
+    if keys.is_none() {
         return;
     }
     let default_map = LudifexInputMap::default();
@@ -1022,11 +1004,83 @@ pub fn stream_tick(
         protagonist_position: players
             .iter()
             .next()
-            .map(|transform| transform.translation.to_array()),
+            .map(|(transform, _)| transform.translation.to_array()),
+        protagonist_yaw: players.iter().next().map_or(0.0, |(_, p)| p.yaw),
+        protagonist_pitch: players.iter().next().map_or(0.0, |(_, p)| p.pitch),
+        player_speed: players.iter().next().map_or(3.2, |(_, p)| p.speed),
+        camera_mode: camera
+            .as_ref()
+            .map_or(CameraMode::Roam, |camera| camera.mode),
+        camera_eye_height: camera.as_ref().map_or(1.7, |camera| camera.eye_height),
+        dt_seconds: step_dt.map_or(1.0 / FIXED_TICK_HZ, |dt| dt.0),
     };
     let raw: Vec<RawInput> = queue.0.drain(..).collect();
+    let injected: Vec<Command> = commands.0.drain(..).collect();
     let tick_id = tick.map_or(0, |tick| tick.next().0);
-    outbox.0.extend(stream.runtime.tick(tick_id, &env, raw));
+    let bevy_physics = match (world.as_deref(), obstacles.as_deref()) {
+        (Some(world), Some(obstacles)) => Some(BevyPhysics { world, obstacles }),
+        _ => None,
+    };
+    outbox.0.extend(stream.runtime.tick_with_inputs(
+        tick_id,
+        &env,
+        raw,
+        injected,
+        bevy_physics.as_ref().map(|p| p as &dyn PhysicsWorld),
+    ));
+}
+
+struct BevyPhysics<'a> {
+    world: &'a LudifexWorld,
+    obstacles: &'a LudifexObstacles,
+}
+
+impl PhysicsWorld for BevyPhysics<'_> {
+    fn has_heightmap(&self) -> bool {
+        self.world.0.heightmap().is_some()
+    }
+
+    fn height_at(&self, x: f32, z: f32) -> f32 {
+        self.world
+            .0
+            .heightmap()
+            .map_or(0.0, |map| map.height_at(x, z))
+    }
+
+    fn clamp_point(&self, x: f32, z: f32) -> [f32; 2] {
+        self.world
+            .0
+            .heightmap()
+            .map_or([x, z], |map| map.clamp_point(x, z))
+    }
+
+    fn resolve(
+        &self,
+        from: [f32; 2],
+        desired: [f32; 2],
+        feet_y: f32,
+        radius: f32,
+        body_height: f32,
+    ) -> [f32; 2] {
+        self.obstacles
+            .resolve(from, desired, feet_y, radius, body_height)
+    }
+
+    fn support_height(&self, x: f32, z: f32, radius: f32, up_to: f32, terrain: f32) -> f32 {
+        self.obstacles.support_height(x, z, radius, up_to, terrain)
+    }
+
+    fn climbable_top(
+        &self,
+        x: f32,
+        z: f32,
+        feet_y: f32,
+        radius: f32,
+        stand_height: f32,
+    ) -> Option<f32> {
+        self.obstacles
+            .climbable_top(x, z, feet_y, radius, stand_height)
+    }
 }
 
 /// Update sink: write the frame-latched projection into `PlayerInput` and
@@ -1034,11 +1088,11 @@ pub fn stream_tick(
 /// next fixed tick.
 pub fn commit_stream_input(
     keys: Option<Res<ButtonInput<KeyCode>>>,
-    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    _buttons: Option<Res<ButtonInput<MouseButton>>>,
     mut pending: ResMut<PendingInput>,
     mut input: ResMut<PlayerInput>,
 ) {
-    if keys.is_none() && buttons.is_none() {
+    if keys.is_none() {
         return;
     }
     let projection = &mut pending.0;
@@ -1076,6 +1130,10 @@ pub fn stream_bridge(
     mut click_move: Option<ResMut<ClickMoveTarget>>,
     mut orders: Option<ResMut<CharacterMoveOrders>>,
     mut stats: Option<ResMut<LudifexStats>>,
+    mut locomotion: Option<ResMut<PlayerLocomotion>>,
+    camera: Option<Res<LudifexCamera>>,
+    mut players: Query<(&mut Transform, &mut LudifexPlayer)>,
+    mut view: ResMut<crate::ChunkVisibility>,
     mut semantic: MessageWriter<DomainEvent>,
 ) {
     for output in outbox.0.drain(..) {
@@ -1109,6 +1167,35 @@ pub fn stream_bridge(
                 }
             }
             StreamOutput::Command(_) => {}
+            StreamOutput::Locomotion(mirror) => {
+                if let Some(locomotion) = locomotion.as_mut() {
+                    locomotion.apply_mirror(&mirror);
+                }
+                let rotation = Quat::from_euler(EulerRot::YXZ, mirror.yaw, mirror.pitch, 0.0);
+                for (mut transform, mut player) in &mut players {
+                    transform.translation = Vec3::from_array(mirror.position);
+                    transform.rotation = rotation;
+                    player.yaw = mirror.yaw;
+                    player.pitch = mirror.pitch;
+                    if camera.as_ref().is_some_and(|camera| {
+                        camera.rig == CameraRig::TopDown && !camera.topdown_follow
+                    }) {
+                        if let Some(camera) = camera.as_ref() {
+                            view.origin = Some([
+                                camera.topdown_focus[0] as f64,
+                                transform.translation.y as f64,
+                                camera.topdown_focus[1] as f64,
+                            ]);
+                        }
+                    } else {
+                        view.origin = Some([
+                            transform.translation.x as f64,
+                            transform.translation.y as f64,
+                            transform.translation.z as f64,
+                        ]);
+                    }
+                }
+            }
             StreamOutput::MoveOrder { key, point } => {
                 let StreamKey::Character(id) = key else {
                     if let Some(click_move) = click_move.as_mut() {
@@ -1452,79 +1539,118 @@ mod tests {
         }));
     }
 
+    struct FlatPhysics;
+
+    impl PhysicsWorld for FlatPhysics {
+        fn has_heightmap(&self) -> bool {
+            true
+        }
+        fn height_at(&self, _x: f32, _z: f32) -> f32 {
+            10.0
+        }
+        fn clamp_point(&self, x: f32, z: f32) -> [f32; 2] {
+            [x, z]
+        }
+        fn resolve(
+            &self,
+            _from: [f32; 2],
+            desired: [f32; 2],
+            _feet_y: f32,
+            _radius: f32,
+            _body_height: f32,
+        ) -> [f32; 2] {
+            desired
+        }
+        fn support_height(&self, _x: f32, _z: f32, _radius: f32, _up_to: f32, terrain: f32) -> f32 {
+            terrain
+        }
+        fn climbable_top(
+            &self,
+            _x: f32,
+            _z: f32,
+            _feet_y: f32,
+            _radius: f32,
+            _stand_height: f32,
+        ) -> Option<f32> {
+            None
+        }
+    }
+
     #[test]
-    fn click_move_operator_owns_order_events_and_mirror() {
+    fn locomotion_operator_emits_moves_and_handles_click_orders_with_physics() {
         let mut runtime = LudifexStream::default().runtime;
-        let mut env = StreamEnv {
-            control: ControlMode::Command,
-            selection_locked: true,
+        let env = StreamEnv {
             protagonist: Some(0),
-            protagonist_position: Some([0.0, 0.0, 0.0]),
+            protagonist_position: Some([0.0, 11.7, 0.0]),
+            player_speed: 3.2,
+            camera_eye_height: 1.7,
+            camera_mode: crate::CameraMode::Roam,
+            dt_seconds: 0.05,
             ..Default::default()
         };
-        let out = runtime.tick(
-            1,
-            &env,
-            vec![RawInput::Pointer(PointerObservation::Click {
-                target: None,
-                ground: Some([10.0, 0.0]),
-                additive: false,
-            })],
+        let physics = FlatPhysics;
+        let mut tick = 0u64;
+        let mut step = |runtime: &mut StreamRuntime, commands: Vec<Command>| {
+            tick += 1;
+            runtime.tick_with_inputs(tick, &env, vec![], commands, Some(&physics))
+        };
+        // Double-tap forward enters Dash and emits MoveStarted(Dash).
+        let _ = step(
+            &mut runtime,
+            vec![
+                Command::MoveIntent {
+                    axis: [0.0, 0.0, 1.0],
+                },
+                Command::ForwardPressed,
+            ],
+        );
+        let _ = step(
+            &mut runtime,
+            vec![Command::MoveIntent {
+                axis: [0.0, 0.0, 1.0],
+            }],
+        );
+        let out = step(
+            &mut runtime,
+            vec![
+                Command::MoveIntent {
+                    axis: [0.0, 0.0, 1.0],
+                },
+                Command::ForwardPressed,
+            ],
         );
         assert!(domain_outputs(&out).contains(&DomainEvent::MoveStarted {
             key: StreamKey::World,
-            move_id: MoveId::WalkOrder,
+            move_id: MoveId::Dash,
         }));
-        assert!(out.iter().any(|output| matches!(
-            output,
-            StreamOutput::MoveOrder {
-                point: Some([10.0, 0.0]),
-                ..
+
+        // Click order walks to the point and finishes on arrival.
+        let mut order_started = false;
+        let mut order_ended = false;
+        for _ in 0..60 {
+            let out = step(
+                &mut runtime,
+                vec![Command::MoveTo {
+                    key: StreamKey::Character(0),
+                    point: [0.5, 0.0],
+                }],
+            );
+            if domain_outputs(&out).contains(&DomainEvent::MoveStarted {
+                key: StreamKey::World,
+                move_id: MoveId::WalkOrder,
+            }) {
+                order_started = true;
             }
-        )));
-
-        // Still walking: no state change, no mirror churn on the next tick.
-        let out = runtime.tick(2, &env, vec![]);
-        assert!(!out.iter().any(|output| matches!(
-            output,
-            StreamOutput::MoveOrder { .. } | StreamOutput::Domain(_)
-        )));
-
-        // Arrival finishes the order and clears the mirror.
-        env.protagonist_position = Some([9.9, 0.0, 0.0]);
-        let out = runtime.tick(3, &env, vec![]);
-        assert!(domain_outputs(&out).contains(&DomainEvent::MoveEnded {
-            key: StreamKey::World,
-            move_id: MoveId::WalkOrder,
-            reason: MoveEndReason::Finished,
-        }));
-        assert!(
-            out.iter()
-                .any(|output| matches!(output, StreamOutput::MoveOrder { point: None, .. }))
-        );
-
-        // Direct Embodied movement interrupts an active order.
-        env.protagonist_position = Some([0.0, 0.0, 0.0]);
-        runtime.tick(
-            4,
-            &env,
-            vec![RawInput::Pointer(PointerObservation::Click {
-                target: None,
-                ground: Some([10.0, 0.0]),
-                additive: false,
-            })],
-        );
-        env.control = ControlMode::Embodied;
-        let out = runtime.tick(5, &env, vec![RawInput::KeyDown(KeyCode::KeyW)]);
-        assert!(domain_outputs(&out).contains(&DomainEvent::MoveEnded {
-            key: StreamKey::World,
-            move_id: MoveId::WalkOrder,
-            reason: MoveEndReason::Interrupted,
-        }));
-        assert!(
-            out.iter()
-                .any(|output| matches!(output, StreamOutput::MoveOrder { point: None, .. }))
-        );
+            if domain_outputs(&out).contains(&DomainEvent::MoveEnded {
+                key: StreamKey::World,
+                move_id: MoveId::WalkOrder,
+                reason: MoveEndReason::Finished,
+            }) {
+                order_ended = true;
+                break;
+            }
+        }
+        assert!(order_started && order_ended);
     }
 
     fn action_mirror(outputs: &[StreamOutput]) -> LudifexAction {
@@ -1535,7 +1661,8 @@ mod tests {
                 StreamOutput::Input(_)
                 | StreamOutput::Command(_)
                 | StreamOutput::Domain(_)
-                | StreamOutput::MoveOrder { .. } => None,
+                | StreamOutput::MoveOrder { .. }
+                | StreamOutput::Locomotion(_) => None,
             })
             .expect("no action mirror output")
     }

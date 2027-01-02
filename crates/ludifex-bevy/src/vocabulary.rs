@@ -10,6 +10,7 @@
 use bevy::prelude::{KeyCode, Message};
 
 use crate::action::LudifexAction;
+use crate::locomotion::LocomotionMirror;
 
 /// Stable gameplay key (never a Bevy `Entity`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -110,6 +111,12 @@ pub enum MoveId {
     SpinKick,
     /// Click-to-move order walking the protagonist toward a ground point.
     WalkOrder,
+    Dash,
+    SideStep,
+    Slide,
+    Crawl,
+    Air,
+    Climb,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -177,4 +184,6 @@ pub enum StreamOutput {
         key: StreamKey,
         point: Option<[f32; 2]>,
     },
+    /// Locomotion state mirror written to PlayerLocomotion/Transform.
+    Locomotion(LocomotionMirror),
 }
