@@ -16,7 +16,8 @@ The mode system grew to six main modes (FPS, RPG, RTS, MOBA, God, Assets) with F
    - **MOBA** is the top-down mode. Its viewport lock is a manual toggle (`mode lock on|off`, hotkey `V`): locked follows the protagonist and locks selection (click-to-move); unlocked pans freely with WASD and selects any character (the former RTS behaviour).
    - A click-to-move order survives the MOBA -> ARPG mode switch: the character keeps walking to the ordered point until arrival; only direct input (WASD, jump, attack) or a new order cancels it (mouse look only adjusts pitch while the order is active; it must not cancel, because changing the cursor grab emits synthetic motion deltas).
    - `mode rts` is a console alias for MOBA with the viewport unlocked.
-   - **Tab** quickly switches between the two play modes (ARPG <-> MOBA); this is the fast-switch loop that lets a spell of one aiming type be cast by switching, casting and switching back. `Esc` returns to the configurable default mode.
+   - **Tab** is the only key that switches main play modes (Embodied <-> Observer); this is the fast-switch loop that lets a spell of one aiming type be cast by switching, casting and switching back. `Esc` never switches main modes: it exits the active auxiliary mode (Build/Aim).
+   - In the Observer view the character base ring carries a small ground-projected triangle on its edge pointing along the character's facing direction.
    - Build stays the MOBA auxiliary mode (only MOBA accepts `AuxMode::Build`).
 2. **Aiming grammar is owned by the mode; spell availability is owned by rules.**
    - Each mode fixes its aim reference, so aiming kinds are split by mode:

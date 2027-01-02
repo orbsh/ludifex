@@ -172,11 +172,6 @@ fn hint_model(
         header.push_str(&format!("  ·  aux {}", aux.join(" + ")));
     }
     let mut hints: Vec<(&'static str, String)> = Vec::new();
-    let esc = if modes.main != modes.default {
-        Some(("Esc", format!("Default mode ({})", modes.default.label())))
-    } else {
-        None
-    };
     let tab = ("Tab", "Switch Embodied / Observer".to_string());
     match modes.main {
         MainMode::Embodied => {
@@ -255,8 +250,8 @@ fn hint_model(
             hints.push(tab);
         }
     }
-    if let Some(esc) = esc {
-        hints.push(esc);
+    if !modes.aux.is_empty() {
+        hints.push(("Esc", "Exit auxiliary".to_string()));
     }
     (header, hints)
 }

@@ -161,13 +161,29 @@ struct MapMarker {
     position: [f32; 3],
 }
 
+const MAX_TELEPORT_HISTORY: usize = 20;
+
 #[derive(Resource, Default)]
 pub(crate) struct MarkerRegistry {
     markers: Vec<MapMarker>,
     next_id: u32,
+    teleport_history: Vec<[f32; 3]>,
     pending_mark: Option<String>,
     pending_teleport: Option<String>,
     pending_airdrop: Option<[f32; 2]>,
+}
+
+fn letter_name(mut index: usize) -> String {
+    let mut letters = Vec::new();
+    loop {
+        letters.push(b'a' + (index % 26) as u8);
+        if index < 26 {
+            break;
+        }
+        index = index / 26 - 1;
+    }
+    letters.reverse();
+    String::from_utf8(letters).unwrap_or_else(|_| "a".to_string())
 }
 
 impl MarkerRegistry {
@@ -175,14 +191,74 @@ impl MarkerRegistry {
         let markers = snapshot
             .map(|snapshot| snapshot.markers.clone())
             .unwrap_or_default();
+        let teleport_history = snapshot
+            .map(|snapshot| snapshot.teleport_history.clone())
+            .unwrap_or_default();
         let next_id = markers.iter().map(|m| m.id + 1).max().unwrap_or(1);
         Self {
             markers,
             next_id,
+            teleport_history,
             pending_mark: None,
             pending_teleport: None,
             pending_airdrop: None,
         }
+    }
+
+    /// Next unused marker letter (a, b, ..., z, aa, ...).
+    fn next_letter_name(&self) -> String {
+        let mut index = 0usize;
+        loop {
+            let name = letter_name(index);
+            if !self
+                .markers
+                .iter()
+                .any(|marker| marker.name.eq_ignore_ascii_case(&name))
+            {
+                return name;
+            }
+            index += 1;
+        }
+    }
+
+    /// Inserts or overwrites a marker by name; returns (id, updated).
+    fn upsert_marker(&mut self, name: String, position: [f32; 3]) -> (u32, bool) {
+        if let Some(marker) = self
+            .markers
+            .iter_mut()
+            .find(|marker| marker.name.eq_ignore_ascii_case(&name))
+        {
+            marker.name = name;
+            marker.position = position;
+            return (marker.id, true);
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.markers.push(MapMarker { id, name, position });
+        (id, false)
+    }
+
+    /// The camp always offers a default teleport target named `home`.
+    fn ensure_home(&mut self, position: [f32; 3]) {
+        if !self
+            .markers
+            .iter()
+            .any(|marker| marker.name.eq_ignore_ascii_case("home"))
+        {
+            self.upsert_marker("home".to_string(), position);
+        }
+    }
+
+    /// Records a teleport destination; #1 is always the most recent target.
+    fn record_teleport(&mut self, position: [f32; 3]) {
+        self.teleport_history.retain(|point| {
+            let dx = point[0] - position[0];
+            let dy = point[1] - position[1];
+            let dz = point[2] - position[2];
+            dx * dx + dy * dy + dz * dz > 1e-4
+        });
+        self.teleport_history.insert(0, position);
+        self.teleport_history.truncate(MAX_TELEPORT_HISTORY);
     }
 }
 
@@ -399,6 +475,58 @@ struct SceneSnapshot {
     markers: Vec<MapMarker>,
     #[serde(default)]
     staged_plans: Vec<StagedBuildingInputs>,
+    /// Auto-recorded teleport destinations; #1 is the most recent target.
+    #[serde(default)]
+    teleport_history: Vec<[f32; 3]>,
+}
+
+/// Pre-history snapshot layout kept for loading existing scene files: postcard
+/// has no trailing-field default, so the new layout is tried first and this
+/// legacy layout is the fallback.
+#[derive(Deserialize)]
+struct LegacySceneSnapshot {
+    version: u32,
+    world_seed: u64,
+    heightmap: Option<HeightMap>,
+    player_position: [f32; 3],
+    player_yaw: f32,
+    player_pitch: f32,
+    player_speed: f32,
+    anchor: [f32; 3],
+    #[serde(default)]
+    buildings: Vec<BuildingPlacement>,
+    #[serde(default)]
+    markers: Vec<MapMarker>,
+    #[serde(default)]
+    staged_plans: Vec<StagedBuildingInputs>,
+}
+
+impl From<LegacySceneSnapshot> for SceneSnapshot {
+    fn from(legacy: LegacySceneSnapshot) -> Self {
+        Self {
+            version: legacy.version,
+            world_seed: legacy.world_seed,
+            heightmap: legacy.heightmap,
+            player_position: legacy.player_position,
+            player_yaw: legacy.player_yaw,
+            player_pitch: legacy.player_pitch,
+            player_speed: legacy.player_speed,
+            anchor: legacy.anchor,
+            buildings: legacy.buildings,
+            markers: legacy.markers,
+            staged_plans: legacy.staged_plans,
+            teleport_history: Vec::new(),
+        }
+    }
+}
+
+fn decode_scene_snapshot(bytes: &[u8]) -> Result<SceneSnapshot, String> {
+    match postcard::from_bytes::<SceneSnapshot>(bytes) {
+        Ok(snapshot) => Ok(snapshot),
+        Err(error) => postcard::from_bytes::<LegacySceneSnapshot>(bytes)
+            .map(SceneSnapshot::from)
+            .map_err(|_| error.to_string()),
+    }
 }
 
 #[derive(Resource, Clone)]
@@ -443,7 +571,7 @@ impl SceneStorage {
             return Ok(None);
         }
         let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-        let snapshot: SceneSnapshot = postcard::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let snapshot = decode_scene_snapshot(&bytes)?;
         Ok(Some(snapshot))
     }
 }
@@ -457,6 +585,7 @@ fn capture_scene_snapshot(
     world_seed: u64,
     buildings: &[BuildingPlacement],
     markers: &[MapMarker],
+    teleport_history: &[[f32; 3]],
     staged_plans: &[StagedBuildingInputs],
 ) -> SceneSnapshot {
     SceneSnapshot {
@@ -471,6 +600,7 @@ fn capture_scene_snapshot(
         buildings: buildings.to_vec(),
         markers: markers.to_vec(),
         staged_plans: staged_plans.to_vec(),
+        teleport_history: teleport_history.to_vec(),
     }
 }
 
@@ -653,8 +783,6 @@ fn setup_scene(
     let center_z = map.extent() * 0.5;
     let building_registry = BuildingRegistry::from_world_snapshot(saved_snapshot.as_ref(), &map);
     commands.insert_resource(building_registry);
-    let marker_registry = MarkerRegistry::from_snapshot(saved_snapshot.as_ref());
-    commands.insert_resource(marker_registry);
     let clearing_radius = 18.0f32;
     let fence_radius = 10.0f32;
     let mut map = map;
@@ -668,6 +796,9 @@ fn setup_scene(
     let spawn_x = center_x;
     let spawn_z = center_z;
     let spawn_y = map.height_at(spawn_x, spawn_z) + 1.7;
+    let mut marker_registry = MarkerRegistry::from_snapshot(saved_snapshot.as_ref());
+    marker_registry.ensure_home([spawn_x, map.height_at(spawn_x, spawn_z), spawn_z]);
+    commands.insert_resource(marker_registry);
     let directional_share = std::env::var("LUDIFEX_DIRECTIONAL_TREE_RATIO")
         .ok()
         .and_then(|value| value.parse::<f32>().ok())
@@ -1052,6 +1183,36 @@ fn sync_character_rings(
                     segments.push((last, point));
                 }
                 previous = Some(point);
+            }
+            if camera_cfg.rig == CameraRig::TopDown {
+                // Observer ring: a small ground-projected triangle on the ring
+                // edge points along the character's facing direction.
+                let forward = actor_transform.rotation * Vec3::NEG_Z;
+                let mut facing = Vec2::new(forward.x, forward.z);
+                facing = if facing.length_squared() > 1e-4 {
+                    facing.normalize()
+                } else {
+                    Vec2::new(0.0, -1.0)
+                };
+                let rotate = |vector: Vec2, angle: f32| {
+                    Vec2::new(
+                        vector.x * angle.cos() - vector.y * angle.sin(),
+                        vector.x * angle.sin() + vector.y * angle.cos(),
+                    )
+                };
+                let center_xz = Vec2::new(center.x, center.z);
+                let tip_xz = center_xz + facing * (radius + 0.22);
+                let base_left_xz = center_xz + rotate(facing, 0.20) * (radius - 0.04);
+                let base_right_xz = center_xz + rotate(facing, -0.20) * (radius - 0.04);
+                let ground_point = |point: Vec2| {
+                    Vec3::new(point.x, map.height_at(point.x, point.y) + 0.06, point.y)
+                };
+                let tip = ground_point(tip_xz);
+                let base_left = ground_point(base_left_xz);
+                let base_right = ground_point(base_right_xz);
+                segments.push((base_left, tip));
+                segments.push((tip, base_right));
+                segments.push((base_right, base_left));
             }
         }
         if !segments.is_empty() {
@@ -2550,8 +2711,28 @@ pub(crate) fn handle_marker_command(
                 registry.pending_teleport = Some(format!("array:{query}"));
                 format!("teleport queued: array {query}")
             }
+        } else if matches!(parts.get(1).copied(), Some("history" | "list")) {
+            if registry.teleport_history.is_empty() {
+                "no teleport history".to_string()
+            } else {
+                registry
+                    .teleport_history
+                    .iter()
+                    .enumerate()
+                    .map(|(index, point)| {
+                        format!(
+                            "#{} @({:.1},{:.1},{:.1})",
+                            index + 1,
+                            point[0],
+                            point[1],
+                            point[2]
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            }
         } else if parts.len() < 2 {
-            "usage: teleport <id|name>".to_string()
+            "usage: teleport <name|history-index|array <id|name>> (tp history lists)".to_string()
         } else {
             let query = parts[1..].join(" ");
             registry.pending_teleport = Some(query.clone());
@@ -2568,8 +2749,8 @@ pub(crate) fn handle_marker_command(
                         .iter()
                         .map(|m| {
                             format!(
-                                "#{} {} @({:.1},{:.1},{:.1})",
-                                m.id, m.name, m.position[0], m.position[1], m.position[2]
+                                "{} @({:.1},{:.1},{:.1})",
+                                m.name, m.position[0], m.position[1], m.position[2]
                             )
                         })
                         .collect::<Vec<_>>()
@@ -2577,23 +2758,30 @@ pub(crate) fn handle_marker_command(
                 }
             }
             Some("remove") => {
-                if let Some(id) = parts.get(2).and_then(|v| v.parse::<u32>().ok()) {
-                    let before = registry.markers.len();
-                    registry.markers.retain(|m| m.id != id);
-                    if registry.markers.len() != before {
-                        format!("removed marker #{id}")
-                    } else {
-                        format!("marker #{id} not found")
-                    }
+                if parts.len() < 3 {
+                    "usage: mark remove <name>".to_string()
                 } else {
-                    "usage: mark remove <id>".to_string()
+                    let name = parts[2..].join(" ");
+                    if name.eq_ignore_ascii_case("home") {
+                        "home is the camp default marker; cannot remove".to_string()
+                    } else {
+                        let before = registry.markers.len();
+                        registry
+                            .markers
+                            .retain(|m| !m.name.eq_ignore_ascii_case(&name));
+                        if registry.markers.len() != before {
+                            format!("removed marker {name}")
+                        } else {
+                            format!("marker {name} not found")
+                        }
+                    }
                 }
             }
             _ => {
                 let name = if parts.len() > 1 {
                     parts[1..].join(" ")
                 } else {
-                    format!("mark-{}", registry.next_id)
+                    registry.next_letter_name()
                 };
                 registry.pending_mark = Some(name.clone());
                 format!("mark queued: {name}")
@@ -2673,19 +2861,16 @@ fn drive_teleport(
     {
         let x = transform.translation.x;
         let z = transform.translation.z;
-        if let Some(map) = world.0.heightmap() {
-            let y = map.height_at(x, z);
-            let id = markers.next_id;
-            markers.next_id += 1;
-            markers.markers.push(MapMarker {
-                id,
-                name: name.clone(),
-                position: [x, y, z],
-            });
+        if world.0.heightmap().is_some() {
+            let y = anchor.0.y;
+            let (_id, updated) = markers.upsert_marker(name.clone(), [x, y, z]);
             push_console_line(
                 &mut console,
                 "mark",
-                &format!("marker #{id} {name} at ({x:.1}, {y:.1}, {z:.1})"),
+                &format!(
+                    "{} marker {name} at ({x:.1}, {y:.1}, {z:.1})",
+                    if updated { "updated" } else { "created" }
+                ),
             );
         }
     }
@@ -2742,20 +2927,25 @@ fn drive_teleport(
                     )
                 });
             (array, "array")
+        } else if !query.is_empty() && query.chars().all(|character| character.is_ascii_digit()) {
+            let index = query.parse::<usize>().ok().filter(|index| *index >= 1);
+            let entry = index.and_then(|index| {
+                markers
+                    .teleport_history
+                    .get(index - 1)
+                    .map(|point| (Vec3::from_array(*point), format!("#{index}")))
+            });
+            (entry, "history")
         } else {
             let marker = markers
                 .markers
                 .iter()
-                .find(|m| m.id.to_string() == query || m.name.eq_ignore_ascii_case(&query))
-                .map(|m| {
-                    (
-                        Vec3::from_array(m.position),
-                        format!("#{} {}", m.id, m.name),
-                    )
-                });
+                .find(|m| m.name.eq_ignore_ascii_case(&query))
+                .map(|m| (Vec3::from_array(m.position), m.name.clone()));
             (marker, "marker")
         };
         if let Some((target, target_label)) = found {
+            markers.record_teleport(target.to_array());
             let source = players
                 .iter()
                 .next()
@@ -2771,7 +2961,10 @@ fn drive_teleport(
             push_console_line(
                 &mut console,
                 "teleport",
-                &format!("teleporting to {label} {target_label}"),
+                &format!(
+                    "teleporting to {label} {target_label} @({:.1},{:.1},{:.1})",
+                    target.x, target.y, target.z
+                ),
             );
         } else {
             push_console_line(
@@ -3816,6 +4009,7 @@ fn drive_subspace(
                 dev_seed.0,
                 &buildings.buildings,
                 &markers.markers,
+                &markers.teleport_history,
                 &build_state.staged_plans(),
             );
             if let Err(error) = storage.save(SceneId::World, &snapshot) {
@@ -3833,6 +4027,7 @@ fn drive_subspace(
                     player,
                     anchor.0,
                     dev_seed.0,
+                    &[],
                     &[],
                     &[],
                     &[],
@@ -4032,6 +4227,11 @@ fn save_active_scene(
     } else {
         &[]
     };
+    let history_list: &[[f32; 3]] = if scene == SceneId::World {
+        &markers.teleport_history
+    } else {
+        &[]
+    };
     let staged_plans: Vec<StagedBuildingInputs> = if scene == SceneId::World {
         build_state.staged_plans()
     } else {
@@ -4045,6 +4245,7 @@ fn save_active_scene(
         seed.0,
         building_list,
         marker_list,
+        history_list,
         &staged_plans,
     );
     storage.save(scene, &snapshot).map(|_| ())
@@ -5100,6 +5301,7 @@ mod tests {
                 position: [3.0, 4.0, 5.0],
             }],
             staged_plans: Vec::new(),
+            teleport_history: vec![[3.0, 4.0, 5.0]],
         };
         storage.save(SceneId::World, &world_snapshot).unwrap();
         assert!(storage.load(SceneId::Arena).unwrap().is_none());
@@ -5116,6 +5318,7 @@ mod tests {
             buildings: Vec::new(),
             markers: Vec::new(),
             staged_plans: Vec::new(),
+            teleport_history: Vec::new(),
             ..world_snapshot
         };
         storage.save(SceneId::Arena, &arena_snapshot).unwrap();
@@ -5182,6 +5385,73 @@ mod tests {
     }
 
     #[test]
+    fn marker_letters_home_history_and_legacy_snapshot() {
+        let mut registry = MarkerRegistry::default();
+        registry.ensure_home([64.0, 10.0, 64.0]);
+        assert_eq!(registry.markers[0].name, "home");
+        assert_eq!(registry.markers[0].position, [64.0, 10.0, 64.0]);
+        assert_eq!(registry.next_letter_name(), "a");
+        let (_, updated) = registry.upsert_marker("a".to_string(), [1.0, 2.5, 3.0]);
+        assert!(!updated);
+        assert_eq!(registry.next_letter_name(), "b");
+        let (_, updated) = registry.upsert_marker("a".to_string(), [4.0, 5.5, 6.0]);
+        assert!(updated);
+        assert_eq!(registry.markers.len(), 2);
+        assert_eq!(registry.markers[1].position, [4.0, 5.5, 6.0]);
+        // Teleport history records full target points, newest first, deduped.
+        registry.record_teleport([4.0, 5.5, 6.0]);
+        registry.record_teleport([7.0, 8.0, 9.0]);
+        registry.record_teleport([4.0, 5.5, 6.0]);
+        assert_eq!(
+            registry.teleport_history,
+            vec![[4.0, 5.5, 6.0], [7.0, 8.0, 9.0]]
+        );
+        // Legacy snapshot without teleport_history still loads, ordered before it.
+        #[derive(Serialize)]
+        struct LegacySnapshot {
+            version: u32,
+            world_seed: u64,
+            heightmap: Option<HeightMap>,
+            player_position: [f32; 3],
+            player_yaw: f32,
+            player_pitch: f32,
+            player_speed: f32,
+            anchor: [f32; 3],
+            buildings: Vec<BuildingPlacement>,
+            markers: Vec<MapMarker>,
+            staged_plans: Vec<StagedBuildingInputs>,
+        }
+        let legacy = LegacySnapshot {
+            version: 1,
+            world_seed: 9,
+            heightmap: None,
+            player_position: [1.0, 2.0, 3.0],
+            player_yaw: 0.0,
+            player_pitch: 0.0,
+            player_speed: 3.2,
+            anchor: [1.0, 0.0, 3.0],
+            buildings: Vec::new(),
+            markers: vec![MapMarker {
+                id: 1,
+                name: "a".to_string(),
+                position: [2.0, 3.0, 4.0],
+            }],
+            staged_plans: Vec::new(),
+        };
+        let bytes = postcard::to_stdvec(&legacy).unwrap();
+        let loaded = decode_scene_snapshot(&bytes).unwrap();
+        assert_eq!(loaded.markers[0].position, [2.0, 3.0, 4.0]);
+        assert!(loaded.teleport_history.is_empty());
+        // New snapshots round-trip history and heights.
+        let mut with_history = loaded;
+        with_history.teleport_history = vec![[2.0, 3.0, 4.0]];
+        let bytes = postcard::to_stdvec(&with_history).unwrap();
+        let decoded = decode_scene_snapshot(&bytes).unwrap();
+        assert_eq!(decoded.markers[0].position[1], 3.0);
+        assert_eq!(decoded.teleport_history, vec![[2.0, 3.0, 4.0]]);
+    }
+
+    #[test]
     fn marker_command_queues_mark_and_teleport() {
         let mut registry = MarkerRegistry::default();
         let mut buildings = BuildingRegistry::default();
@@ -5213,12 +5483,38 @@ mod tests {
             &mut console
         ));
         assert!(handle_marker_command(
-            "mark remove 1",
+            "mark",
             &mut registry,
             &mut buildings,
             &mut console
         ));
-        assert!(registry.markers.is_empty());
+        assert_eq!(registry.pending_mark.as_deref(), Some("a"));
+        assert!(handle_marker_command(
+            "mark remove camp",
+            &mut registry,
+            &mut buildings,
+            &mut console
+        ));
+        registry.markers.retain(|m| m.name != "camp");
+        registry.markers.push(MapMarker {
+            id: 2,
+            name: "home".to_string(),
+            position: [4.0, 5.0, 6.0],
+        });
+        assert!(handle_marker_command(
+            "mark remove home",
+            &mut registry,
+            &mut buildings,
+            &mut console
+        ));
+        assert!(registry.markers.iter().any(|m| m.name == "home"));
+        assert!(handle_marker_command(
+            "tp 1",
+            &mut registry,
+            &mut buildings,
+            &mut console
+        ));
+        assert_eq!(registry.pending_teleport.as_deref(), Some("1"));
         assert!(handle_marker_command(
             "array add gate",
             &mut registry,

@@ -233,9 +233,9 @@ fn handle_ui_keys(
             console.help_open = false;
             console.revision = console.revision.wrapping_add(1);
         } else if event.key_code == KeyCode::Escape {
-            let target = modes.default;
-            if modes.main != target && modes.set_main(target).is_ok() {
-                console.log(format!("mode = {}", target.id()));
+            if !modes.aux.is_empty() {
+                modes.clear_aux();
+                console.log("auxiliary mode cleared");
                 console.revision = console.revision.wrapping_add(1);
             }
         } else if event.key_code == KeyCode::Tab {
@@ -379,7 +379,7 @@ const fn wide(label: &'static str, units: f32, color: Color, hint: &'static str)
 fn keyboard_rows() -> Vec<Vec<KeyDef>> {
     vec![
         vec![
-            key("Esc", UI, "close"),
+            key("Esc", UI, "close / exit aux"),
             key("1", SCULPT, "raise"),
             key("2", SCULPT, "lower"),
             key("3", SCULPT, "smooth"),
@@ -861,7 +861,7 @@ fn spawn_keys_tab(parent: &mut ChildSpawnerCommands) {
                 });
             }
             body.spawn((
-                Text::new("Two play modes: Embodied (代入; camera behind-above the head; a ranged weapon enters the Aim (瞄准) state and pulls it forward to first person) and Observer (旁观; 45° top-down; V toggles the viewport lock: locked follows the hero, unlocked is the Command (指挥) state with free pan and multi-select). Tab switches Embodied <-> Observer\nWheel is the leg action (NOT camera zoom); Observer: wheel = camera height, right-drag = pitch\nWASD walk (double-tap W dash, hold = run; double-tap A/D side-step) · Space jump (running jump = long jump, one air jump) · Shift crouch (double-tap = crawl; crouch while running = slide) · hold W into a wall to climb · 1-4 sculpt\nObserver locked: LMB click target / ground to walk there · Observer unlocked (Command): click character / drag box (Shift adds), click ground to walk there · B (Observer): Build (建造) sub-mode · ? help · : command · Esc default mode"),
+                Text::new("Two play modes: Embodied (代入; camera behind-above the head; a ranged weapon enters the Aim (瞄准) state and pulls it forward to first person) and Observer (旁观; 45° top-down; V toggles the viewport lock: locked follows the hero, unlocked is the Command (指挥) state with free pan and multi-select). Tab switches Embodied <-> Observer\nWheel is the leg action (NOT camera zoom); Observer: wheel = camera height, right-drag = pitch\nWASD walk (double-tap W dash, hold = run; double-tap A/D side-step) · Space jump (running jump = long jump, one air jump) · Shift crouch (double-tap = crawl; crouch while running = slide) · hold W into a wall to climb · 1-4 sculpt\nObserver locked: LMB click target / ground to walk there · Observer unlocked (Command): click character / drag box (Shift adds), click ground to walk there · B (Observer): Build (建造) sub-mode · ? help · : command · Esc exits the auxiliary mode (modes switch only with Tab)"),
                 TextFont {
                     font_size: FontSize::Px(11.5),
                     ..default()
