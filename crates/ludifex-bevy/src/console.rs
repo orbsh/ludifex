@@ -307,9 +307,6 @@ fn apply_preset_now(ctx: &mut ConsoleContext<'_>) {
     ctx.camera.mode = preset.camera_mode;
     ctx.camera.topdown_follow = preset.topdown_follow;
     ctx.camera.selection_locked = preset.selection_locked;
-    if let Some(distance) = preset.view_distance {
-        ctx.camera.view_distance = distance;
-    }
     if ctx.camera.selection_locked {
         let protagonist = ctx.characters.protagonist().unwrap_or(0);
         ctx.console.selected_characters = vec![protagonist];

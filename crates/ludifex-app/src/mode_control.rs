@@ -187,7 +187,8 @@ mod tests {
             BuildMode::Terrain
         );
         clear(&mut app);
-        // Tab back to Embodied clears the Build auxiliary through the machine.
+        // Tab parks the Build auxiliary and the editor stage; Tab back restores
+        // both exactly (a main-mode round trip changes nothing).
         press(&mut app, KeyCode::Tab);
         app.update();
         clear(&mut app);
@@ -196,6 +197,46 @@ mod tests {
             MainMode::Embodied
         );
         assert!(app.world().resource::<LudifexModes>().aux.is_empty());
+        assert_eq!(
+            app.world().resource::<BuildState>().mode,
+            BuildMode::Terrain
+        );
+        press(&mut app, KeyCode::Tab);
+        app.update();
+        clear(&mut app);
+        assert_eq!(
+            app.world().resource::<LudifexModes>().main,
+            MainMode::Observer
+        );
+        assert!(
+            app.world()
+                .resource::<LudifexModes>()
+                .has_aux(AuxMode::Build)
+        );
+        assert_eq!(
+            app.world().resource::<BuildState>().mode,
+            BuildMode::Terrain
+        );
+        // An explicit Esc cancel stays cancelled across a Tab round trip.
+        press(&mut app, KeyCode::Escape);
+        app.update();
+        clear(&mut app);
+        assert!(
+            !app.world()
+                .resource::<LudifexModes>()
+                .has_aux(AuxMode::Build)
+        );
+        press(&mut app, KeyCode::Tab);
+        app.update();
+        clear(&mut app);
+        press(&mut app, KeyCode::Tab);
+        app.update();
+        clear(&mut app);
+        assert!(
+            !app.world()
+                .resource::<LudifexModes>()
+                .has_aux(AuxMode::Build)
+        );
     }
 }
 

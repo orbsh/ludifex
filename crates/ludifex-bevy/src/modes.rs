@@ -87,7 +87,6 @@ impl MainMode {
                 control: ControlMode::Embodied,
                 rig: CameraRig::ThirdPerson,
                 camera_mode: CameraMode::Roam,
-                view_distance: Some(4.5),
                 topdown_follow: true,
                 selection_locked: true,
             },
@@ -95,7 +94,6 @@ impl MainMode {
                 control: ControlMode::Command,
                 rig: CameraRig::TopDown,
                 camera_mode: CameraMode::Roam,
-                view_distance: None,
                 topdown_follow: true,
                 selection_locked: true,
             },
@@ -103,7 +101,6 @@ impl MainMode {
                 control: ControlMode::God,
                 rig: CameraRig::Free,
                 camera_mode: CameraMode::Fly,
-                view_distance: None,
                 topdown_follow: false,
                 selection_locked: false,
             },
@@ -111,7 +108,6 @@ impl MainMode {
                 control: ControlMode::God,
                 rig: CameraRig::Free,
                 camera_mode: CameraMode::Roam,
-                view_distance: None,
                 topdown_follow: false,
                 selection_locked: true,
             },
@@ -163,7 +159,6 @@ pub struct ModePreset {
     pub control: ControlMode,
     pub rig: CameraRig,
     pub camera_mode: CameraMode,
-    pub view_distance: Option<f32>,
     pub topdown_follow: bool,
     pub selection_locked: bool,
 }
@@ -213,6 +208,13 @@ pub struct LudifexModes {
     pub default: MainMode,
     disabled: [bool; 4],
     pub aux: Vec<AuxMode>,
+    /// Per-main-mode suspended auxiliary lists: switching main mode parks the
+    /// active aux list here and restores the target mode's saved list, so a
+    /// main-mode round trip (Tab twice) changes nothing. Only an explicit
+    /// `ExitAllAux` (Esc) or an explicit aux command clears a list.
+    aux_by_main: [Vec<AuxMode>; 4],
+    /// Per-main-mode selection memory restored by `apply_mode_preset`.
+    selection_by_main: [Vec<u32>; 4],
     /// Observer manual viewport lock: locked follows the protagonist and locks the
     /// selection; unlocked pans freely and selects any character.
     pub observer_lock: bool,
@@ -226,6 +228,8 @@ impl Default for LudifexModes {
             default: MainMode::Embodied,
             disabled: [false; 4],
             aux: Vec::new(),
+            aux_by_main: std::array::from_fn(|_| Vec::new()),
+            selection_by_main: std::array::from_fn(|_| Vec::new()),
             observer_lock: true,
             revision: 0,
         }
@@ -326,12 +330,29 @@ impl LudifexModes {
             );
         }
         if self.main != mode {
-            self.main = mode;
+            let old_index = Self::index(self.main);
+            let old_aux = std::mem::take(&mut self.aux);
+            self.aux_by_main[old_index] = old_aux.clone();
+            let new_index = Self::index(mode);
+            let restored = std::mem::take(&mut self.aux_by_main[new_index]);
+            self.aux = restored
+                .into_iter()
+                .filter(|aux| mode.allowed_aux().contains(aux))
+                .collect();
             change.main_changed = true;
-            if !self.aux.is_empty() {
-                change.exited_aux = std::mem::take(&mut self.aux);
-                change.aux_changed = true;
-            }
+            change.exited_aux = old_aux
+                .iter()
+                .copied()
+                .filter(|aux| !self.aux.contains(aux))
+                .collect();
+            change.entered_aux = self
+                .aux
+                .iter()
+                .copied()
+                .filter(|aux| !old_aux.contains(aux))
+                .collect();
+            change.aux_changed = !change.exited_aux.is_empty() || !change.entered_aux.is_empty();
+            self.main = mode;
         }
         Ok(())
     }
@@ -452,23 +473,38 @@ impl LudifexModes {
 /// Apply the active main mode's camera/control preset whenever modal state
 /// changes. Camera rig and selection behaviour stay derived from the mode.
 pub fn apply_mode_preset(
-    modes: Res<LudifexModes>,
+    mut modes: ResMut<LudifexModes>,
     mut camera: ResMut<LudifexCamera>,
     characters: Res<LudifexCharacters>,
     mut console: ResMut<LudifexConsole>,
+    mut last_main: Local<Option<MainMode>>,
 ) {
     if !modes.is_changed() {
         return;
     }
+    let main = modes.main;
+    if let Some(previous) = *last_main
+        && previous != main
+    {
+        // Park the previous main mode's selection and restore the target's, so
+        // a main-mode round trip keeps each mode's selection context.
+        let modes_mut = modes.bypass_change_detection();
+        modes_mut.selection_by_main[LudifexModes::index(previous)] =
+            console.selected_characters.clone();
+        let saved = modes_mut.selection_by_main[LudifexModes::index(main)].clone();
+        if !saved.is_empty() {
+            console.selected_characters = saved;
+        }
+    }
+    *last_main = Some(main);
     let preset = modes.preset();
     camera.control = preset.control;
     camera.rig = modes.camera_rig();
     camera.mode = preset.camera_mode;
     camera.topdown_follow = preset.topdown_follow;
     camera.selection_locked = preset.selection_locked;
-    if let Some(distance) = preset.view_distance {
-        camera.view_distance = distance;
-    }
+    // View distance and top-down orbit state are the player's view state:
+    // preset application keeps them instead of resetting on every switch.
     if camera.selection_locked {
         let protagonist = characters.protagonist().unwrap_or(0);
         console.selected_characters = vec![protagonist];
@@ -625,6 +661,100 @@ mod tests {
         modes.disable(MainMode::Observer).unwrap();
         assert!(modes.apply(ModeTransition::TogglePlayMode).is_err());
         assert_eq!(modes.main, MainMode::Embodied);
+    }
+
+
+    #[test]
+    fn main_mode_round_trip_restores_aux_and_lock() {
+        let mut modes = LudifexModes::default();
+        modes.set_main(MainMode::Observer).unwrap();
+        modes.set_aux(AuxMode::Build, true).unwrap();
+        modes.set_observer_lock(false);
+        let snapshot = modes.clone();
+        modes.apply(ModeTransition::TogglePlayMode).unwrap();
+        assert_eq!(modes.main, MainMode::Embodied);
+        assert!(modes.aux.is_empty(), "Build is parked, not active in Embodied");
+        modes.apply(ModeTransition::TogglePlayMode).unwrap();
+        assert_eq!(modes.main, MainMode::Observer);
+        assert!(modes.has_aux(AuxMode::Build));
+        assert!(!modes.observer_lock);
+        assert_eq!(modes.main, snapshot.main);
+        assert_eq!(modes.aux, snapshot.aux);
+        assert_eq!(modes.observer_lock, snapshot.observer_lock);
+        // Only an explicit exit clears the held aux state; a round trip after
+        // Esc keeps it cleared.
+        let change = modes.apply(ModeTransition::ExitAllAux).unwrap();
+        assert_eq!(change.exited_aux, vec![AuxMode::Build]);
+        modes.apply(ModeTransition::TogglePlayMode).unwrap();
+        modes.apply(ModeTransition::TogglePlayMode).unwrap();
+        assert!(modes.aux.is_empty());
+        // Each main mode keeps its own aux memory.
+        modes.set_main(MainMode::Embodied).unwrap();
+        modes.set_aux(AuxMode::Aim, true).unwrap();
+        modes.set_main(MainMode::Observer).unwrap();
+        assert!(modes.aux.is_empty());
+        modes.set_main(MainMode::Embodied).unwrap();
+        assert!(modes.has_aux(AuxMode::Aim));
+    }
+
+    #[test]
+    fn preset_application_keeps_view_state_and_restores_selection_per_main() {
+        let mut app = App::new();
+        app.init_resource::<LudifexConsole>()
+            .init_resource::<LudifexCamera>()
+            .init_resource::<LudifexCharacters>()
+            .init_resource::<LudifexModes>()
+            .add_systems(Update, apply_mode_preset);
+        app.update();
+        {
+            let mut modes = app.world_mut().resource_mut::<LudifexModes>();
+            modes.set_main(MainMode::Observer).unwrap();
+            modes.set_observer_lock(false);
+        }
+        {
+            let mut console = app.world_mut().resource_mut::<LudifexConsole>();
+            console.selected_characters = vec![0, 2, 5];
+        }
+        {
+            let mut camera = app.world_mut().resource_mut::<LudifexCamera>();
+            camera.view_distance = 7.0;
+            camera.topdown_focus = [12.0, -4.0];
+        }
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<LudifexConsole>()
+                .selected_characters,
+            vec![0, 2, 5]
+        );
+        // Embodied locks selection to the protagonist and keeps its own context.
+        app.world_mut()
+            .resource_mut::<LudifexModes>()
+            .set_main(MainMode::Embodied)
+            .unwrap();
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<LudifexConsole>()
+                .selected_characters,
+            vec![0]
+        );
+        // Returning to Observer restores its selection, view distance and pan.
+        {
+            let mut modes = app.world_mut().resource_mut::<LudifexModes>();
+            modes.set_main(MainMode::Observer).unwrap();
+            modes.set_observer_lock(false);
+        }
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<LudifexConsole>()
+                .selected_characters,
+            vec![0, 2, 5]
+        );
+        let camera = app.world().resource::<LudifexCamera>();
+        assert_eq!(camera.view_distance, 7.0);
+        assert_eq!(camera.topdown_focus, [12.0, -4.0]);
     }
 
 }

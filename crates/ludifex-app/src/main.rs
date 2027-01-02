@@ -2234,21 +2234,22 @@ struct CharacterRig<'w, 's> {
     >,
 }
 
-/// When a mode switch enters the free top-down camera (Command), start the pan
-/// focus at the protagonist's current position.
+/// When the Observer viewport lock is released (Command), start the pan focus
+/// at the protagonist's current position. A main-mode round trip (Tab twice)
+/// keeps the saved pan focus instead of reseeding it.
 fn seed_topdown_focus(
     modes: Res<LudifexModes>,
     mut camera: ResMut<ludifex_bevy::LudifexCamera>,
     players: Query<&Transform, With<LudifexPlayer>>,
+    mut previous_lock: Local<Option<bool>>,
 ) {
-    if !modes.is_changed() {
+    let lock = modes.observer_lock;
+    let just_unlocked = previous_lock.is_some_and(|previous| previous && !lock);
+    *previous_lock = Some(lock);
+    if !just_unlocked || modes.main != MainMode::Observer {
         return;
     }
-    let preset = modes.preset();
-    if preset.rig == CameraRig::TopDown
-        && !preset.topdown_follow
-        && let Some(transform) = players.iter().next()
-    {
+    if let Some(transform) = players.iter().next() {
         camera.topdown_focus = [transform.translation.x, transform.translation.z];
     }
 }

@@ -10,7 +10,7 @@ Status: Accepted 2027-01-03（已落地：`modes.rs` 模式状态机、app 控�
 
 ## Decision
 
-1. **唯一的模式状态机。** `LudifexModes`（`crates/ludifex-bevy/src/modes.rs`）是主模式、辅模式和旁观锁的唯一所有者。所有变化都表示为 `ModeTransition`（`SetMain`、`TogglePlayMode`、`SetObserverLock`、`ToggleObserverLock`、`EnterAux`、`ExitAux`、`ToggleAux`、`ExitAllAux`），由 `LudifexModes::apply` 应用；状态机统一校验守卫（禁用模式、Assets 需要 God、辅模式须被主模式允许、切换主模式清空辅模式），变化时 `revision` 只加一次，并返回描述变化的 `ModeChange`（含进入/退出的辅模式列表）。已有 setter（`set_main`、`set_aux`、`toggle_aux`、`clear_aux`、`toggle_observer_lock`、`set_observer_lock`）都是 `apply` 的薄封装；控制台命令调用它们，因此同样走状态机。
+1. **唯一的模式状态机。** `LudifexModes`（`crates/ludifex-bevy/src/modes.rs`）是主模式、辅模式和旁观锁的唯一所有者。所有变化都表示为 `ModeTransition`（`SetMain`、`TogglePlayMode`、`SetObserverLock`、`ToggleObserverLock`、`EnterAux`、`ExitAux`、`ToggleAux`、`ExitAllAux`），由 `LudifexModes::apply` 应用；状态机统一校验守卫（禁用模式、Assets 需要 God、辅模式须被主模式允许），变化时 `revision` 只加一次，并返回描述变化的 `ModeChange`（含进入/退出的辅模式列表）。切换主模式把当前辅模式列表**寄存在按主模式分开的记忆里**（`aux_by_main`），并恢复目标主模式的已存列表；不会清空。只有显式退出（Esc 的 `ExitAllAux` 或显式辅模式命令）才清空当前主模式的列表。**往返不变量：连按两次 Tab 不产生变化。** 主模式往返（代入 -> 旁观 -> 代入）恢复该模式完整的上下文：寄存的辅模式（建造恢复原编辑阶段；建造编辑器在非激活期间挂起——系统按 `build_active` 门控而不是退出）、旁观视口锁、相机视角状态（代入的 `view_distance`；旁观的 `topdown_distance` / `topdown_pitch` / `topdown_yaw` / `topdown_focus`，焦点只在显式解锁时种子化，模式往返不重置）、以及按主模式的角色选择（`selection_by_main`，由 `apply_mode_preset` 恢复）。因此 `apply_mode_preset` 不再按预设重置 `view_distance`。已有 setter（`set_main`、`set_aux`、`toggle_aux`、`clear_aux`、`toggle_observer_lock`、`set_observer_lock`）都是 `apply` 的薄封装；控制台命令调用它们，因此同样走状态机。
 2. **app 层唯一的输入到转换翻译器。** `crates/ludifex-app/src/mode_control.rs`（`LudifexModeControlPlugin`、`drive_mode_transitions`）拥有模式热键：Tab -> `TogglePlayMode`，Esc -> `ExitAllAux`，V（旁观）-> `ToggleObserverLock`，B / Ctrl+B（旁观）-> 建造辅模式进出并触发建造编辑器钩子（开径向菜单/切地形编辑/退编辑器）。UI、建造和传送模块不再解析模式键，也不直接改主模式/辅模式。建造自己的编辑阶段（Radial/Terrain/Kind 与各 kind 的 stage）仍留在 `BuildState`；`sync_main_mode_with_build` 按建造辅模式标志推导编辑器是否存在。
 3. **模式只做输入分类；不是流里的玩法状态，切换永不进流（确认 ADR-0039 第 14 条）。** 模式只选择每 tick 的 `StreamEnv` 快照（控制方案、相机 rig、输入捕获），供输入源/绑定算子使用；流里没有模式事件、没有模式算子状态，也不带 tick 边界语义。玩法真值归流；模式切换是帧级控制动作，改变键鼠绑定表与相机预设，因此瞬时生效、不消耗 tick。
 4. **模式的存在理由是输入分类。**
@@ -31,4 +31,4 @@ Status: Accepted 2027-01-03（已落地：`modes.rs` 模式状态机、app 控�
 - `ludifex-bevy` 导出 `LudifexModes::{apply, ModeTransition, ModeChange}`；`mode_control.rs` 是唯一的键盘翻译器；`ui.rs` 与 `build.rs` 只保留非模式按键。
 - 新增模式状态只有一条路径：加一个 `ModeTransition` 变体、在 `apply` 里加守卫、需要按键时在 `drive_mode_transitions` 加一行。
 - 双重奏玩法依赖 Tab 是唯一的主模式切换键，以及旁观的地面法术瞄准（ADR-0038）；它是对模式切换节奏的玩法命名，不是额外模式。
-- 测试：`modes.rs` 覆盖转换守卫与变化记录；`mode_control.rs` 覆盖 Tab/B/Ctrl+B/Esc 路由；流只通过 `StreamEnv` 快照看到模式。
+- 测试：`modes.rs` 覆盖转换守卫与变化记录；`mode_control.rs` 覆盖 Tab/B/Ctrl+B/Esc 路由；流只通过 `StreamEnv` 快照看到模式。模式往返测试断言辅模式/锁/选择/视角状态的恢复，以及显式 Esc 取消后保持取消。

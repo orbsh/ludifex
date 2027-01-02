@@ -550,24 +550,24 @@ fn spawn_build_visuals(
 
 pub(crate) fn sync_main_mode_with_build(modes: Res<LudifexModes>, mut state: ResMut<BuildState>) {
     // Build is an auxiliary mode of Observer; the locked top-down viewport bounds
-    // the buildable area.
-    if modes.build_active() {
-        if state.mode == BuildMode::Idle {
-            state.open_radial();
-        }
-    } else if state.mode != BuildMode::Idle {
-        state.exit_mode();
+    // the buildable area. Switching main mode only suspends the Build aux (its
+    // list is parked per main mode by the mode machine), so the editor keeps
+    // its current stage and resumes exactly as it was when Observer returns.
+    // Explicit exits (Esc / B / Ctrl+B / console) reset the editor themselves.
+    if modes.build_active() && state.mode == BuildMode::Idle {
+        state.open_radial();
     }
 }
 
 fn build_hotkeys(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     console: Res<LudifexConsole>,
+    modes: Res<LudifexModes>,
     registry: Res<BuildRegistry>,
     mut state: ResMut<BuildState>,
     mut drag: ResMut<BuildDrag>,
 ) {
-    if console.open || console.help_open {
+    if console.open || console.help_open || !modes.build_active() {
         return;
     }
     let Some(keys) = keys else {
@@ -625,8 +625,12 @@ fn build_hotkeys(
     }
 }
 
-fn sync_terrain_armed(state: Res<BuildState>, mut armed: ResMut<TerrainSculptMode>) {
-    let value = state.mode == BuildMode::Terrain;
+fn sync_terrain_armed(
+    state: Res<BuildState>,
+    modes: Res<LudifexModes>,
+    mut armed: ResMut<TerrainSculptMode>,
+) {
+    let value = modes.build_active() && state.mode == BuildMode::Terrain;
     if armed.0 != value {
         armed.0 = value;
     }
@@ -691,6 +695,7 @@ fn build_pointer(
     frames: Res<ViewportFrame>,
     cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
     console: Res<LudifexConsole>,
+    modes: Res<LudifexModes>,
     registry: Res<BuildRegistry>,
     mut state: ResMut<BuildState>,
     mut drag: ResMut<BuildDrag>,
@@ -712,7 +717,8 @@ fn build_pointer(
             MouseScrollUnit::Pixel => event.y / 60.0,
         };
     }
-    if console.open || console.help_open || state.mode == BuildMode::Idle {
+    if console.open || console.help_open || !modes.build_active() || state.mode == BuildMode::Idle
+    {
         drag.reset();
         return;
     }
@@ -954,6 +960,7 @@ fn sync_build_meshes(
 #[allow(clippy::too_many_arguments)]
 fn sync_build_lines(
     state: Res<BuildState>,
+    modes: Res<LudifexModes>,
     world: Res<LudifexWorld>,
     style: Res<BuildLineStyle>,
     time: Option<Res<Time>>,
@@ -971,11 +978,14 @@ fn sync_build_lines(
     };
     let (eye, target_height, fov_y) =
         crate::screen_lines::view_line_metrics(camera_transform, projection, target, &images);
+    let active = modes.build_active();
     let mut segments = LineSegments::default();
-    for plan in &state.plans {
-        plan.wire(&mut segments, map);
+    if active {
+        for plan in &state.plans {
+            plan.wire(&mut segments, map);
+        }
     }
-    if state.mode == BuildMode::Kind && state.active_ground_pointer {
+    if active && state.mode == BuildMode::Kind && state.active_ground_pointer {
         build_cursor_cross(
             &mut segments,
             state.cursor_ground,
@@ -985,7 +995,7 @@ fn sync_build_lines(
             fov_y,
         );
     }
-    if let Some(selection) = &state.terrain {
+    if active && let Some(selection) = &state.terrain {
         build_influence_ring(&mut segments, selection, map);
     }
     if segments.segments.is_empty() {
@@ -1049,10 +1059,12 @@ fn sync_build_obstacles(
 
 fn sync_build_handles(
     state: Res<BuildState>,
+    modes: Res<LudifexModes>,
     world: Res<LudifexWorld>,
     visuals: Res<BuildVisuals>,
     mut transforms: Query<(&mut Transform, &mut Visibility)>,
 ) {
+    let active = modes.build_active();
     let set_handle = |transforms: &mut Query<(&mut Transform, &mut Visibility)>,
                       entity: Entity,
                       position: Option<(Vec3, f32)>| {
@@ -1066,7 +1078,7 @@ fn sync_build_handles(
             }
         }
     };
-    let terrain_position = if state.mode == BuildMode::Terrain {
+    let terrain_position = if active && state.mode == BuildMode::Terrain {
         state.terrain.and_then(|selection| {
             let map = world.0.heightmap()?;
             Some((
@@ -1086,7 +1098,8 @@ fn sync_build_handles(
     let mut move_pos = None;
     let mut squash_pos = None;
     let mut rotate_pos = None;
-    if state.mode == BuildMode::Kind
+    if active
+        && state.mode == BuildMode::Kind
         && let Some(plan) = state.selected_plan()
         && let Some(map) = world.0.heightmap()
     {
@@ -1106,15 +1119,24 @@ fn sync_build_handles(
 
 fn sync_build_ui(
     state: Res<BuildState>,
+    modes: Res<LudifexModes>,
     registry: Res<BuildRegistry>,
     mut prompt: Query<&mut Text, (With<BuildPromptText>, Without<BuildBannerText>)>,
     mut banner: Query<&mut Text, With<BuildBannerText>>,
 ) {
-    let text = prompt_text(&state, &registry);
+    let text = if modes.build_active() {
+        prompt_text(&state, &registry)
+    } else {
+        String::new()
+    };
     for mut prompt in &mut prompt {
         **prompt = text.clone();
     }
-    let banner_text = mode_banner(&state, &registry);
+    let banner_text = if modes.build_active() {
+        mode_banner(&state, &registry)
+    } else {
+        String::new()
+    };
     for mut banner in &mut banner {
         **banner = banner_text.clone();
     }
