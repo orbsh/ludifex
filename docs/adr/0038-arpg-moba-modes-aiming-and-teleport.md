@@ -16,12 +16,11 @@ The mode system grew to six main modes (FPS, RPG, RTS, MOBA, God, Assets) with F
    - `mode rts` is a console alias for MOBA with the viewport unlocked.
    - **Tab** quickly switches between the two play modes (ARPG <-> MOBA); this is the fast-switch loop that lets a spell of one aiming type be cast by switching, casting and switching back. `Esc` returns to the configurable default mode.
    - Build stays the MOBA auxiliary mode (only MOBA accepts `AuxMode::Build`).
-2. **Mode provides interaction; spell rules decide availability.**
-   - Every spell declares an aiming/interaction kind, and the active mode supplies the matching input:
-     - **Projectile/crosshair** (fireball-like, a fighting-game projectile): ARPG with a ranged weapon aims at the crosshair; direction is the camera/character forward.
-     - **Ground wave with direction** (earth-spike-like): the cursor picks the ground start and the direction; the wave travels along the ground.
-     - **Designated area** (meteor-like): the cursor picks an area target on the ground; useful against moving or teleporting targets.
-   - Availability is a rule, not a mode property: MOBA enables all spell aiming kinds by default; ARPG and other modes enable them per rule. The mode layer only owns how the cursor maps to a world target.
+2. **Aiming grammar is owned by the mode; spell availability is owned by rules.**
+   - Each mode fixes its aim reference, so aiming kinds are split by mode:
+     - **ARPG** aims along the camera/character forward line (crosshair at the screen centre, includes pitch; no free cursor). **Projectile** spells (fireball-like, a fighting-game projectile) are cast along that aim line; a directional ground wave is cast along the character's facing. A designated ground-area spell is not castable in ARPG because there is no cursor to pick the area (a rule may later substitute lock-on or auto-target).
+     - **MOBA** aims with the cursor on the ground plane inside the visible area. A **directional ground wave** (earth-spike-like) takes the cursor start point and direction; a **designated area** (meteor-like, useful against moving or teleporting targets) takes the cursor area point; a projectile spell becomes a ground-plane skillshot from the character through the cursor (no pitch).
+   - Every spell declares the aiming kinds it accepts; a mode supports a subset of kinds; castable = supported by the mode and enabled by rules. MOBA enables its supported kinds by default; ARPG enables its supported kinds per rule.
 3. **Teleport becomes a normal combat skill (not a god-mode privilege).**
    - In MOBA (locked or unlocked): teleport is an ordinary combat skill, restricted in distance and time; the distance limit is the MOBA visible area (the top-down view), and a time limit/cooldown applies.
    - In MOBA unlocked (RTS view): the player can switch the view quickly to set a teleport point; the cast is slower and the magic cost scales with distance.
@@ -42,4 +41,4 @@ The mode system grew to six main modes (FPS, RPG, RTS, MOBA, God, Assets) with F
 - `MainMode` = `Arpg | Moba | God | Assets`; `LudifexModes.moba_lock` (default true) toggles the MOBA viewport/selection lock; `camera_rig()` yields `FirstPerson` for ARPG + ranged auxiliary style, `ThirdPerson` otherwise, `TopDown` in MOBA.
 - Click-to-move (MOBA locked) and select/box-select/click-ground-to-walk (MOBA unlocked) share the same ray/ground/character picking code.
 - 27k original mannequin removed (ADR-0034 amended): only the 2.7k playable tier and 1k comparison tier remain.
-- Spell aiming kinds and the teleport skill rules are content data; implementation of the magic aiming modes, the MOBA teleport skill distance/time limits, view-set teleport in unlocked MOBA and constructed teleport arrays is pending on the spell/skill system.
+- Spell aiming kinds and the teleport skill rules are content data; implementation of the per-mode aiming grammar, the MOBA teleport skill distance/time limits, view-set teleport in unlocked MOBA and constructed teleport arrays is pending on the spell/skill system.
