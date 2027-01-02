@@ -18,6 +18,7 @@ The mode system grew to six main modes (FPS, RPG, RTS, MOBA, God, Assets) with F
    - `mode rts` is a console alias for MOBA with the viewport unlocked.
    - **Tab** is the only key that switches main play modes (Embodied <-> Observer); this is the fast-switch loop that lets a spell of one aiming type be cast by switching, casting and switching back. `Esc` never switches main modes: it exits the active auxiliary mode (Build/Aim).
    - In the Observer view the character base ring carries a small ground-projected triangle on its edge pointing along the character's facing direction.
+   - Observer camera controls use the Alt modifier so plain mouse/wheel stay gameplay or build input: **Alt+wheel** zooms (camera height; works also while the Build auxiliary mode is active), and **Alt+mouse** orbits the top-down view (horizontal motion = yaw around the focus, vertical = pitch within limits). The camera state lives in the module-local `LudifexCamera` resource and is not a stream event; while Alt is held the camera modifier input is kept out of the gameplay stream and build/selection editing pauses.
    - Build stays the MOBA auxiliary mode (only MOBA accepts `AuxMode::Build`).
 2. **Aiming grammar is owned by the mode; spell availability is owned by rules.**
    - Each mode fixes its aim reference, so aiming kinds are split by mode:

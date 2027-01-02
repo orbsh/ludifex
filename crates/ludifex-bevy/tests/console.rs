@@ -1,7 +1,8 @@
 use ludifex_bevy::{
     CameraMode, CameraRig, CharacterInfo, ConsoleContext, ControlMode, HelpTab, LudifexCamera,
     LudifexCharacters, LudifexConsole, LudifexModes, LudifexPointerMode, LudifexRenderSettings,
-    MainMode, SculptTool, Selection, apply_zoom, execute_console_line, set_flight_mode,
+    MainMode, SculptTool, Selection, apply_topdown_rotate, apply_zoom, execute_console_line,
+    set_flight_mode,
 };
 use ludifex_world::{HeightMap, World, chunk_from_coords};
 
@@ -497,6 +498,7 @@ fn console_mode_build_aux_and_assets_rules() {
 
 #[test]
 fn wheel_zoom_only_moves_the_topdown_height() {
+    use bevy::math::Vec2;
     let mut camera = LudifexCamera::default();
     assert_eq!(camera.rig, CameraRig::ThirdPerson);
     let initial = camera.view_distance;
@@ -515,4 +517,23 @@ fn wheel_zoom_only_moves_the_topdown_height() {
     assert_eq!(camera.topdown_height, ludifex_bevy::MIN_TOPDOWN_HEIGHT);
     assert!(apply_zoom(&mut camera, -100.0));
     assert_eq!(camera.topdown_height, ludifex_bevy::MAX_TOPDOWN_HEIGHT);
+
+    // Alt+mouse rotates only the top-down rig: horizontal motion orbits yaw,
+    // vertical motion adjusts pitch within limits.
+    camera.topdown_yaw = 0.0;
+    camera.topdown_pitch = std::f32::consts::FRAC_PI_4;
+    assert!(apply_topdown_rotate(&mut camera, Vec2::new(100.0, 0.0)));
+    assert!(camera.topdown_yaw < 0.0);
+    assert_eq!(camera.topdown_pitch, std::f32::consts::FRAC_PI_4);
+    assert!(apply_topdown_rotate(&mut camera, Vec2::new(0.0, 100_000.0)));
+    assert_eq!(camera.topdown_pitch, ludifex_bevy::MAX_TOPDOWN_PITCH);
+    assert!(apply_topdown_rotate(
+        &mut camera,
+        Vec2::new(0.0, -100_000.0)
+    ));
+    assert_eq!(camera.topdown_pitch, ludifex_bevy::MIN_TOPDOWN_PITCH);
+    camera.rig = CameraRig::ThirdPerson;
+    let yaw = camera.topdown_yaw;
+    assert!(!apply_topdown_rotate(&mut camera, Vec2::new(10.0, 10.0)));
+    assert_eq!(camera.topdown_yaw, yaw);
 }

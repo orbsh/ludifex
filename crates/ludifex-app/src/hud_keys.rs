@@ -209,12 +209,14 @@ fn hint_model(
                         hints.push(("Drag ↕", "Height".to_string()));
                     }
                 }
+                hints.push(("Alt+Wheel", "Zoom".to_string()));
+                hints.push(("Alt+Mouse", "Rotate".to_string()));
                 hints.push(("B", "Exit build".to_string()));
                 hints.push(tab);
             } else if modes.observer_lock {
                 hints.push(("LMB", "Walk to target".to_string()));
-                hints.push(("Wheel", "Height".to_string()));
-                hints.push(("Right-drag", "Pitch".to_string()));
+                hints.push(("Alt+Wheel", "Zoom".to_string()));
+                hints.push(("Alt+Mouse", "Rotate".to_string()));
                 hints.push(("B", "Build mode".to_string()));
                 hints.push(("V", "Unlock view".to_string()));
                 hints.push(("?", "Help".to_string()));
@@ -225,8 +227,8 @@ fn hint_model(
                 hints.push(("Shift+LMB", "Add selection".to_string()));
                 hints.push(("Drag", "Box select".to_string()));
                 hints.push(("WASD", "Pan camera".to_string()));
-                hints.push(("Wheel", "Height".to_string()));
-                hints.push(("Right-drag", "Pitch".to_string()));
+                hints.push(("Alt+Wheel", "Zoom".to_string()));
+                hints.push(("Alt+Mouse", "Rotate".to_string()));
                 hints.push(("B", "Build mode".to_string()));
                 hints.push(("V", "Lock view".to_string()));
                 hints.push(("?", "Help".to_string()));
@@ -274,7 +276,10 @@ mod tests {
         crate::build::register_builtin_kinds(&mut registry);
         let (_, hints) = hint_model(&modes, &build, &registry);
         let keys: Vec<&str> = hints.iter().map(|(key, _)| *key).collect();
-        assert_eq!(keys, vec!["1", "2", "3", "B", "Tab", "Esc"]);
+        assert_eq!(
+            keys,
+            vec!["1", "2", "3", "Alt+Wheel", "Alt+Mouse", "B", "Tab", "Esc"]
+        );
     }
 
     #[test]

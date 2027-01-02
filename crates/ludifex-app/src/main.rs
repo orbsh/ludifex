@@ -2256,9 +2256,14 @@ fn sync_character_rig(rig: CharacterRig) {
                 };
                 let height = camera_cfg.topdown_height;
                 let pitch = camera_cfg.topdown_pitch;
+                let yaw = camera_cfg.topdown_yaw;
                 let back = height / pitch.tan().max(0.05);
-                camera_transform.translation = Vec3::new(focus_x, ground + height, focus_z + back);
-                camera_transform.rotation = Quat::from_euler(EulerRot::YXZ, 0.0, -pitch, 0.0);
+                camera_transform.translation = Vec3::new(
+                    focus_x + yaw.sin() * back,
+                    ground + height,
+                    focus_z + yaw.cos() * back,
+                );
+                camera_transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, -pitch, 0.0);
             }
             CameraRig::Free => {
                 camera_transform.translation = head - forward * camera_cfg.view_distance;

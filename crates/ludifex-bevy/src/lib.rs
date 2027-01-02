@@ -850,6 +850,8 @@ pub struct LudifexCamera {
     pub topdown_height: f32,
     /// Top-down pitch angle below the horizon in radians (default 45°).
     pub topdown_pitch: f32,
+    /// Top-down orbit yaw around the focus in radians (Alt+mouse rotate).
+    pub topdown_yaw: f32,
     /// Command pan focus (x, z); ignored while `topdown_follow` is on (Observer).
     pub topdown_focus: [f32; 2],
     /// Top-down focus is locked to the protagonist (Observer).
@@ -871,6 +873,7 @@ impl Default for LudifexCamera {
             view_distance: 4.5,
             topdown_height: 24.0,
             topdown_pitch: std::f32::consts::FRAC_PI_4,
+            topdown_yaw: 0.0,
             topdown_focus: [0.0, 0.0],
             topdown_follow: true,
             selection_locked: true,
@@ -909,6 +912,24 @@ pub fn apply_zoom(camera: &mut LudifexCamera, scroll: f32) -> bool {
             true
         }
     }
+}
+
+/// Top-down orbit rotation from an Alt+mouse motion delta (winit +right/+down).
+/// Only the top-down rig rotates; horizontal motion orbits the yaw, vertical
+/// motion adjusts pitch within its limits. Returns whether anything changed.
+pub fn apply_topdown_rotate(camera: &mut LudifexCamera, delta: Vec2) -> bool {
+    if camera.rig != CameraRig::TopDown || delta == Vec2::ZERO {
+        return false;
+    }
+    const ROTATE_SENSITIVITY: f32 = 0.005;
+    let yaw_before = camera.topdown_yaw;
+    let pitch_before = camera.topdown_pitch;
+    let yaw = camera.topdown_yaw - delta.x * ROTATE_SENSITIVITY;
+    camera.topdown_yaw =
+        (yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    camera.topdown_pitch = (camera.topdown_pitch + delta.y * ROTATE_SENSITIVITY)
+        .clamp(MIN_TOPDOWN_PITCH, MAX_TOPDOWN_PITCH);
+    camera.topdown_yaw != yaw_before || camera.topdown_pitch != pitch_before
 }
 
 /// Click-to-move order for the protagonist (Command/Observer left click on the
@@ -1566,6 +1587,7 @@ fn generate_terrain_around_view(
 /// Applies wheel zoom to the camera; the wheel as action input (leg actions)
 /// is normalised by the fixed-tick stream (`PlayerInput.wheel_steps`).
 fn apply_wheel_zoom(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
     mut wheel: MessageReader<MouseWheel>,
     capture: Option<Res<LudifexInputCapture>>,
     action: Option<Res<LudifexAction>>,
@@ -1577,6 +1599,17 @@ fn apply_wheel_zoom(
             MouseScrollUnit::Line => event.y,
             MouseScrollUnit::Pixel => event.y / 60.0,
         };
+    }
+    let alt = keys
+        .as_ref()
+        .is_some_and(|keys| keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight));
+    if camera.rig == CameraRig::TopDown {
+        // Observer camera: Alt+wheel zooms (also while build mode raises input
+        // capture); plain wheel stays gameplay/build input.
+        if alt {
+            apply_zoom(&mut camera, scroll);
+        }
+        return;
     }
     if capture.is_some_and(|capture| capture.0) {
         return;
@@ -1594,14 +1627,30 @@ fn apply_wheel_zoom(
 /// adjusts the pitch angle in both top-down modes.
 fn drive_topdown_camera(
     keys: Option<Res<ButtonInput<KeyCode>>>,
-    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    _buttons: Option<Res<ButtonInput<MouseButton>>>,
     mut motion: MessageReader<MouseMotion>,
     capture: Option<Res<LudifexInputCapture>>,
     time: Option<Res<Time>>,
     mut camera: ResMut<LudifexCamera>,
 ) {
     let motions: Vec<MouseMotion> = motion.read().copied().collect();
-    if capture.is_some_and(|capture| capture.0) || camera.rig != CameraRig::TopDown {
+    if camera.rig != CameraRig::TopDown {
+        return;
+    }
+    let alt = keys
+        .as_ref()
+        .is_some_and(|keys| keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight));
+    if alt {
+        // Alt+mouse rotates the Observer orbit (also in build mode); the
+        // camera resource is module-local state, never a stream event.
+        let mut delta = Vec2::ZERO;
+        for motion in motions {
+            delta += motion.delta;
+        }
+        apply_topdown_rotate(&mut camera, delta);
+        return;
+    }
+    if capture.is_some_and(|capture| capture.0) {
         return;
     }
     let dt = time
@@ -1630,18 +1679,6 @@ fn drive_topdown_camera(
             camera.topdown_focus[0] += direction.x * speed * dt;
             camera.topdown_focus[1] += direction.y * speed * dt;
         }
-    }
-    if buttons
-        .as_ref()
-        .is_some_and(|buttons| buttons.pressed(MouseButton::Right))
-    {
-        let sensitivity = 0.004;
-        let mut delta = 0.0;
-        for motion in motions {
-            delta += motion.delta.y;
-        }
-        camera.topdown_pitch = (camera.topdown_pitch + delta * sensitivity)
-            .clamp(MIN_TOPDOWN_PITCH, MAX_TOPDOWN_PITCH);
     }
 }
 

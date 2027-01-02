@@ -883,11 +883,12 @@ impl LudifexStream {
 /// Source system (Update): collect raw keyboard/mouse events into the queue.
 pub fn collect_raw_input_events(
     keys: Option<Res<ButtonInput<KeyCode>>>,
+    camera: Option<Res<LudifexCamera>>,
     mut motion: MessageReader<MouseMotion>,
     mut wheel: MessageReader<MouseWheel>,
     mut queue: ResMut<RawInputQueue>,
 ) {
-    if let Some(keys) = keys {
+    if let Some(keys) = keys.as_ref() {
         for code in keys.get_just_pressed() {
             queue.0.push_back(RawInput::KeyDown(*code));
         }
@@ -895,13 +896,21 @@ pub fn collect_raw_input_events(
             queue.0.push_back(RawInput::KeyUp(*code));
         }
     }
+    // Alt+wheel / Alt+mouse are Observer camera modifier input owned by the
+    // module-local camera resource; they never enter the gameplay stream.
+    let alt_camera = keys
+        .as_ref()
+        .is_some_and(|keys| keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight))
+        && camera
+            .as_ref()
+            .is_some_and(|camera| camera.rig == CameraRig::TopDown);
     let mut dx = 0.0f32;
     let mut dy = 0.0f32;
     for event in motion.read() {
         dx += event.delta.x;
         dy += event.delta.y;
     }
-    if dx != 0.0 || dy != 0.0 {
+    if (dx != 0.0 || dy != 0.0) && !alt_camera {
         queue.0.push_back(RawInput::MouseMotion { dx, dy });
     }
     let mut steps = 0.0f32;
@@ -911,7 +920,7 @@ pub fn collect_raw_input_events(
             bevy::input::mouse::MouseScrollUnit::Pixel => event.y / 60.0,
         };
     }
-    if steps != 0.0 {
+    if steps != 0.0 && !alt_camera {
         queue.0.push_back(RawInput::Wheel { steps });
     }
 }

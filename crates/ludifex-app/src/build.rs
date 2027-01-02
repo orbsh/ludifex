@@ -709,6 +709,7 @@ fn snap_to_vertex(map: &HeightMap, point: [f32; 2]) -> [f32; 2] {
 
 #[allow(clippy::too_many_arguments)]
 fn build_pointer(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
     buttons: Res<ButtonInput<MouseButton>>,
     mut motion: MessageReader<MouseMotion>,
     mut wheel: MessageReader<MouseWheel>,
@@ -735,6 +736,15 @@ fn build_pointer(
         };
     }
     if console.open || console.help_open || state.mode == BuildMode::Idle {
+        drag.reset();
+        return;
+    }
+    let alt = keys
+        .as_ref()
+        .is_some_and(|keys| keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight));
+    if alt {
+        // Alt is the Observer camera modifier (Alt+wheel zoom, Alt+mouse
+        // rotate); build editing pauses so the camera never edits the plan.
         drag.reset();
         return;
     }

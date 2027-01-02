@@ -205,6 +205,12 @@ fn collect_pointer_observations(
         drag.dragging = false;
         return;
     };
+    if keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight) {
+        // Alt is reserved for the Observer camera (rotate/zoom), never selection.
+        drag.start = None;
+        drag.dragging = false;
+        return;
+    }
     let additive = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let actor_list: Vec<(u32, Vec3)> = actors
         .iter()
